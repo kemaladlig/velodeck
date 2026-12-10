@@ -1,0 +1,1214 @@
+"""FastAPI server coordinating control, camera streaming, ADB USB bridge, and PC UI."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import ipaddress
+import json
+import os
+import secrets
+import tempfile
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+import qrcode
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import adb_bridge, file_engine
+from .camera_engine import CameraEngine
+from .config import SessionState
+from .custom_presets import CustomRacePresetStore
+from .gamepad_engine import VALID_RACE_DRIVERS, GamepadEngine
+from .input_engine import (
+    InputEngine,
+    get_clipboard_text,
+    schedule_shutdown_timer,
+    set_clipboard_text,
+    trigger_system_action,
+)
+from .paired_devices import PairedDeviceStore
+from .protocol import (
+    PKT_GAMEPAD,
+    PKT_MOUSE_MOVE,
+    PKT_RACE,
+    VALID_MODES,
+    clamp_float,
+    decode_gamepad_packet,
+    decode_mouse_move_packet,
+    decode_race_packet,
+    parse_gamepad_json,
+    parse_race_json,
+)
+from .screen_engine import ScreenEngine
+from .system_monitor import get_system_snapshot
+from .telemetry_engine import TelemetryEngine
+from .updater import apply_pc_update, check_latest_release
+from .version import APP_VERSION, GITHUB_REPO
+
+UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+
+
+class AdbActionRequest(BaseModel):
+    serial: str | None = None
+
+
+class SensitivityRequest(BaseModel):
+    mouse_sensitivity: float | None = None
+    scroll_sensitivity: float | None = None
+
+
+class RaceSettingsRequest(BaseModel):
+    preset: str | None = None
+    sensitivity: float | None = None
+    max_angle: float | None = None
+    deadzone: float | None = None
+    linearity: float | None = None
+    smoothing: float | None = None
+    invert: bool | None = None
+    pedal_mode: str | None = None
+    layout: str | None = None
+    custom_curve_enabled: bool | None = None
+    custom_curve: list[float] | None = None
+
+
+class CustomPresetRequest(BaseModel):
+    id: str | None = None
+    name: str
+    sensitivity: float | None = None
+    max_angle: float | None = None
+    deadzone: float | None = None
+    linearity: float | None = None
+    smoothing: float | None = None
+    invert: bool | None = None
+    pedal_mode: str | None = None
+    layout: str | None = None
+    custom_curve_enabled: bool | None = None
+    custom_curve: list[float] | None = None
+
+
+class FileOpenRequest(BaseModel):
+    path: str
+
+
+class PhonePullRequest(BaseModel):
+    path: str
+
+
+class LocalFileOpenRequest(BaseModel):
+    path: str
+
+
+class GamepadDriverRequest(BaseModel):
+    driver: str
+
+
+class AxisTestRequest(BaseModel):
+    axis: str
+    delay_sec: float = 3.0
+
+
+class TelemetryConfigRequest(BaseModel):
+    enabled: bool
+    port: int = 5300
+
+
+class ApplyUpdateRequest(BaseModel):
+    download_url: str
+
+
+class VeloDeckRuntime:
+    """Container holding session state and hardware engines for clean lifecycle management."""
+
+    def __init__(
+        self,
+        state: SessionState | None = None,
+        paired_devices: PairedDeviceStore | None = None,
+        custom_presets: CustomRacePresetStore | None = None,
+    ) -> None:
+        self.state = state or SessionState()
+        self.paired_devices = paired_devices or PairedDeviceStore()
+        self.custom_presets = custom_presets or CustomRacePresetStore()
+        self.gamepad = GamepadEngine()
+        self.input = InputEngine()
+        self.camera = CameraEngine()
+        self.screen = ScreenEngine()
+        self.telemetry = TelemetryEngine()
+        self.active_control_ws: WebSocket | None = None
+        self.active_camera_ws: WebSocket | None = None
+        self.active_screen_ws: WebSocket | None = None
+        self.dashboard_clients: set[WebSocket] = set()
+        self.on_show_window: Callable[[], None] | None = None
+        self.phone_fs_futures: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        self.phone_pull_transfers: dict[str, dict[str, Any]] = {}
+        self.phone_push_transfers: dict[str, dict[str, Any]] = {}
+        self.phone_transfer_status: dict[str, Any] = {
+            "active": False,
+            "direction": "",
+            "name": "",
+            "bytes_done": 0,
+            "total_bytes": 0,
+        }
+
+    def cancel_phone_fs_pending(self, reason: str = "Telefon baglantisi kesildi.") -> None:
+        err_payload = {"ok": False, "error": reason}
+        for fut in list(self.phone_fs_futures.values()):
+            if not fut.done():
+                fut.set_result(err_payload)
+        for entry in list(self.phone_pull_transfers.values()):
+            fut = entry.get("future")
+            if isinstance(fut, asyncio.Future) and not fut.done():
+                fut.set_result(err_payload)
+        for entry in list(self.phone_push_transfers.values()):
+            fut = entry.get("future")
+            if isinstance(fut, asyncio.Future) and not fut.done():
+                fut.set_result(err_payload)
+
+    def build_status(self) -> dict[str, Any]:
+        apk_exists = adb_bridge.default_apk_path().is_file()
+        return {
+            "version": APP_VERSION,
+            "github_repo": GITHUB_REPO,
+            "pc_name": self.state.pc_name,
+            "lan_ip": self.state.lan_ip,
+            "port": self.state.port,
+            "pin": self.state.pin,
+            "connected": self.state.connected,
+            "device_name": self.state.device_name,
+            "transport": self.state.transport,
+            "active_mode": self.state.active_mode,
+            "ping_ms": self.state.ping_ms,
+            "mouse_sensitivity": self.state.mouse_sensitivity,
+            "scroll_sensitivity": self.state.scroll_sensitivity,
+            "mouse_acceleration": self.state.mouse_acceleration,
+            "natural_scroll": self.state.natural_scroll,
+            "race_settings": self.state.get_race_settings(),
+            "custom_race_presets": self.custom_presets.list_presets(),
+            "paired_devices": self.paired_devices.list_devices(),
+            "phone_transfer": dict(self.phone_transfer_status),
+            "security": {
+                "dashboard_local_only": True,
+                "pin_rate_limit": True,
+            },
+            "apk_ready": apk_exists,
+            "gamepad": self.gamepad.get_live_state(),
+            "input": self.input.get_stats(),
+            "camera": self.camera.get_stats(),
+            "screen": self.screen.get_stats(),
+            "monitors": self.screen.get_monitors(),
+            "telemetry": self.telemetry.get_status(),
+        }
+
+    def shutdown(self) -> None:
+        self.screen.set_active(False)
+        self.telemetry.close()
+        self.camera.stop()
+        self.gamepad.close()
+        self.input.close()
+
+
+def _is_loopback_host(host: str) -> bool:
+    clean = (host or "").strip().lower()
+    if clean in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return True
+    try:
+        return ipaddress.ip_address(clean).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_allowed_origin(origin: str) -> bool:
+    if not origin:
+        return True
+    try:
+        parsed = urlparse(origin)
+        return _is_loopback_host(parsed.hostname or "")
+    except Exception:
+        return False
+
+
+def _require_local(request: Request) -> None:
+    client_host = request.client.host if request.client else ""
+    origin = request.headers.get("origin", "")
+    if not _is_loopback_host(client_host) or not _is_allowed_origin(origin):
+        raise HTTPException(status_code=403, detail="Yalnizca yerel PC erisimine acik")
+
+
+def handle_udp_datagram(rt: VeloDeckRuntime, data: bytes, source_ip: str = "") -> bool:
+    """Authenticate 4-byte session key + client IP and dispatch binary input packets."""
+    if source_ip and rt.state.client_ip and source_ip != rt.state.client_ip:
+        return False
+    if len(data) <= 4 or not secrets.compare_digest(data[:4], rt.state.udp_key):
+        return False
+    payload = data[4:]
+    tag = payload[0]
+    try:
+        if tag == PKT_RACE:
+            rt.gamepad.update_race(decode_race_packet(payload))
+        elif tag == PKT_GAMEPAD:
+            rt.gamepad.update_gamepad(decode_gamepad_packet(payload))
+        elif tag == PKT_MOUSE_MOVE:
+            dx, dy = decode_mouse_move_packet(payload)
+            rt.input.move_mouse(
+                dx,
+                dy,
+                rt.state.mouse_sensitivity,
+                rt.state.mouse_acceleration,
+            )
+        else:
+            return False
+        rt.state.last_packet_ts = time.monotonic()
+        return True
+    except ValueError:
+        return False
+
+
+class _UdpControlProtocol(asyncio.DatagramProtocol):
+    def __init__(self, runtime: VeloDeckRuntime) -> None:
+        self._rt = runtime
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        handle_udp_datagram(self._rt, data, addr[0] if addr else "")
+
+
+def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
+    rt = runtime or VeloDeckRuntime()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        transport = None
+        if rt.state.udp_port >= 0:
+            loop = asyncio.get_running_loop()
+            try:
+                transport, _ = await loop.create_datagram_endpoint(
+                    lambda: _UdpControlProtocol(rt),
+                    local_addr=("0.0.0.0", rt.state.udp_port),
+                )
+            except OSError:
+                transport = None
+        try:
+            yield
+        finally:
+            if transport is not None:
+                transport.close()
+
+    app = FastAPI(title="VeloDeck", version="1.0.0", lifespan=lifespan)
+    app.state.runtime = rt
+
+    @app.middleware("http")
+    async def _guard_static_local(request: Request, call_next):
+        if request.url.path.startswith("/static/"):
+            try:
+                _require_local(request)
+            except HTTPException as exc:
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        return await call_next(request)
+
+    if UI_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(UI_DIR)), name="static")
+
+    @app.get("/")
+    async def index(request: Request) -> FileResponse:
+        _require_local(request)
+        return FileResponse(str(UI_DIR / "index.html"))
+
+    @app.get("/api/status")
+    async def api_status(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse(rt.build_status())
+
+    @app.post("/api/window/show")
+    async def api_window_show(request: Request) -> JSONResponse:
+        _require_local(request)
+        if rt.on_show_window is not None:
+            rt.on_show_window()
+        return JSONResponse({"ok": True})
+
+    @app.get("/api/qr.png")
+    async def api_qr(request: Request) -> Response:
+        _require_local(request)
+        rt.state.refresh_lan_ip()
+        payload = json.dumps(rt.state.qr_payload(), separators=(",", ":"))
+        qr = qrcode.QRCode(
+            version=None,
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=8,
+            border=2,
+        )
+        qr.add_data(payload)
+        qr.make(fit=True)
+        img = qr.make_image(fill_color="#0B0D12", back_color="#F1F5F9")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return Response(content=buf.getvalue(), media_type="image/png")
+
+    @app.post("/api/pin/regenerate")
+    async def api_regenerate_pin(request: Request) -> JSONResponse:
+        _require_local(request)
+        pin, _ = rt.state.regenerate_pin()
+        ws = rt.active_control_ws
+        if ws is not None:
+            try:
+                await ws.close(code=4401, reason="PIN regenerated")
+            except Exception:
+                pass
+        return JSONResponse({"pin": pin})
+
+    @app.get("/api/devices")
+    async def api_devices_list(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse({"devices": rt.paired_devices.list_devices()})
+
+    @app.post("/api/devices/revoke-all")
+    async def api_devices_revoke_all(request: Request) -> JSONResponse:
+        _require_local(request)
+        removed = rt.paired_devices.revoke_all()
+        ws = rt.active_control_ws
+        if ws is not None:
+            try:
+                await ws.close(code=4401, reason="All devices revoked")
+            except Exception:
+                pass
+        return JSONResponse({"ok": True, "removed": removed, "devices": []})
+
+    @app.post("/api/devices/{device_id}/revoke")
+    async def api_device_revoke(request: Request, device_id: str) -> JSONResponse:
+        _require_local(request)
+        ok = rt.paired_devices.revoke_device(device_id)
+        if rt.state.active_device_id == device_id and rt.active_control_ws is not None:
+            try:
+                await rt.active_control_ws.close(code=4401, reason="Device revoked")
+            except Exception:
+                pass
+        return JSONResponse({"ok": ok, "devices": rt.paired_devices.list_devices()})
+
+    @app.post("/api/gamepad/reset")
+    async def api_gamepad_reset(request: Request) -> JSONResponse:
+        _require_local(request)
+        rt.gamepad.reset_neutral()
+        return JSONResponse({"ok": True})
+
+    @app.post("/api/gamepad/driver")
+    async def api_gamepad_driver(request: Request, body: GamepadDriverRequest) -> JSONResponse:
+        _require_local(request)
+        driver = body.driver.strip().lower()
+        if driver not in VALID_RACE_DRIVERS:
+            return JSONResponse(
+                {"ok": False, "error": f"Gecersiz surucu: {body.driver}"},
+                status_code=400,
+            )
+        state = rt.gamepad.set_race_driver(driver)
+        return JSONResponse({"ok": True, "gamepad": state})
+
+    @app.post("/api/gamepad/vjoy/configure")
+    async def api_gamepad_vjoy_configure(request: Request) -> JSONResponse:
+        _require_local(request)
+        ok, msg = await asyncio.to_thread(rt.gamepad.configure_vjoy)
+        return JSONResponse(
+            {"ok": ok, "message": msg, "gamepad": rt.gamepad.get_live_state()},
+            status_code=200 if ok else 400,
+        )
+
+    @app.post("/api/gamepad/test-axis")
+    async def api_gamepad_test_axis(request: Request, body: AxisTestRequest) -> JSONResponse:
+        _require_local(request)
+        ok, msg = rt.gamepad.trigger_axis_test(body.axis, body.delay_sec)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
+
+    @app.post("/api/telemetry/config")
+    async def api_telemetry_config(request: Request, body: TelemetryConfigRequest) -> JSONResponse:
+        _require_local(request)
+        status = rt.telemetry.set_config(body.enabled, body.port)
+        return JSONResponse(status, status_code=400 if status.get("error") else 200)
+
+    @app.get("/api/update/check")
+    async def api_update_check(request: Request) -> JSONResponse:
+        _require_local(request)
+        res = await asyncio.to_thread(check_latest_release)
+        return JSONResponse(res)
+
+    @app.post("/api/update/apply-pc")
+    async def api_update_apply_pc(request: Request, body: ApplyUpdateRequest) -> JSONResponse:
+        _require_local(request)
+        ok, msg = await asyncio.to_thread(apply_pc_update, body.download_url)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
+
+    @app.post("/api/settings")
+    async def api_settings(request: Request, body: SensitivityRequest) -> JSONResponse:
+        _require_local(request)
+        if body.mouse_sensitivity is not None:
+            rt.state.mouse_sensitivity = clamp_float(body.mouse_sensitivity, 0.2, 5.0)
+        if body.scroll_sensitivity is not None:
+            rt.state.scroll_sensitivity = clamp_float(body.scroll_sensitivity, 0.2, 4.0)
+        return JSONResponse(
+            {
+                "mouse_sensitivity": rt.state.mouse_sensitivity,
+                "scroll_sensitivity": rt.state.scroll_sensitivity,
+            }
+        )
+
+    @app.post("/api/race-settings")
+    async def api_race_settings(request: Request, body: RaceSettingsRequest) -> JSONResponse:
+        _require_local(request)
+        patch = body.model_dump(exclude_none=True)
+        updated = rt.state.update_race_settings(patch)
+        ws = rt.active_control_ws
+        if ws is not None:
+            try:
+                await ws.send_text(json.dumps({"type": "race_settings", **updated}))
+            except Exception:
+                pass
+        return JSONResponse(updated)
+
+    @app.post("/api/race-presets")
+    async def api_race_presets_upsert(request: Request, body: CustomPresetRequest) -> JSONResponse:
+        _require_local(request)
+        saved = rt.custom_presets.upsert_preset(body.model_dump(exclude_none=True))
+        all_presets = rt.custom_presets.list_presets()
+        ws = rt.active_control_ws
+        if ws is not None:
+            try:
+                await ws.send_text(json.dumps({"type": "custom_race_presets", "presets": all_presets}))
+            except Exception:
+                pass
+        return JSONResponse({"ok": True, "preset": saved, "presets": all_presets})
+
+    @app.delete("/api/race-presets/{preset_id}")
+    async def api_race_presets_delete(request: Request, preset_id: str) -> JSONResponse:
+        _require_local(request)
+        deleted = rt.custom_presets.delete_preset(preset_id)
+        all_presets = rt.custom_presets.list_presets()
+        ws = rt.active_control_ws
+        if ws is not None:
+            try:
+                await ws.send_text(json.dumps({"type": "custom_race_presets", "presets": all_presets}))
+            except Exception:
+                pass
+        return JSONResponse({"ok": deleted, "presets": all_presets})
+
+    @app.get("/api/adb/devices")
+    async def api_adb_devices(request: Request) -> JSONResponse:
+        _require_local(request)
+        available, devices, err = await asyncio.to_thread(adb_bridge.list_devices)
+        return JSONResponse(
+            {
+                "adb_available": available,
+                "devices": [
+                    {"serial": d.serial, "state": d.state, "model": d.model}
+                    for d in devices
+                ],
+                "error": err,
+                "apk_ready": adb_bridge.default_apk_path().is_file(),
+            }
+        )
+
+    @app.post("/api/adb/connect")
+    async def api_adb_connect(request: Request, body: AdbActionRequest | None = None) -> JSONResponse:
+        _require_local(request)
+        serial = body.serial if body else None
+        ok, msg = await asyncio.to_thread(adb_bridge.connect_usb_reverse, rt.state.port, serial)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
+
+    @app.post("/api/adb/install-apk")
+    async def api_adb_install(request: Request, body: AdbActionRequest | None = None) -> JSONResponse:
+        _require_local(request)
+        serial = body.serial if body else None
+        ok, msg = await asyncio.to_thread(adb_bridge.install_apk, None, serial)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
+
+    @app.get("/api/camera/preview.jpg")
+    async def api_camera_preview(request: Request) -> Response:
+        _require_local(request)
+        frame = rt.camera.get_preview_jpeg()
+        if not frame:
+            return Response(status_code=204)
+        return Response(content=frame, media_type="image/jpeg")
+
+    def _require_token(request: Request, token: str = "") -> None:
+        hdr = request.headers.get("x-velodeck-token", "")
+        if not rt.state.verify_token(hdr or token):
+            raise HTTPException(status_code=401, detail="Yetkisiz istek")
+
+    @app.get("/api/files/roots")
+    async def api_files_roots(request: Request, token: str = Query(default="")) -> JSONResponse:
+        _require_token(request, token)
+        roots = await asyncio.to_thread(file_engine.get_roots)
+        return JSONResponse({"roots": roots})
+
+    @app.get("/api/files/list")
+    async def api_files_list(
+        request: Request,
+        path: str = Query(default=""),
+        token: str = Query(default=""),
+    ) -> JSONResponse:
+        _require_token(request, token)
+        try:
+            listing = await asyncio.to_thread(file_engine.list_directory, path or None)
+            return JSONResponse(listing)
+        except (FileNotFoundError, PermissionError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.get("/api/files/download")
+    async def api_files_download(
+        request: Request,
+        path: str = Query(...),
+        token: str = Query(default=""),
+    ) -> FileResponse:
+        _require_token(request, token)
+        try:
+            target = await asyncio.to_thread(file_engine.resolve_safe_file, path)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        return FileResponse(str(target), filename=target.name)
+
+    @app.post("/api/files/upload")
+    async def api_files_upload(
+        request: Request,
+        name: str = Query(default="dosya.bin"),
+        dir: str = Query(default=""),
+        token: str = Query(default=""),
+    ) -> JSONResponse:
+        _require_token(request, token)
+        dest = await asyncio.to_thread(file_engine.resolve_upload_dest, dir or None, name)
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        written = 0
+        try:
+            with open(tmp, "wb") as fp:
+                async for chunk in request.stream():
+                    if chunk:
+                        fp.write(chunk)
+                        written += len(chunk)
+            tmp.replace(dest)
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail=str(exc))
+        return JSONResponse({"ok": True, "path": str(dest), "name": dest.name, "size": written})
+
+    @app.post("/api/files/open")
+    async def api_files_open(
+        request: Request,
+        body: FileOpenRequest,
+        token: str = Query(default=""),
+    ) -> JSONResponse:
+        _require_token(request, token)
+        try:
+            target = await asyncio.to_thread(file_engine.resolve_safe_file, body.path)
+            if os.name == "nt":
+                os.startfile(str(target))
+            return JSONResponse({"ok": True})
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    def _reset_phone_transfer_status() -> None:
+        rt.phone_transfer_status = {
+            "active": False,
+            "direction": "",
+            "name": "",
+            "bytes_done": 0,
+            "total_bytes": 0,
+        }
+
+    @app.get("/api/phone-files/list")
+    async def api_phone_files_list(request: Request, path: str = Query(default="")) -> JSONResponse:
+        _require_local(request)
+        ws = rt.active_control_ws
+        if ws is None:
+            return JSONResponse({"ok": False, "error": "Telefon bagli degil."}, status_code=409)
+
+        req_id = secrets.token_hex(8)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        rt.phone_fs_futures[req_id] = fut
+        try:
+            await ws.send_text(json.dumps({"type": "phone_fs_list", "req_id": req_id, "path": path}))
+            res = await asyncio.wait_for(fut, timeout=10.0)
+            return JSONResponse(res)
+        except asyncio.TimeoutError:
+            return JSONResponse({"ok": False, "error": "Telefon yanit vermedi."}, status_code=504)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+        finally:
+            rt.phone_fs_futures.pop(req_id, None)
+
+    @app.post("/api/phone-files/pull")
+    async def api_phone_files_pull(request: Request, body: PhonePullRequest) -> JSONResponse:
+        _require_local(request)
+        ws = rt.active_control_ws
+        if ws is None:
+            return JSONResponse({"ok": False, "error": "Telefon bagli degil."}, status_code=409)
+
+        transfer_id = secrets.token_hex(8)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        rt.phone_pull_transfers[transfer_id] = {"future": fut, "path": body.path}
+        try:
+            await ws.send_text(
+                json.dumps({"type": "phone_fs_pull", "transfer_id": transfer_id, "path": body.path})
+            )
+            res = await asyncio.wait_for(fut, timeout=300.0)
+            return JSONResponse(res)
+        except asyncio.TimeoutError:
+            return JSONResponse({"ok": False, "error": "Dosya aktarimi zaman asimina ugradi."}, status_code=504)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+        finally:
+            rt.phone_pull_transfers.pop(transfer_id, None)
+            _reset_phone_transfer_status()
+
+    @app.post("/api/phone-files/push")
+    async def api_phone_files_push(
+        request: Request,
+        dir: str = Query(default=""),
+        name: str = Query(default="dosya.bin"),
+    ) -> JSONResponse:
+        _require_local(request)
+        ws = rt.active_control_ws
+        if ws is None:
+            return JSONResponse({"ok": False, "error": "Telefon bagli degil."}, status_code=409)
+
+        clean_name = file_engine.sanitize_filename(name)
+        transfer_id = secrets.token_hex(8)
+        tmp_path = Path(tempfile.gettempdir()) / f"velodeck_push_{transfer_id}.tmp"
+        written = 0
+        try:
+            total_hdr = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            total_hdr = 0
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        try:
+            rt.phone_transfer_status = {
+                "active": True,
+                "direction": "push",
+                "name": clean_name,
+                "bytes_done": 0,
+                "total_bytes": total_hdr,
+            }
+            with open(tmp_path, "wb") as fp:
+                async for chunk in request.stream():
+                    if chunk:
+                        fp.write(chunk)
+                        written += len(chunk)
+                        rt.phone_transfer_status["bytes_done"] = written
+
+            rt.phone_push_transfers[transfer_id] = {
+                "future": fut,
+                "temp_path": tmp_path,
+                "name": clean_name,
+                "size": written,
+            }
+            rt.phone_transfer_status = {
+                "active": True,
+                "direction": "push",
+                "name": clean_name,
+                "bytes_done": 0,
+                "total_bytes": written,
+            }
+            await ws.send_text(
+                json.dumps(
+                    {
+                        "type": "phone_fs_push",
+                        "transfer_id": transfer_id,
+                        "dir": dir,
+                        "name": clean_name,
+                        "size": written,
+                    }
+                )
+            )
+            res = await asyncio.wait_for(fut, timeout=300.0)
+            return JSONResponse(res)
+        except asyncio.TimeoutError:
+            return JSONResponse({"ok": False, "error": "Telefona gonderim zaman asimina ugradi."}, status_code=504)
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+        finally:
+            rt.phone_push_transfers.pop(transfer_id, None)
+            tmp_path.unlink(missing_ok=True)
+            _reset_phone_transfer_status()
+
+    @app.post("/api/phone-files/open-downloads")
+    async def api_phone_files_open_downloads(request: Request) -> JSONResponse:
+        _require_local(request)
+        dl_dir = await asyncio.to_thread(file_engine.default_upload_dir)
+        if os.name == "nt":
+            os.startfile(str(dl_dir))
+        return JSONResponse({"ok": True, "path": str(dl_dir)})
+
+    @app.post("/api/phone-files/open-local")
+    async def api_phone_files_open_local(request: Request, body: LocalFileOpenRequest) -> JSONResponse:
+        _require_local(request)
+        try:
+            target = await asyncio.to_thread(file_engine.resolve_safe_file, body.path)
+            allowed_root = file_engine.default_upload_dir().resolve()
+            if not target.is_relative_to(allowed_root):
+                raise HTTPException(status_code=403, detail="Yalnizca VeloDeck indirilenleri acilabilir")
+            if os.name == "nt":
+                os.startfile(str(target))
+            return JSONResponse({"ok": True})
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/phone-files/relay-upload")
+    async def api_phone_files_relay_upload(
+        request: Request,
+        transfer_id: str = Query(...),
+        name: str = Query(default="dosya.bin"),
+        token: str = Query(default=""),
+    ) -> JSONResponse:
+        _require_token(request, token)
+        entry = rt.phone_pull_transfers.get(transfer_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Gecersiz transfer_id")
+
+        dest = await asyncio.to_thread(file_engine.resolve_upload_dest, None, name)
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        written = 0
+        try:
+            total_hdr = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            total_hdr = 0
+        rt.phone_transfer_status = {
+            "active": True,
+            "direction": "pull",
+            "name": dest.name,
+            "bytes_done": 0,
+            "total_bytes": total_hdr,
+        }
+        try:
+            with open(tmp, "wb") as fp:
+                async for chunk in request.stream():
+                    if chunk:
+                        fp.write(chunk)
+                        written += len(chunk)
+                        rt.phone_transfer_status["bytes_done"] = written
+            tmp.replace(dest)
+            result = {"ok": True, "path": str(dest), "name": dest.name, "size": written}
+            fut = entry.get("future")
+            if isinstance(fut, asyncio.Future) and not fut.done():
+                fut.set_result(result)
+            return JSONResponse(result)
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            fut = entry.get("future")
+            if isinstance(fut, asyncio.Future) and not fut.done():
+                fut.set_result({"ok": False, "error": str(exc)})
+            raise HTTPException(status_code=500, detail=str(exc))
+        finally:
+            _reset_phone_transfer_status()
+
+    @app.get("/api/phone-files/relay-download")
+    async def api_phone_files_relay_download(
+        request: Request,
+        transfer_id: str = Query(...),
+        token: str = Query(default=""),
+    ) -> FileResponse:
+        _require_token(request, token)
+        entry = rt.phone_push_transfers.get(transfer_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Gecersiz transfer_id")
+        temp_path = Path(entry["temp_path"])
+        if not temp_path.is_file():
+            raise HTTPException(status_code=404, detail="Dosya bulunamadi")
+        return FileResponse(str(temp_path), filename=str(entry["name"]))
+
+    @app.websocket("/ws/control")
+    async def ws_control(websocket: WebSocket) -> None:
+        await websocket.accept()
+        origin = websocket.headers.get("origin", "")
+        if origin and not _is_allowed_origin(origin):
+            await websocket.close(code=4403, reason="Forbidden origin")
+            return
+        client_ip = websocket.client.host if websocket.client else ""
+        if rt.state.is_auth_locked(client_ip):
+            await websocket.close(code=4429, reason="Too many failed PIN attempts")
+            return
+
+        authenticated = False
+        telemetry_task: asyncio.Task[None] | None = None
+        try:
+            raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
+            auth_msg = json.loads(raw_auth)
+            if not isinstance(auth_msg, dict) or auth_msg.get("type") != "auth":
+                await websocket.close(code=4401, reason="Invalid auth frame")
+                return
+
+            device = str(auth_msg.get("device", "Android"))[:48]
+            transport = str(auth_msg.get("transport", "wifi"))[:16]
+            raw_device_key = str(auth_msg.get("device_key", "")).strip()
+            raw_pin = str(auth_msg.get("pin", "")).strip()
+
+            paired_info = rt.paired_devices.verify_device(raw_device_key, device) if raw_device_key else None
+            pin_ok = rt.state.verify_pin(raw_pin) if paired_info is None else False
+
+            if paired_info is None and not pin_ok:
+                locked = rt.state.record_auth_failure(client_ip)
+                await websocket.close(
+                    code=4429 if locked else 4401,
+                    reason="Too many failed PIN attempts" if locked else "Invalid PIN",
+                )
+                return
+
+            rt.state.clear_auth_failures(client_ip)
+            paired_id = str(paired_info["id"]) if paired_info else ""
+            issued_device_key = ""
+            if paired_info is None and bool(auth_msg.get("remember", True)):
+                paired_id, issued_device_key = rt.paired_devices.issue_device(device)
+
+            prev = rt.active_control_ws
+            if prev is not None and prev is not websocket:
+                try:
+                    await prev.close(code=4409, reason="Replaced by new connection")
+                except Exception:
+                    pass
+
+            rt.active_control_ws = websocket
+            authenticated = True
+            rt.state.set_connected(device, transport, client_ip=client_ip, device_id=paired_id)
+            auth_ok_payload: dict[str, Any] = {
+                "type": "auth_ok",
+                "token": rt.state.token,
+                "pc_name": rt.state.pc_name,
+                "udp_port": rt.state.udp_port,
+                "udp_key": rt.state.udp_key.hex(),
+                "monitors": rt.screen.get_monitors(),
+                "custom_race_presets": rt.custom_presets.list_presets(),
+            }
+            if issued_device_key:
+                auth_ok_payload["device_key"] = issued_device_key
+                auth_ok_payload["device_id"] = paired_id
+            elif paired_id:
+                auth_ok_payload["device_id"] = paired_id
+            await websocket.send_text(json.dumps(auth_ok_payload))
+
+            async def _telemetry_forwarder() -> None:
+                while rt.active_control_ws is websocket:
+                    if rt.state.active_mode == "race":
+                        latest = rt.telemetry.get_latest()
+                        if latest is not None and latest.get("is_race_on"):
+                            await websocket.send_text(json.dumps({"type": "telemetry", **latest}))
+                            await asyncio.sleep(0.05)
+                            continue
+                    await asyncio.sleep(0.25)
+
+            telemetry_task = asyncio.create_task(_telemetry_forwarder())
+
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+
+                raw_bytes = msg.get("bytes")
+                if raw_bytes is not None:
+                    if not raw_bytes:
+                        continue
+                    tag = raw_bytes[0]
+                    if tag == PKT_RACE:
+                        rt.gamepad.update_race(decode_race_packet(raw_bytes))
+                    elif tag == PKT_GAMEPAD:
+                        rt.gamepad.update_gamepad(decode_gamepad_packet(raw_bytes))
+                    elif tag == PKT_MOUSE_MOVE:
+                        dx, dy = decode_mouse_move_packet(raw_bytes)
+                        rt.input.move_mouse(
+                            dx,
+                            dy,
+                            rt.state.mouse_sensitivity,
+                            rt.state.mouse_acceleration,
+                        )
+                    rt.state.last_packet_ts = time.monotonic()
+                    continue
+
+                raw_text = msg.get("text")
+                if raw_text is None:
+                    continue
+                data = json.loads(raw_text)
+                if not isinstance(data, dict):
+                    continue
+                mtype = data.get("type")
+                rt.state.last_packet_ts = time.monotonic()
+
+                if mtype == "ping":
+                    client_ping = data.get("rtt_ms")
+                    if isinstance(client_ping, (int, float)) and 0 <= client_ping <= 9999:
+                        rt.state.ping_ms = int(client_ping)
+                    await websocket.send_text(
+                        json.dumps({"type": "pong", "ts": data.get("ts", 0)})
+                    )
+                elif mtype == "mode":
+                    mode = str(data.get("mode", "home"))
+                    if mode in VALID_MODES:
+                        if mode not in ("race", "gamepad"):
+                            rt.gamepad.reset_neutral()
+                        elif mode == "race":
+                            rt.gamepad.reset_neutral()
+                            rt.gamepad.prepare_race_mode()
+                        if mode not in ("touchpad", "screen"):
+                            rt.input.release_all_modifiers()
+                        if mode != "camera" and rt.camera.get_stats()["active"]:
+                            await asyncio.to_thread(rt.camera.stop)
+                        rt.state.active_mode = mode
+                elif mtype == "race":
+                    rt.gamepad.update_race(parse_race_json(data))
+                elif mtype == "gamepad":
+                    rt.gamepad.update_gamepad(parse_gamepad_json(data))
+                elif mtype == "mouse_move":
+                    rt.input.move_mouse(
+                        float(data.get("dx", 0.0)),
+                        float(data.get("dy", 0.0)),
+                        rt.state.mouse_sensitivity,
+                        rt.state.mouse_acceleration,
+                    )
+                elif mtype == "mouse_abs":
+                    mon_idx = int(data.get("monitor", 1))
+                    rt.input.move_mouse_abs(
+                        float(data.get("nx", 0.5)),
+                        float(data.get("ny", 0.5)),
+                        str(data.get("action", "move")),
+                        rt.screen.get_monitor_rect(mon_idx),
+                    )
+                elif mtype == "mouse_click":
+                    rt.input.mouse_click(
+                        str(data.get("button", "left")),
+                        str(data.get("action", "click")),
+                    )
+                elif mtype == "mouse_scroll":
+                    rt.input.scroll_mouse(
+                        float(data.get("dx", 0.0)),
+                        float(data.get("dy", 0.0)),
+                        rt.state.scroll_sensitivity,
+                        rt.state.natural_scroll,
+                    )
+                elif mtype == "input_settings":
+                    if "mouse_sensitivity" in data:
+                        rt.state.mouse_sensitivity = clamp_float(float(data["mouse_sensitivity"]), 0.2, 5.0)
+                    if "scroll_sensitivity" in data:
+                        rt.state.scroll_sensitivity = clamp_float(float(data["scroll_sensitivity"]), 0.2, 4.0)
+                    if "acceleration" in data:
+                        rt.state.mouse_acceleration = bool(data["acceleration"])
+                    if "natural_scroll" in data:
+                        rt.state.natural_scroll = bool(data["natural_scroll"])
+                elif mtype == "race_settings":
+                    rt.state.update_race_settings(data)
+                elif mtype == "custom_race_presets":
+                    if data.get("mode") == "merge":
+                        merged, differs = rt.custom_presets.merge_presets(data.get("presets"))
+                        if differs:
+                            await websocket.send_text(
+                                json.dumps({"type": "custom_race_presets", "presets": merged})
+                            )
+                    else:
+                        rt.custom_presets.replace_all(data.get("presets"))
+                elif mtype == "key_text":
+                    rt.input.type_text(str(data.get("text", "")))
+                elif mtype == "key_action":
+                    rt.input.key_action(str(data.get("key", "")), str(data.get("action", "tap")))
+                elif mtype == "key_combo":
+                    rt.input.trigger_combo(str(data.get("combo", "")))
+                elif mtype == "system_action":
+                    await asyncio.to_thread(trigger_system_action, str(data.get("action", "")))
+                elif mtype == "telemetry_config":
+                    rt.telemetry.set_config(bool(data.get("enabled", False)), int(data.get("port", 5300)))
+                elif mtype == "clipboard_set":
+                    ok = await asyncio.to_thread(set_clipboard_text, str(data.get("text", "")))
+                    await websocket.send_text(
+                        json.dumps({
+                            "type": "action_feedback",
+                            "ok": ok,
+                            "message": "Pano PC'ye aktarıldı" if ok else "PC panosuna yazılamadı",
+                        })
+                    )
+                elif mtype == "clipboard_get":
+                    clip_text = await asyncio.to_thread(get_clipboard_text)
+                    await websocket.send_text(json.dumps({"type": "clipboard_text", "text": clip_text}))
+                elif mtype == "sys_stats_req":
+                    snap = await asyncio.to_thread(get_system_snapshot)
+                    await websocket.send_text(json.dumps({"type": "sys_stats", "data": snap}))
+                elif mtype == "shutdown_timer":
+                    ok, msg = await asyncio.to_thread(schedule_shutdown_timer, int(data.get("minutes", 0)))
+                    await websocket.send_text(json.dumps({"type": "action_feedback", "ok": ok, "message": msg}))
+                elif mtype == "camera_config":
+                    active = bool(data.get("active", False))
+                    if active:
+                        rt.camera.start(
+                            width=int(data.get("width", 1280)),
+                            height=int(data.get("height", 720)),
+                            fps=int(data.get("fps", 30)),
+                        )
+                    else:
+                        await asyncio.to_thread(rt.camera.stop)
+                elif mtype == "phone_fs_res":
+                    req_id = str(data.get("req_id", ""))
+                    fut = rt.phone_fs_futures.get(req_id)
+                    if fut is None and req_id in rt.phone_pull_transfers:
+                        cand = rt.phone_pull_transfers[req_id].get("future")
+                        if isinstance(cand, asyncio.Future):
+                            fut = cand
+                    if fut is None and req_id in rt.phone_push_transfers:
+                        cand = rt.phone_push_transfers[req_id].get("future")
+                        if isinstance(cand, asyncio.Future):
+                            fut = cand
+                    if fut is not None and not fut.done():
+                        fut.set_result(data)
+        except (asyncio.TimeoutError, json.JSONDecodeError, ValueError):
+            try:
+                await websocket.close(code=4401)
+            except Exception:
+                pass
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if telemetry_task is not None:
+                telemetry_task.cancel()
+            if authenticated and rt.active_control_ws is websocket:
+                rt.active_control_ws = None
+                rt.cancel_phone_fs_pending("Telefon baglantisi kesildi.")
+                rt.gamepad.reset_neutral()
+                rt.input.release_all_modifiers()
+                await asyncio.to_thread(rt.camera.stop)
+                rt.state.set_disconnected()
+
+    @app.websocket("/ws/camera")
+    async def ws_camera(websocket: WebSocket, token: str = Query(default="")) -> None:
+        if not rt.state.verify_token(token):
+            await websocket.close(code=4401, reason="Invalid session token")
+            return
+        await websocket.accept()
+        prev_cam = rt.active_camera_ws
+        rt.active_camera_ws = websocket
+        if prev_cam is not None and prev_cam is not websocket:
+            try:
+                await prev_cam.close(code=4409, reason="Replaced by new camera stream")
+            except Exception:
+                pass
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                frame_bytes = msg.get("bytes")
+                if frame_bytes:
+                    rt.camera.push_jpeg(frame_bytes)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if rt.active_camera_ws is websocket:
+                rt.active_camera_ws = None
+                await asyncio.to_thread(rt.camera.stop)
+
+    @app.websocket("/ws/screen")
+    async def ws_screen(websocket: WebSocket, token: str = Query(default="")) -> None:
+        if not rt.state.verify_token(token):
+            await websocket.close(code=4401, reason="Invalid session token")
+            return
+        await websocket.accept()
+        prev_scr = rt.active_screen_ws
+        rt.active_screen_ws = websocket
+        if prev_scr is not None and prev_scr is not websocket:
+            try:
+                await prev_scr.close(code=4409, reason="Replaced by new screen stream")
+            except Exception:
+                pass
+
+        cfg = {"width": 1280, "height": 720, "quality": 72, "fps": 30, "monitor": 1}
+        stop_event = asyncio.Event()
+
+        async def _recv_config() -> None:
+            try:
+                while not stop_event.is_set():
+                    msg = await websocket.receive_text()
+                    data = json.loads(msg)
+                    if isinstance(data, dict):
+                        for k in ("width", "height", "quality", "fps", "monitor"):
+                            if k in data:
+                                cfg[k] = int(data[k])
+            except Exception:
+                stop_event.set()
+
+        recv_task = asyncio.create_task(_recv_config())
+        loop = asyncio.get_running_loop()
+        frame_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=1)
+
+        def _offer_frame(frame: bytes) -> None:
+            if frame_queue.full():
+                try:
+                    frame_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                frame_queue.put_nowait(frame)
+            except asyncio.QueueFull:
+                pass
+
+        def _capture_worker() -> None:
+            win_start = time.monotonic()
+            win_frames = 0
+            try:
+                rt.screen.set_active(True)
+                with rt.screen.open_session() as sess:
+                    while not stop_event.is_set():
+                        t0 = time.monotonic()
+                        jpeg = sess.capture_framed_jpeg(
+                            cfg["width"],
+                            cfg["height"],
+                            cfg["quality"],
+                            cfg["monitor"],
+                            rt.input.get_cursor_normalized,
+                        )
+                        if jpeg:
+                            loop.call_soon_threadsafe(_offer_frame, jpeg)
+                            win_frames += 1
+                            now = time.monotonic()
+                            if now - win_start >= 1.0:
+                                rt.screen.record_fps(win_frames / (now - win_start))
+                                win_frames = 0
+                                win_start = now
+                        interval = 1.0 / max(5, min(60, cfg["fps"]))
+                        sleep_for = max(0.004, interval - (time.monotonic() - t0))
+                        time.sleep(sleep_for)
+            except Exception:
+                pass
+
+        cap_thread = threading.Thread(target=_capture_worker, name="VeloDeckScreen", daemon=True)
+        cap_thread.start()
+        try:
+            while not stop_event.is_set():
+                jpeg = await frame_queue.get()
+                await websocket.send_bytes(jpeg)
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            stop_event.set()
+            recv_task.cancel()
+            cap_thread.join(timeout=1.5)
+            if rt.active_screen_ws is websocket:
+                rt.active_screen_ws = None
+                rt.screen.set_active(False)
+
+    @app.websocket("/ws/dashboard")
+    async def ws_dashboard(websocket: WebSocket) -> None:
+        ws_host = websocket.client.host if websocket.client else ""
+        origin = websocket.headers.get("origin", "")
+        if not _is_loopback_host(ws_host) or not _is_allowed_origin(origin):
+            await websocket.close(code=4403, reason="Local access only")
+            return
+        await websocket.accept()
+        rt.dashboard_clients.add(websocket)
+        try:
+            while True:
+                await websocket.send_text(json.dumps(rt.build_status()))
+                await asyncio.sleep(0.05)  # 20 Hz crisp UI telemetry
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            rt.dashboard_clients.discard(websocket)
+
+    return app

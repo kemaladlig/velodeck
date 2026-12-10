@@ -1,0 +1,1647 @@
+(() => {
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+  function selectTab(targetTab, focusTab = false) {
+    for (const tab of tabs) {
+      const selected = tab === targetTab;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
+    for (const panel of panels) {
+      const match = panel.getAttribute("aria-labelledby") === targetTab.id;
+      panel.hidden = !match;
+      if (match) {
+        panel.tabIndex = 0;
+      } else {
+        panel.removeAttribute("tabindex");
+      }
+    }
+    if (focusTab) {
+      targetTab.focus();
+    }
+    if (targetTab.id === "tab-phone-files" && phoneConnected && !phoneFsLoadedForConn) {
+      loadPhoneFiles(phoneFsPath || "");
+    }
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => selectTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      const idx = tabs.indexOf(tab);
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        selectTab(tabs[(idx + 1) % tabs.length], true);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        selectTab(tabs[(idx - 1 + tabs.length) % tabs.length], true);
+      }
+    });
+  }
+
+  const els = {
+    pcHostLabel: document.getElementById("pc-host-label"),
+    appVersionPill: document.getElementById("app-version-pill"),
+    btnCheckUpdate: document.getElementById("btn-check-update"),
+    updateBanner: document.getElementById("update-banner"),
+    updateBannerText: document.getElementById("update-banner-text"),
+    btnApplyPcUpdate: document.getElementById("btn-apply-pc-update"),
+    linkReleaseNotes: document.getElementById("link-release-notes"),
+    btnDismissUpdate: document.getElementById("btn-dismiss-update"),
+    connPill: document.getElementById("conn-pill"),
+    connText: document.getElementById("conn-text"),
+    pingPill: document.getElementById("ping-pill"),
+    pingText: document.getElementById("ping-text"),
+    qrImg: document.getElementById("qr-img"),
+    pinValue: document.getElementById("pin-value"),
+    lanAddr: document.getElementById("lan-addr"),
+    modeBadge: document.getElementById("mode-badge"),
+    sessDevice: document.getElementById("sess-device"),
+    sessTransport: document.getElementById("sess-transport"),
+    sessMode: document.getElementById("sess-mode"),
+    sessPing: document.getElementById("sess-ping"),
+    adbDeviceList: document.getElementById("adb-device-list"),
+    adbFeedback: document.getElementById("adb-feedback"),
+    btnAdbApk: document.getElementById("btn-adb-apk"),
+    pairedDeviceList: document.getElementById("paired-device-list"),
+    btnRevokeAll: document.getElementById("btn-revoke-all"),
+    vigemBadge: document.getElementById("vigem-badge"),
+    vigemNote: document.getElementById("vigem-note"),
+    labelPedalBrake: document.getElementById("label-pedal-brake"),
+    labelPedalThrottle: document.getElementById("label-pedal-throttle"),
+    raceDriverBtns: Array.from(document.querySelectorAll("[data-race-driver]")),
+    vjoyActionBox: document.getElementById("vjoy-action-box"),
+    btnVjoyConfigure: document.getElementById("btn-vjoy-configure"),
+    vjoyFeedback: document.getElementById("vjoy-feedback"),
+    forzaBindHelper: document.getElementById("forza-bind-helper"),
+    testAxisBtns: Array.from(document.querySelectorAll("[data-test-axis]")),
+    bindHelperStatus: document.getElementById("bind-helper-status"),
+    wheelRotor: document.getElementById("wheel-rotor"),
+    steerDeg: document.getElementById("steer-deg"),
+    barBrake: document.getElementById("bar-brake"),
+    valBrake: document.getElementById("val-brake"),
+    barThrottle: document.getElementById("bar-throttle"),
+    valThrottle: document.getElementById("val-throttle"),
+    stickLeft: document.getElementById("stick-left"),
+    stickRight: document.getElementById("stick-right"),
+    btnMatrixItems: Array.from(document.querySelectorAll("#btn-matrix [data-bit]")),
+    sliderMouse: document.getElementById("slider-mouse"),
+    labelMouse: document.getElementById("label-mouse"),
+    sliderScroll: document.getElementById("slider-scroll"),
+    labelScroll: document.getElementById("label-scroll"),
+    inputBadge: document.getElementById("input-badge"),
+    inputError: document.getElementById("input-error"),
+    camBadge: document.getElementById("cam-badge"),
+    camRes: document.getElementById("cam-res"),
+    camFps: document.getElementById("cam-fps"),
+    camKbps: document.getElementById("cam-kbps"),
+    camFrames: document.getElementById("cam-frames"),
+    camError: document.getElementById("cam-error"),
+    toggleCamPreview: document.getElementById("toggle-cam-preview"),
+    camPreviewImg: document.getElementById("cam-preview-img"),
+    camPreviewEmpty: document.getElementById("cam-preview-empty"),
+    racePresetBadge: document.getElementById("race-preset-badge"),
+    presetBtns: Array.from(document.querySelectorAll("[data-preset]")),
+    customPresetRow: document.getElementById("custom-preset-row"),
+    inputPresetName: document.getElementById("input-preset-name"),
+    btnPresetSave: document.getElementById("btn-preset-save"),
+    btnPresetUpdate: document.getElementById("btn-preset-update"),
+    btnPresetDelete: document.getElementById("btn-preset-delete"),
+    btnPresetExport: document.getElementById("btn-preset-export"),
+    btnPresetImport: document.getElementById("btn-preset-import"),
+    presetImportBox: document.getElementById("preset-import-box"),
+    inputPresetJson: document.getElementById("input-preset-json"),
+    btnPresetImportApply: document.getElementById("btn-preset-import-apply"),
+    presetFeedback: document.getElementById("preset-feedback"),
+    toggleTelemetry: document.getElementById("toggle-telemetry"),
+    telemetryStatusText: document.getElementById("telemetry-status-text"),
+    curveModeBtns: Array.from(document.querySelectorAll("[data-curve-mode]")),
+    curveTemplateBtns: Array.from(document.querySelectorAll("[data-curve-template]")),
+    btnCurveReset: document.getElementById("btn-curve-reset"),
+    curveReadout: document.getElementById("curve-readout"),
+    curveSvg: document.getElementById("curve-editor-svg"),
+    curveGrid: document.getElementById("curve-grid"),
+    curveDeadzone: document.getElementById("curve-deadzone"),
+    curvePath: document.getElementById("curve-path"),
+    curveLiveDot: document.getElementById("curve-live-dot"),
+    curveGhostHandles: document.getElementById("curve-ghost-handles"),
+    curveHandles: [0, 1, 2, 3].map((i) => document.getElementById(`curve-handle-${i}`)),
+    pedalModeBtns: Array.from(document.querySelectorAll("[data-pedal-mode]")),
+    raceLayoutBtns: Array.from(document.querySelectorAll("[data-race-layout]")),
+    sliderRaceSens: document.getElementById("slider-race-sens"),
+    labelRaceSens: document.getElementById("label-race-sens"),
+    sliderRaceAngle: document.getElementById("slider-race-angle"),
+    labelRaceAngle: document.getElementById("label-race-angle"),
+    sliderRaceDeadzone: document.getElementById("slider-race-deadzone"),
+    labelRaceDeadzone: document.getElementById("label-race-deadzone"),
+    sliderRaceLinearity: document.getElementById("slider-race-linearity"),
+    labelRaceLinearity: document.getElementById("label-race-linearity"),
+    sliderRaceSmoothing: document.getElementById("slider-race-smoothing"),
+    labelRaceSmoothing: document.getElementById("label-race-smoothing"),
+    toggleRaceInvert: document.getElementById("toggle-race-invert"),
+    tabPhoneFiles: document.getElementById("tab-phone-files"),
+    phoneDropzone: document.getElementById("phone-files-dropzone"),
+    phoneFsBadge: document.getElementById("phone-fs-badge"),
+    btnPhoneRefresh: document.getElementById("btn-phone-refresh"),
+    btnPhoneUpload: document.getElementById("btn-phone-upload"),
+    inputPhoneUpload: document.getElementById("input-phone-upload"),
+    btnPhoneOpenDl: document.getElementById("btn-phone-open-dl"),
+    btnPhoneUp: document.getElementById("btn-phone-up"),
+    phoneRoots: document.getElementById("phone-roots"),
+    inputPhoneFilter: document.getElementById("input-phone-filter"),
+    phonePath: document.getElementById("phone-path"),
+    phoneTransferBox: document.getElementById("phone-transfer-box"),
+    phoneTransferLabel: document.getElementById("phone-transfer-label"),
+    phoneTransferPct: document.getElementById("phone-transfer-pct"),
+    phoneTransferProgress: document.getElementById("phone-transfer-progress"),
+    phoneFilesFeedback: document.getElementById("phone-files-feedback"),
+    btnPhoneOpenLast: document.getElementById("btn-phone-open-last"),
+    phonePermBox: document.getElementById("phone-perm-box"),
+    btnPhonePermRetry: document.getElementById("btn-phone-perm-retry"),
+    phoneFileList: document.getElementById("phone-file-list"),
+  };
+
+  const MODE_LABELS = {
+    home: "Ana Ekran",
+    race: "Direksiyon",
+    gamepad: "Gamepad",
+    touchpad: "Touchpad",
+    camera: "Sanal Kamera",
+    screen: "Uzak Ekran",
+    files: "Dosyalar",
+    macros: "Makro Deck",
+    monitor: "Sistem Monitörü",
+  };
+
+  const PRESET_LABELS = {
+    forza_race: "Forza Yarış",
+    forza_drift: "Forza Drift",
+    forza_highway: "Forza Hız",
+    arcade: "Arcade / Crew",
+    ets2: "Sim / ETS 2",
+    custom: "Özel Ayar",
+  };
+
+  const RACE_PRESETS = {
+    forza_race: { sensitivity: 1.0, max_angle: 55, deadzone: 0.03, linearity: 1.35, smoothing: 0.25, pedal_mode: "analog_up", layout: "forza", custom_curve_enabled: false, custom_curve: [0.25, 0.5, 0.75, 1.0] },
+    forza_drift: { sensitivity: 1.25, max_angle: 45, deadzone: 0.02, linearity: 1.05, smoothing: 0.14, pedal_mode: "analog_up", layout: "forza", custom_curve_enabled: false, custom_curve: [0.25, 0.5, 0.75, 1.0] },
+    forza_highway: { sensitivity: 0.85, max_angle: 65, deadzone: 0.04, linearity: 1.65, smoothing: 0.34, pedal_mode: "analog_up", layout: "forza", custom_curve_enabled: false, custom_curve: [0.25, 0.5, 0.75, 1.0] },
+    arcade: { sensitivity: 1.15, max_angle: 45, deadzone: 0.04, linearity: 1.15, smoothing: 0.20, pedal_mode: "digital", layout: "classic", custom_curve_enabled: false, custom_curve: [0.25, 0.5, 0.75, 1.0] },
+    ets2: { sensitivity: 0.90, max_angle: 85, deadzone: 0.03, linearity: 1.75, smoothing: 0.36, pedal_mode: "analog_up", layout: "classic", custom_curve_enabled: false, custom_curve: [0.25, 0.5, 0.75, 1.0] },
+  };
+
+  const CURVE_TEMPLATES = {
+    linear: [0.25, 0.50, 0.75, 1.00],
+    precision: [0.12, 0.34, 0.68, 1.00],
+    drift: [0.38, 0.68, 0.88, 1.00],
+    highway: [0.08, 0.24, 0.56, 0.92],
+  };
+
+  const DEFAULT_CUSTOM_CURVE = [0.25, 0.50, 0.75, 1.00];
+
+  const supportsAccentColor = CSS.supports("accent-color", "auto");
+  let previewTimer = null;
+  let lastPin = "";
+  let lastPairedSignature = "";
+  let phoneConnected = false;
+  let phoneFsLoadedForConn = false;
+  let phoneFsPath = "";
+  let phoneFsParent = "";
+  let phoneFsRoots = [];
+  let phoneFsEntries = [];
+  let lastPulledPath = "";
+  let currentMaxAngle = 55;
+  let currentRacePreset = "forza_race";
+  let currentPedalMode = "analog_up";
+  let currentRaceLayout = "forza";
+  let currentCustomCurveEnabled = false;
+  let currentCustomCurve = [...DEFAULT_CUSTOM_CURVE];
+  let customRacePresets = [];
+  let lastCustomPresetsSig = "";
+  let liveSteerNormalized = 0;
+  let activeDragHandle = -1;
+  let raceSyncLockUntil = 0;
+  let vjoyConfigureBusy = false;
+  let bindHelperErrorText = "";
+  let pendingPcUpdateUrl = "";
+
+  function sanitizeCustomCurve(raw) {
+    if (!Array.isArray(raw) || raw.length !== 4) return [...DEFAULT_CUSTOM_CURVE];
+    const pts = raw.map((v) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+    });
+    for (let i = 1; i < 4; i++) {
+      if (pts[i] < pts[i - 1]) pts[i] = pts[i - 1];
+    }
+    pts[3] = Math.max(0.35, Math.min(1, pts[3]));
+    return pts.map((v) => Math.round(v * 10000) / 10000);
+  }
+
+  function evaluateCustomCurve(norm, curve) {
+    if (!Number.isFinite(norm) || norm <= 0) return 0;
+    const pts = sanitizeCustomCurve(curve);
+    const ys = [0, pts[0], pts[1], pts[2], pts[3]];
+    if (norm >= 1) return ys[4];
+    const h = 0.25;
+    const d = [0, 1, 2, 3].map((k) => (ys[k + 1] - ys[k]) / h);
+    const m = [d[0], 0, 0, 0, d[3]];
+    for (let k = 1; k <= 3; k++) {
+      m[k] = d[k - 1] <= 0 || d[k] <= 0 ? 0 : (2 * d[k - 1] * d[k]) / (d[k - 1] + d[k]);
+    }
+    if (m[0] > 3 * d[0]) m[0] = 3 * d[0];
+    if (m[4] > 3 * d[3]) m[4] = 3 * d[3];
+    const idx = Math.min(3, Math.max(0, Math.floor(norm / h)));
+    const t = (norm - idx * h) / h;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    const val = (2 * t3 - 3 * t2 + 1) * ys[idx]
+      + (t3 - 2 * t2 + t) * h * m[idx]
+      + (-2 * t3 + 3 * t2) * ys[idx + 1]
+      + (t3 - t2) * h * m[idx + 1];
+    return Math.max(0, Math.min(1, val));
+  }
+
+  function initCurveGrid() {
+    if (!els.curveGrid || !els.curveGhostHandles) return;
+    const ns = "http://www.w3.org/2000/svg";
+    const cx = 180;
+    const cy = 75;
+    const halfW = 164;
+    const halfH = 61;
+    els.curveGrid.replaceChildren();
+    for (const frac of [0.25, 0.5, 0.75, 1.0]) {
+      for (const sign of [-1, 1]) {
+        const vx = cx + sign * frac * halfW;
+        const vl = document.createElementNS(ns, "line");
+        vl.setAttribute("x1", vx.toFixed(1));
+        vl.setAttribute("y1", "14");
+        vl.setAttribute("x2", vx.toFixed(1));
+        vl.setAttribute("y2", "136");
+        vl.setAttribute("class", "curve-grid-line");
+        els.curveGrid.appendChild(vl);
+
+        const hy = cy - sign * frac * halfH;
+        const hl = document.createElementNS(ns, "line");
+        hl.setAttribute("x1", "16");
+        hl.setAttribute("y1", hy.toFixed(1));
+        hl.setAttribute("x2", "344");
+        hl.setAttribute("y2", hy.toFixed(1));
+        hl.setAttribute("class", "curve-grid-line");
+        els.curveGrid.appendChild(hl);
+      }
+    }
+    els.curveGhostHandles.replaceChildren();
+    for (let i = 0; i < 4; i++) {
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("r", "4.5");
+      c.setAttribute("class", "curve-ghost-handle");
+      els.curveGhostHandles.appendChild(c);
+    }
+  }
+  initCurveGrid();
+
+  function renderCurveEditor() {
+    if (!els.curveSvg || !els.curvePath) return;
+    const cx = 180;
+    const cy = 75;
+    const halfW = 164;
+    const halfH = 61;
+    const linearity = Number(els.sliderRaceLinearity ? els.sliderRaceLinearity.value : 1.35) || 1.35;
+    const dz = (Number(els.sliderRaceDeadzone ? els.sliderRaceDeadzone.value : 3) || 0) / 100;
+    const sens = Math.max(0.5, Number(els.sliderRaceSens ? els.sliderRaceSens.value : 1.0) || 1.0);
+
+    for (const btn of els.curveModeBtns) {
+      const isCustom = btn.dataset.curveMode === "custom";
+      btn.setAttribute("aria-pressed", String(isCustom === currentCustomCurveEnabled));
+    }
+
+    if (els.curveDeadzone) {
+      const dzPx = Math.min(halfW, (dz / sens) * halfW);
+      els.curveDeadzone.setAttribute("x", (cx - dzPx).toFixed(1));
+      els.curveDeadzone.setAttribute("width", Math.max(2, dzPx * 2).toFixed(1));
+    }
+
+    const pts = sanitizeCustomCurve(currentCustomCurve);
+    const steps = 64;
+    let dStr = "";
+    for (let i = 0; i <= steps; i++) {
+      const nx = (i / steps) * 2 - 1;
+      const mag = Math.abs(nx);
+      const outMag = currentCustomCurveEnabled
+        ? evaluateCustomCurve(mag, pts)
+        : Math.pow(mag, linearity);
+      const oy = nx >= 0 ? outMag : -outMag;
+      const px = cx + nx * halfW;
+      const py = cy - oy * halfH;
+      dStr += `${i === 0 ? "M" : "L"}${px.toFixed(1)},${py.toFixed(1)}`;
+    }
+    els.curvePath.setAttribute("d", dStr);
+
+    const ghosts = els.curveGhostHandles ? Array.from(els.curveGhostHandles.children) : [];
+    for (let i = 0; i < 4; i++) {
+      const xFrac = (i + 1) * 0.25;
+      const yFrac = currentCustomCurveEnabled ? pts[i] : Math.pow(xFrac, linearity);
+      const handle = els.curveHandles[i];
+      if (handle) {
+        handle.setAttribute("cx", (cx + xFrac * halfW).toFixed(1));
+        handle.setAttribute("cy", (cy - yFrac * halfH).toFixed(1));
+        handle.setAttribute("aria-valuenow", String(Math.round(yFrac * 100)));
+        handle.classList.toggle("dragging", activeDragHandle === i);
+      }
+      if (ghosts[i]) {
+        ghosts[i].setAttribute("cx", (cx - xFrac * halfW).toFixed(1));
+        ghosts[i].setAttribute("cy", (cy + yFrac * halfH).toFixed(1));
+      }
+    }
+
+    if (els.curveLiveDot) {
+      const clampedSteer = Math.max(-1, Math.min(1, liveSteerNormalized));
+      const dotX = cx + clampedSteer * halfW;
+      const dotY = cy - clampedSteer * halfH;
+      els.curveLiveDot.setAttribute("cx", dotX.toFixed(1));
+      els.curveLiveDot.setAttribute("cy", dotY.toFixed(1));
+    }
+
+    if (els.curveReadout) {
+      if (activeDragHandle >= 0) {
+        const xp = (activeDragHandle + 1) * 25;
+        const yp = Math.round(pts[activeDragHandle] * 100);
+        els.curveReadout.textContent = `%${xp} Eğim → %${yp} Çıkış`;
+      } else if (currentCustomCurveEnabled) {
+        els.curveReadout.textContent = `Elle Grafik: ${pts.map((v) => `%${Math.round(v * 100)}`).join(" • ")}`;
+      } else {
+        els.curveReadout.textContent = `Otomatik (Linearity ${linearity.toFixed(2)})`;
+      }
+    }
+
+    if (els.sliderRaceLinearity) {
+      els.sliderRaceLinearity.style.opacity = currentCustomCurveEnabled ? "0.55" : "1";
+    }
+  }
+
+  function syncSliderUi(el, labelEl, valueText) {
+    if (!el) return;
+    if (labelEl) labelEl.textContent = valueText;
+    el.setAttribute("aria-valuetext", valueText);
+    if (!supportsAccentColor) {
+      const min = Number(el.min || 0);
+      const max = Number(el.max || 100);
+      const pct = ((Number(el.value) - min) / (max - min)) * 100;
+      el.style.setProperty("--progress", `${pct.toFixed(1)}%`);
+    }
+  }
+
+  function findCustomPreset(id) {
+    return customRacePresets.find((p) => p.id === id) || null;
+  }
+
+  function updateCustomPresetControls() {
+    const activeCustom = findCustomPreset(currentRacePreset);
+    if (els.btnPresetUpdate) els.btnPresetUpdate.hidden = !activeCustom;
+    if (els.btnPresetDelete) els.btnPresetDelete.hidden = !activeCustom;
+    if (activeCustom && els.inputPresetName && document.activeElement !== els.inputPresetName) {
+      els.inputPresetName.value = activeCustom.name || "";
+    }
+  }
+
+  function renderCustomPresets(presets) {
+    const list = Array.isArray(presets) ? presets : [];
+    const sig = list.map((p) => `${p.id}:${p.name}`).join("|") + "::" + currentRacePreset;
+    customRacePresets = list;
+    updateCustomPresetControls();
+    if (sig === lastCustomPresetsSig) return;
+    lastCustomPresetsSig = sig;
+    if (!els.customPresetRow) return;
+    els.customPresetRow.replaceChildren();
+    els.customPresetRow.hidden = list.length === 0;
+    for (const preset of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-btn";
+      btn.dataset.customPresetId = preset.id;
+      btn.setAttribute("aria-pressed", String(preset.id === currentRacePreset));
+      btn.textContent = `★ ${preset.name}`;
+      btn.addEventListener("click", () => {
+        const merged = { ...preset, preset: preset.id };
+        applyRaceSettingsToUi(merged, false);
+        pushRaceSettings(true, preset.id);
+      });
+      els.customPresetRow.appendChild(btn);
+    }
+  }
+
+  function applyRaceSettingsToUi(rs, skipActive = true) {
+    if (!rs) return;
+    if (typeof rs.max_angle === "number") {
+      currentMaxAngle = rs.max_angle;
+    }
+    if (typeof rs.preset === "string") {
+      currentRacePreset = rs.preset;
+      const customObj = findCustomPreset(rs.preset);
+      els.racePresetBadge.textContent = customObj ? customObj.name : (PRESET_LABELS[rs.preset] || rs.preset);
+      els.racePresetBadge.className = rs.preset === "custom" ? "badge badge-amber" : "badge badge-ok";
+      for (const btn of els.presetBtns) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.preset === rs.preset));
+      }
+      if (els.customPresetRow) {
+        for (const btn of els.customPresetRow.querySelectorAll("[data-custom-preset-id]")) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.customPresetId === rs.preset));
+        }
+      }
+      updateCustomPresetControls();
+    }
+    if (typeof rs.pedal_mode === "string") {
+      currentPedalMode = rs.pedal_mode;
+      for (const btn of els.pedalModeBtns) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.pedalMode === rs.pedal_mode));
+      }
+    }
+    if (typeof rs.layout === "string") {
+      currentRaceLayout = rs.layout;
+      for (const btn of els.raceLayoutBtns) {
+        btn.setAttribute("aria-pressed", String(btn.dataset.raceLayout === rs.layout));
+      }
+    }
+    if (typeof rs.custom_curve_enabled === "boolean") {
+      currentCustomCurveEnabled = rs.custom_curve_enabled;
+    }
+    if (Array.isArray(rs.custom_curve) && activeDragHandle < 0) {
+      currentCustomCurve = sanitizeCustomCurve(rs.custom_curve);
+    }
+    if (typeof rs.invert === "boolean" && (!skipActive || document.activeElement !== els.toggleRaceInvert)) {
+      els.toggleRaceInvert.checked = rs.invert;
+    }
+    if (typeof rs.sensitivity === "number" && (!skipActive || document.activeElement !== els.sliderRaceSens)) {
+      els.sliderRaceSens.value = rs.sensitivity.toFixed(2);
+      syncSliderUi(els.sliderRaceSens, els.labelRaceSens, `${rs.sensitivity.toFixed(2)}x`);
+    }
+    if (typeof rs.max_angle === "number" && (!skipActive || document.activeElement !== els.sliderRaceAngle)) {
+      els.sliderRaceAngle.value = String(Math.round(rs.max_angle));
+      syncSliderUi(els.sliderRaceAngle, els.labelRaceAngle, `${Math.round(rs.max_angle)}°`);
+    }
+    if (typeof rs.deadzone === "number" && (!skipActive || document.activeElement !== els.sliderRaceDeadzone)) {
+      const dzPct = Math.round(rs.deadzone * 100);
+      els.sliderRaceDeadzone.value = String(dzPct);
+      syncSliderUi(els.sliderRaceDeadzone, els.labelRaceDeadzone, `%${dzPct}`);
+    }
+    if (typeof rs.linearity === "number" && (!skipActive || document.activeElement !== els.sliderRaceLinearity)) {
+      els.sliderRaceLinearity.value = rs.linearity.toFixed(2);
+      syncSliderUi(els.sliderRaceLinearity, els.labelRaceLinearity, rs.linearity.toFixed(2));
+    }
+    if (typeof rs.smoothing === "number" && (!skipActive || document.activeElement !== els.sliderRaceSmoothing)) {
+      const smPct = Math.round(rs.smoothing * 100);
+      els.sliderRaceSmoothing.value = String(smPct);
+      syncSliderUi(els.sliderRaceSmoothing, els.labelRaceSmoothing, `%${smPct}`);
+    }
+    renderCurveEditor();
+  }
+
+  function renderPairedDevices(devices) {
+    const list = Array.isArray(devices) ? devices : [];
+    const sig = list.map((d) => `${d.id}:${d.name}:${d.last_seen}`).join("|");
+    if (sig === lastPairedSignature) return;
+    lastPairedSignature = sig;
+
+    els.pairedDeviceList.replaceChildren();
+    els.btnRevokeAll.hidden = list.length === 0;
+    if (list.length === 0) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.textContent = "Henüz kayıtlı güvenilir cihaz yok.";
+      els.pairedDeviceList.appendChild(empty);
+      return;
+    }
+
+    for (const dev of list) {
+      const row = document.createElement("div");
+      row.className = "device-item";
+
+      const info = document.createElement("span");
+      info.textContent = dev.name || dev.id;
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary btn-sm";
+      btn.textContent = "Kaldır";
+      btn.addEventListener("click", async () => {
+        const res = await postJson(`/api/devices/${encodeURIComponent(dev.id)}/revoke`);
+        if (res && Array.isArray(res.devices)) {
+          lastPairedSignature = "";
+          renderPairedDevices(res.devices);
+        }
+      });
+
+      row.append(info, btn);
+      els.pairedDeviceList.appendChild(row);
+    }
+  }
+
+  function applyStatus(data) {
+    els.pcHostLabel.textContent = `${data.pc_name} • Yerel Kontrol Merkezi`;
+    if (els.appVersionPill && data.version) {
+      els.appVersionPill.textContent = `v${data.version}`;
+    }
+    els.lanAddr.textContent = `${data.lan_ip}:${data.port}`;
+    els.pinValue.textContent = data.pin;
+    if (lastPin && lastPin !== data.pin) {
+      els.qrImg.src = `/api/qr.png?t=${Date.now()}`;
+    }
+    lastPin = data.pin;
+    els.btnAdbApk.hidden = !data.apk_ready;
+    renderPairedDevices(data.paired_devices);
+
+    const wasPhoneConnected = phoneConnected;
+    phoneConnected = Boolean(data.connected);
+    if (!phoneConnected) {
+      phoneFsLoadedForConn = false;
+      els.phoneFsBadge.textContent = "Bağlantı Yok";
+      els.phoneFsBadge.className = "badge";
+    } else if (!wasPhoneConnected) {
+      els.phoneFsBadge.textContent = data.device_name || "Bağlı";
+      els.phoneFsBadge.className = "badge badge-ok";
+      if (els.tabPhoneFiles && els.tabPhoneFiles.getAttribute("aria-selected") === "true") {
+        loadPhoneFiles(phoneFsPath || "");
+      }
+    }
+
+    const pt = data.phone_transfer || {};
+    if (pt.active) {
+      els.phoneTransferBox.hidden = false;
+      const verb = pt.direction === "push" ? "Telefona gönderiliyor" : "PC'ye indiriliyor";
+      els.phoneTransferLabel.textContent = `${verb}: ${pt.name || ""}`;
+      const done = Number(pt.bytes_done || 0);
+      const total = Number(pt.total_bytes || 0);
+      if (total > 0) {
+        const pct = Math.min(100, Math.round((done / total) * 100));
+        els.phoneTransferProgress.value = pct;
+        els.phoneTransferPct.textContent = `${pct}%`;
+      } else {
+        els.phoneTransferProgress.removeAttribute("value");
+        els.phoneTransferPct.textContent = formatBytes(done);
+      }
+    } else if (!els.phoneTransferBox.dataset.clientBusy) {
+      els.phoneTransferBox.hidden = true;
+    }
+
+    if (data.connected) {
+      els.connPill.dataset.state = "connected";
+      els.connText.textContent = data.device_name || "Bağlı";
+      els.pingPill.hidden = false;
+      els.pingText.textContent = `${data.ping_ms} ms`;
+      els.modeBadge.textContent = MODE_LABELS[data.active_mode] || data.active_mode;
+      els.modeBadge.className = "badge badge-ok";
+      els.sessDevice.textContent = data.device_name || "Android";
+      els.sessTransport.textContent = (data.transport || "wifi").toUpperCase();
+      els.sessMode.textContent = MODE_LABELS[data.active_mode] || data.active_mode;
+      els.sessPing.textContent = `${data.ping_ms} ms`;
+    } else {
+      els.connPill.dataset.state = "idle";
+      els.connText.textContent = "Bağlantı Bekleniyor";
+      els.pingPill.hidden = true;
+      els.modeBadge.textContent = "Beklemede";
+      els.modeBadge.className = "badge";
+      els.sessDevice.textContent = "—";
+      els.sessTransport.textContent = "—";
+      els.sessMode.textContent = "—";
+      els.sessPing.textContent = "—";
+    }
+
+    const gp = data.gamepad || {};
+    const raceDriver = gp.race_driver || "xinput";
+    const vjoy = gp.vjoy || {};
+    const bindHelper = gp.bind_helper || {};
+
+    for (const btn of els.raceDriverBtns) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.raceDriver === raceDriver));
+    }
+
+    if (els.labelPedalBrake && els.labelPedalThrottle) {
+      if (raceDriver === "vjoy") {
+        els.labelPedalBrake.textContent = `Fren (${vjoy.brake_axis || "Z"})`;
+        els.labelPedalThrottle.textContent = `Gaz (${vjoy.throttle_axis || "Y"})`;
+      } else {
+        els.labelPedalBrake.textContent = "Fren (LT)";
+        els.labelPedalThrottle.textContent = "Gaz (RT)";
+      }
+    }
+
+    if (raceDriver === "vjoy") {
+      if (!vjoy.dll_found) {
+        els.vigemBadge.textContent = "vJoy Eksik";
+        els.vigemBadge.className = "badge badge-err";
+        els.vigemNote.textContent = vjoy.error || "vJoy sürücüsü kurulu değil.";
+      } else if (!vjoy.driver_enabled) {
+        els.vigemBadge.textContent = "vJoy Kapalı";
+        els.vigemBadge.className = "badge badge-amber";
+        els.vigemNote.textContent = "vJoy sürücüsü kapalı. Aşağıdaki butonla tek tıkta etkinleştirip yapılandırabilirsiniz.";
+      } else if (vjoy.error) {
+        els.vigemBadge.textContent = "vJoy Uyarı";
+        els.vigemBadge.className = "badge badge-amber";
+        els.vigemNote.textContent = vjoy.error;
+      } else if (gp.initialized || vjoy.acquired) {
+        els.vigemBadge.textContent = "vJoy Direksiyon Aktif";
+        els.vigemBadge.className = "badge badge-ok";
+        els.vigemNote.textContent = "vJoy DirectInput sanal direksiyon aktif (Xbox 360 kolu gizlendi).";
+      } else {
+        els.vigemBadge.textContent = "vJoy Hazır";
+        els.vigemBadge.className = "badge badge-ok";
+        els.vigemNote.textContent = "DirectInput Direksiyon modu seçili; Direksiyon moduna geçildiğinde etkinleşir.";
+      }
+
+      const needsVjoyConfig = !vjoy.driver_enabled || Boolean(vjoy.error);
+      if (els.vjoyActionBox) {
+        els.vjoyActionBox.hidden = !needsVjoyConfig && !vjoyConfigureBusy;
+      }
+      if (els.btnVjoyConfigure) {
+        els.btnVjoyConfigure.disabled = vjoyConfigureBusy || !vjoy.can_configure;
+      }
+      if (els.forzaBindHelper) {
+        els.forzaBindHelper.hidden = !Boolean(vjoy.driver_enabled) || Boolean(vjoy.error);
+      }
+    } else {
+      if (els.vjoyActionBox) els.vjoyActionBox.hidden = true;
+      if (els.forzaBindHelper) els.forzaBindHelper.hidden = true;
+
+      if (gp.error) {
+        els.vigemBadge.textContent = "Hata";
+        els.vigemBadge.className = "badge badge-err";
+        els.vigemNote.textContent = gp.error;
+      } else if (gp.initialized) {
+        els.vigemBadge.textContent = "Xbox 360 Aktif";
+        els.vigemBadge.className = "badge badge-ok";
+        els.vigemNote.textContent = "ViGEmBus sanal Xbox 360 denetleyicisi aktif.";
+      } else {
+        els.vigemBadge.textContent = gp.available ? "Hazır" : "Eksik";
+        els.vigemBadge.className = gp.available ? "badge" : "badge badge-err";
+        els.vigemNote.textContent = "Telefon Direksiyon veya Gamepad moduna geçtiğinde sanal Xbox 360 kolu otomatik etkinleşir.";
+      }
+    }
+
+    const helperBusy = bindHelper.phase && bindHelper.phase !== "idle";
+    for (const btn of els.testAxisBtns) {
+      btn.setAttribute("aria-pressed", String(Boolean(helperBusy && btn.dataset.testAxis === bindHelper.axis)));
+    }
+    if (els.bindHelperStatus) {
+      if (helperBusy) {
+        bindHelperErrorText = "";
+        els.bindHelperStatus.textContent = bindHelper.message || "";
+        els.bindHelperStatus.classList.remove("err");
+      } else if (!bindHelperErrorText) {
+        els.bindHelperStatus.textContent = "";
+        els.bindHelperStatus.classList.remove("err");
+      }
+    }
+
+    const steer = Number(gp.steer || 0);
+    liveSteerNormalized = steer;
+    const rotorDeg = Math.round(steer * 90);
+    const wheelDeg = Math.round(steer * currentMaxAngle);
+    els.wheelRotor.style.transform = `rotate(${rotorDeg}deg)`;
+    els.steerDeg.textContent = `${wheelDeg > 0 ? "+" : ""}${wheelDeg}°`;
+
+    const throttle = Math.max(0, Math.min(1, Number(gp.throttle || 0)));
+    const brake = Math.max(0, Math.min(1, Number(gp.brake || 0)));
+    els.barThrottle.style.transform = `scaleX(${throttle})`;
+    els.valThrottle.textContent = `${Math.round(throttle * 100)}%`;
+    els.barBrake.style.transform = `scaleX(${brake})`;
+    els.valBrake.textContent = `${Math.round(brake * 100)}%`;
+
+    els.stickLeft.textContent = `${Number(gp.lx || 0).toFixed(2)}, ${Number(gp.ly || 0).toFixed(2)}`;
+    els.stickRight.textContent = `${Number(gp.rx || 0).toFixed(2)}, ${Number(gp.ry || 0).toFixed(2)}`;
+
+    const mask = Number(gp.buttons || 0);
+    for (const node of els.btnMatrixItems) {
+      const bit = Number(node.dataset.bit || 0);
+      node.classList.toggle("active", Boolean(mask & bit));
+    }
+
+    const tel = data.telemetry || {};
+    if (els.toggleTelemetry && document.activeElement !== els.toggleTelemetry) {
+      els.toggleTelemetry.checked = Boolean(tel.enabled);
+    }
+    if (els.telemetryStatusText) {
+      if (tel.error) {
+        els.telemetryStatusText.textContent = tel.error;
+        els.telemetryStatusText.className = "badge badge-err tabular";
+      } else if (tel.active && tel.latest) {
+        const l = tel.latest;
+        els.telemetryStatusText.textContent = `${Math.round(l.speed_kmh || 0)} km/s • Vites ${l.gear || "N"}`;
+        els.telemetryStatusText.className = "badge badge-ok tabular";
+      } else if (tel.enabled) {
+        els.telemetryStatusText.textContent = `Dinleniyor (UDP ${tel.port || 5300})`;
+        els.telemetryStatusText.className = "badge badge-amber tabular";
+      } else {
+        els.telemetryStatusText.textContent = "Kapalı (Opsiyonel)";
+        els.telemetryStatusText.className = "badge tabular";
+      }
+    }
+
+    if (typeof data.mouse_sensitivity === "number" && document.activeElement !== els.sliderMouse) {
+      els.sliderMouse.value = String(data.mouse_sensitivity);
+      syncSliderUi(els.sliderMouse, els.labelMouse, `${data.mouse_sensitivity.toFixed(1)}x`);
+    }
+    if (typeof data.scroll_sensitivity === "number" && document.activeElement !== els.sliderScroll) {
+      els.sliderScroll.value = String(data.scroll_sensitivity);
+      syncSliderUi(els.sliderScroll, els.labelScroll, `${data.scroll_sensitivity.toFixed(1)}x`);
+    }
+    if (Array.isArray(data.custom_race_presets)) {
+      renderCustomPresets(data.custom_race_presets);
+    }
+    if (data.race_settings && Date.now() > raceSyncLockUntil) {
+      applyRaceSettingsToUi(data.race_settings, true);
+    } else {
+      renderCurveEditor();
+    }
+
+    const inp = data.input || {};
+    const sentCount = Number(inp.events_sent || 0);
+    els.inputBadge.textContent = inp.last_action
+      ? `${inp.last_action} • ${sentCount}`
+      : `SendInput • ${sentCount}`;
+    if (Number(inp.last_error || 0) === 5) {
+      els.inputError.textContent = "Öndeki pencere Yönetici olarak çalıştığı için Windows fare girişini engelledi.";
+      els.inputError.classList.add("err");
+    } else {
+      els.inputError.textContent = "";
+      els.inputError.classList.remove("err");
+    }
+
+    const cam = data.camera || {};
+    els.camRes.textContent = `${cam.width || 1280} × ${cam.height || 720}`;
+    els.camFps.textContent = `${cam.fps || 0} FPS`;
+    els.camKbps.textContent = `${Math.round(cam.kbps || 0)} kbps`;
+    els.camFrames.textContent = String(cam.frames_pushed || 0);
+    els.camError.textContent = cam.error || "";
+    els.camError.classList.toggle("err", Boolean(cam.error));
+    els.camBadge.textContent = cam.active ? "Yayında" : "Beklemede";
+    els.camBadge.className = cam.active ? "badge badge-ok" : "badge";
+
+    if (cam.active && els.toggleCamPreview.checked && !previewTimer) {
+      startCamPreview();
+    } else if ((!cam.active || !els.toggleCamPreview.checked) && previewTimer) {
+      stopCamPreview();
+    }
+
+    if (!cam.active && !els.camPreviewImg.hidden) {
+      els.camPreviewImg.hidden = true;
+      els.camPreviewEmpty.hidden = false;
+    }
+  }
+
+  async function refreshAdbDevices() {
+    try {
+      const res = await fetch("/api/adb/devices");
+      const data = await res.json();
+      els.btnAdbApk.hidden = !data.apk_ready;
+      if (!data.adb_available) {
+        const msg = document.createElement("span");
+        msg.className = "muted";
+        msg.textContent = "ADB bulunamadı.";
+        els.adbDeviceList.replaceChildren(msg);
+        return;
+      }
+      if (!data.devices || data.devices.length === 0) {
+        const msg = document.createElement("span");
+        msg.className = "muted";
+        msg.textContent = "USB ile bağlı Android cihaz bulunamadı.";
+        els.adbDeviceList.replaceChildren(msg);
+        return;
+      }
+      const nodes = data.devices.map((d) => {
+        const row = document.createElement("div");
+        row.className = "device-item";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = d.model ? `${d.model} (${d.serial})` : d.serial;
+        const badge = document.createElement("span");
+        badge.className = d.state === "device" ? "badge badge-ok" : "badge badge-amber";
+        badge.textContent = d.state;
+        row.append(nameSpan, badge);
+        return row;
+      });
+      els.adbDeviceList.replaceChildren(...nodes);
+    } catch {
+      const msg = document.createElement("span");
+      msg.className = "muted";
+      msg.textContent = "USB cihazları okunamadı.";
+      els.adbDeviceList.replaceChildren(msg);
+    }
+  }
+
+  async function postJson(url, body = {}) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return res.json();
+  }
+
+  document.getElementById("btn-regen-pin").addEventListener("click", async () => {
+    const data = await postJson("/api/pin/regenerate");
+    els.pinValue.textContent = data.pin;
+    els.qrImg.src = `/api/qr.png?t=${Date.now()}`;
+  });
+
+  if (els.btnRevokeAll) {
+    els.btnRevokeAll.addEventListener("click", async () => {
+      const res = await postJson("/api/devices/revoke-all");
+      if (res && Array.isArray(res.devices)) {
+        lastPairedSignature = "";
+        renderPairedDevices(res.devices);
+      }
+    });
+  }
+
+  const btnCopyPin = document.getElementById("btn-copy-pin");
+  if (btnCopyPin) {
+    btnCopyPin.addEventListener("click", async () => {
+      const pin = (els.pinValue.textContent || "").trim();
+      if (!pin || pin === "------") return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(pin);
+        } else {
+          const tmp = document.createElement("textarea");
+          tmp.value = pin;
+          document.body.appendChild(tmp);
+          tmp.select();
+          document.execCommand("copy");
+          tmp.remove();
+        }
+        btnCopyPin.textContent = "Kopyalandı ✓";
+        setTimeout(() => {
+          btnCopyPin.textContent = "Kopyala";
+        }, 1500);
+      } catch {
+        // ignore clipboard denial
+      }
+    });
+  }
+
+  document.getElementById("btn-adb-refresh").addEventListener("click", refreshAdbDevices);
+
+  document.getElementById("btn-adb-connect").addEventListener("click", async () => {
+    els.adbFeedback.textContent = "USB köprüsü kuruluyor...";
+    els.adbFeedback.classList.remove("err");
+    const res = await postJson("/api/adb/connect");
+    els.adbFeedback.textContent = res.message || "";
+    els.adbFeedback.classList.toggle("err", !res.ok);
+    refreshAdbDevices();
+  });
+
+  document.getElementById("btn-adb-apk").addEventListener("click", async () => {
+    els.adbFeedback.textContent = "APK telefona yükleniyor...";
+    els.adbFeedback.classList.remove("err");
+    const res = await postJson("/api/adb/install-apk");
+    els.adbFeedback.textContent = res.message || "";
+    els.adbFeedback.classList.toggle("err", !res.ok);
+  });
+
+  document.getElementById("btn-reset-pad").addEventListener("click", () => postJson("/api/gamepad/reset"));
+
+  for (const btn of els.raceDriverBtns) {
+    btn.addEventListener("click", async () => {
+      const driver = btn.dataset.raceDriver;
+      if (!driver) return;
+      bindHelperErrorText = "";
+      const res = await postJson("/api/gamepad/driver", { driver });
+      if (res && res.ok) {
+        fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
+      }
+    });
+  }
+
+  if (els.btnVjoyConfigure) {
+    els.btnVjoyConfigure.addEventListener("click", async () => {
+      vjoyConfigureBusy = true;
+      els.btnVjoyConfigure.disabled = true;
+      els.vjoyFeedback.textContent = "Yönetici onayı bekleniyor ve vJoy yapılandırılıyor...";
+      els.vjoyFeedback.classList.remove("err");
+      try {
+        const res = await postJson("/api/gamepad/vjoy/configure");
+        els.vjoyFeedback.textContent = res.message || "";
+        els.vjoyFeedback.classList.toggle("err", !res.ok);
+        if (res.ok && els.bindHelperStatus) {
+          bindHelperErrorText = res.message || "";
+          els.bindHelperStatus.textContent = bindHelperErrorText;
+          els.bindHelperStatus.classList.remove("err");
+        }
+        fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
+      } catch {
+        els.vjoyFeedback.textContent = "vJoy yapılandırma isteği başarısız oldu.";
+        els.vjoyFeedback.classList.add("err");
+      } finally {
+        vjoyConfigureBusy = false;
+        els.btnVjoyConfigure.disabled = false;
+      }
+    });
+  }
+
+  for (const btn of els.testAxisBtns) {
+    btn.addEventListener("click", async () => {
+      const axis = btn.dataset.testAxis;
+      if (!axis) return;
+      bindHelperErrorText = "";
+      const res = await postJson("/api/gamepad/test-axis", { axis, delay_sec: 3.0 });
+      if (!res.ok && els.bindHelperStatus) {
+        bindHelperErrorText = res.message || "Test başlatılamadı.";
+        els.bindHelperStatus.textContent = bindHelperErrorText;
+        els.bindHelperStatus.classList.add("err");
+      } else {
+        fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
+      }
+    });
+  }
+
+  let settingsDebounce = null;
+  function pushSettings() {
+    clearTimeout(settingsDebounce);
+    settingsDebounce = setTimeout(() => {
+      postJson("/api/settings", {
+        mouse_sensitivity: Number(els.sliderMouse.value),
+        scroll_sensitivity: Number(els.sliderScroll.value),
+      });
+    }, 120);
+  }
+
+  els.sliderMouse.addEventListener("input", () => {
+    syncSliderUi(els.sliderMouse, els.labelMouse, `${Number(els.sliderMouse.value).toFixed(1)}x`);
+    pushSettings();
+  });
+
+  els.sliderScroll.addEventListener("input", () => {
+    syncSliderUi(els.sliderScroll, els.labelScroll, `${Number(els.sliderScroll.value).toFixed(1)}x`);
+    pushSettings();
+  });
+
+  let raceSettingsDebounce = null;
+  function collectRacePayload(presetOverride = null) {
+    return {
+      preset: presetOverride || currentRacePreset,
+      sensitivity: Number(els.sliderRaceSens.value),
+      max_angle: Number(els.sliderRaceAngle.value),
+      deadzone: Number(els.sliderRaceDeadzone.value) / 100,
+      linearity: Number(els.sliderRaceLinearity.value),
+      smoothing: Number(els.sliderRaceSmoothing.value) / 100,
+      invert: Boolean(els.toggleRaceInvert.checked),
+      pedal_mode: currentPedalMode,
+      layout: currentRaceLayout,
+      custom_curve_enabled: Boolean(currentCustomCurveEnabled),
+      custom_curve: sanitizeCustomCurve(currentCustomCurve),
+    };
+  }
+
+  function setPresetFeedback(msg, isErr = false) {
+    if (!els.presetFeedback) return;
+    els.presetFeedback.textContent = msg || "";
+    els.presetFeedback.classList.toggle("err", Boolean(isErr));
+  }
+
+  function applyCurvePointChange(idx, nextY, immediateSync = false) {
+    const pts = [...currentCustomCurve];
+    const minAllowed = idx === 3 ? Math.max(0.35, pts[2]) : (idx === 0 ? 0 : pts[idx - 1]);
+    const maxAllowed = idx === 3 ? 1.0 : pts[idx + 1];
+    pts[idx] = Math.round(Math.max(minAllowed, Math.min(maxAllowed, nextY)) * 100) / 100;
+    currentCustomCurve = sanitizeCustomCurve(pts);
+    currentCustomCurveEnabled = true;
+    currentRacePreset = "custom";
+    applyRaceSettingsToUi({ preset: "custom" }, false);
+    pushRaceSettings(immediateSync, "custom");
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const handle = els.curveHandles[i];
+    if (!handle || !els.curveSvg) continue;
+
+    handle.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      activeDragHandle = i;
+      handle.setPointerCapture(e.pointerId);
+      renderCurveEditor();
+    });
+
+    handle.addEventListener("pointermove", (e) => {
+      if (activeDragHandle !== i) return;
+      const rect = els.curveSvg.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const svgY = ((e.clientY - rect.top) / rect.height) * 150;
+      const outY = (75 - svgY) / 61;
+      applyCurvePointChange(i, outY, false);
+    });
+
+    const finishDrag = () => {
+      if (activeDragHandle === i) {
+        activeDragHandle = -1;
+        renderCurveEditor();
+        pushRaceSettings(true, "custom");
+      }
+    };
+    handle.addEventListener("pointerup", finishDrag);
+    handle.addEventListener("pointercancel", finishDrag);
+
+    handle.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 0.1 : 0.02;
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") {
+        e.preventDefault();
+        applyCurvePointChange(i, currentCustomCurve[i] + step, true);
+      } else if (e.key === "ArrowDown" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        applyCurvePointChange(i, currentCustomCurve[i] - step, true);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        applyCurvePointChange(i, 0, true);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        applyCurvePointChange(i, 1, true);
+      }
+    });
+  }
+
+  for (const btn of els.curveModeBtns) {
+    btn.addEventListener("click", () => {
+      currentCustomCurveEnabled = btn.dataset.curveMode === "custom";
+      currentRacePreset = "custom";
+      applyRaceSettingsToUi({ preset: "custom", custom_curve_enabled: currentCustomCurveEnabled }, false);
+      pushRaceSettings(true, "custom");
+    });
+  }
+
+  for (const btn of els.curveTemplateBtns) {
+    btn.addEventListener("click", () => {
+      const tpl = CURVE_TEMPLATES[btn.dataset.curveTemplate];
+      if (!tpl) return;
+      currentCustomCurve = sanitizeCustomCurve(tpl);
+      currentCustomCurveEnabled = true;
+      currentRacePreset = "custom";
+      applyRaceSettingsToUi({ preset: "custom", custom_curve_enabled: true, custom_curve: currentCustomCurve }, false);
+      pushRaceSettings(true, "custom");
+    });
+  }
+
+  if (els.btnCurveReset) {
+    els.btnCurveReset.addEventListener("click", () => {
+      currentCustomCurve = [...DEFAULT_CUSTOM_CURVE];
+      currentCustomCurveEnabled = true;
+      currentRacePreset = "custom";
+      applyRaceSettingsToUi({ preset: "custom", custom_curve_enabled: true, custom_curve: currentCustomCurve }, false);
+      pushRaceSettings(true, "custom");
+    });
+  }
+
+  if (els.btnPresetSave) {
+    els.btnPresetSave.addEventListener("click", async () => {
+      const name = (els.inputPresetName?.value || "").trim();
+      if (!name) {
+        setPresetFeedback("Lütfen profil için bir ad yazın.", true);
+        els.inputPresetName?.focus();
+        return;
+      }
+      const payload = { ...collectRacePayload(), name };
+      delete payload.preset;
+      const res = await postJson("/api/race-presets", payload);
+      if (res && res.ok && res.preset) {
+        renderCustomPresets(res.presets);
+        applyRaceSettingsToUi({ ...res.preset, preset: res.preset.id }, false);
+        pushRaceSettings(true, res.preset.id);
+        setPresetFeedback(`Kaydedildi: ${res.preset.name}`);
+      } else {
+        setPresetFeedback("Profil kaydedilemedi.", true);
+      }
+    });
+  }
+
+  if (els.btnPresetUpdate) {
+    els.btnPresetUpdate.addEventListener("click", async () => {
+      const activeCustom = findCustomPreset(currentRacePreset);
+      if (!activeCustom) return;
+      const name = (els.inputPresetName?.value || "").trim() || activeCustom.name;
+      const payload = { ...collectRacePayload(), id: activeCustom.id, name };
+      delete payload.preset;
+      const res = await postJson("/api/race-presets", payload);
+      if (res && res.ok && res.preset) {
+        renderCustomPresets(res.presets);
+        applyRaceSettingsToUi({ ...res.preset, preset: res.preset.id }, false);
+        pushRaceSettings(true, res.preset.id);
+        setPresetFeedback(`Güncellendi: ${res.preset.name}`);
+      }
+    });
+  }
+
+  if (els.btnPresetDelete) {
+    els.btnPresetDelete.addEventListener("click", async () => {
+      const activeCustom = findCustomPreset(currentRacePreset);
+      if (!activeCustom) return;
+      const res = await fetch(`/api/race-presets/${encodeURIComponent(activeCustom.id)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (data && Array.isArray(data.presets)) {
+        renderCustomPresets(data.presets);
+        applyRaceSettingsToUi({ preset: "custom" }, false);
+        pushRaceSettings(true, "custom");
+        if (els.inputPresetName) els.inputPresetName.value = "";
+        setPresetFeedback(`Silindi: ${activeCustom.name}`);
+      }
+    });
+  }
+
+  if (els.btnPresetExport) {
+    els.btnPresetExport.addEventListener("click", async () => {
+      const activeCustom = findCustomPreset(currentRacePreset);
+      const payload = {
+        ...collectRacePayload(),
+        name: (els.inputPresetName?.value || "").trim() || activeCustom?.name || "VeloDeck Profil",
+      };
+      delete payload.preset;
+      const jsonStr = JSON.stringify(payload, null, 2);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(jsonStr);
+        } else {
+          const tmp = document.createElement("textarea");
+          tmp.value = jsonStr;
+          document.body.appendChild(tmp);
+          tmp.select();
+          document.execCommand("copy");
+          tmp.remove();
+        }
+        setPresetFeedback("Profil JSON panoya kopyalandı.");
+      } catch {
+        if (els.presetImportBox && els.inputPresetJson) {
+          els.presetImportBox.hidden = false;
+          els.inputPresetJson.value = jsonStr;
+          setPresetFeedback("JSON aşağıya yazdırıldı, kopyalayabilirsiniz.");
+        }
+      }
+    });
+  }
+
+  if (els.btnPresetImport && els.presetImportBox) {
+    els.btnPresetImport.addEventListener("click", () => {
+      els.presetImportBox.hidden = !els.presetImportBox.hidden;
+      if (!els.presetImportBox.hidden) {
+        els.inputPresetJson?.focus();
+      }
+    });
+  }
+
+  if (els.btnPresetImportApply) {
+    els.btnPresetImportApply.addEventListener("click", async () => {
+      const raw = (els.inputPresetJson?.value || "").trim();
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("invalid");
+        }
+        const payload = {
+          ...parsed,
+          name: String(parsed.name || "İçe Aktarılan").trim().slice(0, 28) || "İçe Aktarılan",
+        };
+        delete payload.id;
+        const res = await postJson("/api/race-presets", payload);
+        if (res && res.ok && res.preset) {
+          renderCustomPresets(res.presets);
+          applyRaceSettingsToUi({ ...res.preset, preset: res.preset.id }, false);
+          pushRaceSettings(true, res.preset.id);
+          els.presetImportBox.hidden = true;
+          if (els.inputPresetJson) els.inputPresetJson.value = "";
+          setPresetFeedback(`İçe aktarıldı: ${res.preset.name}`);
+        } else {
+          setPresetFeedback("Profil içe aktarılamadı.", true);
+        }
+      } catch {
+        setPresetFeedback("Geçersiz JSON formatı.", true);
+      }
+    });
+  }
+
+  if (els.toggleTelemetry) {
+    els.toggleTelemetry.addEventListener("change", () => {
+      postJson("/api/telemetry/config", { enabled: Boolean(els.toggleTelemetry.checked), port: 5300 });
+    });
+  }
+
+  if (els.btnCheckUpdate) {
+    els.btnCheckUpdate.addEventListener("click", async () => {
+      els.btnCheckUpdate.disabled = true;
+      els.btnCheckUpdate.textContent = "Kontrol...";
+      try {
+        const res = await fetch("/api/update/check");
+        const data = await res.json();
+        els.updateBanner.hidden = false;
+        if (els.linkReleaseNotes && data.release_url) {
+          els.linkReleaseNotes.href = data.release_url;
+        }
+        if (!data.ok) {
+          els.updateBannerText.textContent = data.error || "Güncelleme kontrol edilemedi.";
+          els.btnApplyPcUpdate.hidden = true;
+        } else if (data.update_available) {
+          els.updateBannerText.textContent = `Yeni sürüm mevcut: v${data.latest_version} (mevcut: v${data.current_version})`;
+          pendingPcUpdateUrl = data.pc_update_url || "";
+          els.btnApplyPcUpdate.hidden = !pendingPcUpdateUrl;
+        } else {
+          els.updateBannerText.textContent = `VeloDeck güncel (v${data.current_version}).`;
+          pendingPcUpdateUrl = "";
+          els.btnApplyPcUpdate.hidden = true;
+        }
+      } catch {
+        els.updateBanner.hidden = false;
+        els.updateBannerText.textContent = "GitHub ile bağlantı kurulamadı.";
+        els.btnApplyPcUpdate.hidden = true;
+      } finally {
+        els.btnCheckUpdate.disabled = false;
+        els.btnCheckUpdate.textContent = "Güncelleme";
+      }
+    });
+  }
+
+  if (els.btnApplyPcUpdate) {
+    els.btnApplyPcUpdate.addEventListener("click", async () => {
+      if (!pendingPcUpdateUrl) return;
+      els.btnApplyPcUpdate.disabled = true;
+      els.updateBannerText.textContent = "Güncelleme indiriliyor...";
+      try {
+        const res = await postJson("/api/update/apply-pc", { download_url: pendingPcUpdateUrl });
+        els.updateBannerText.textContent = res.message || "Güncelleme tamamlandı.";
+        if (res.ok) {
+          els.btnApplyPcUpdate.hidden = true;
+        }
+      } catch {
+        els.updateBannerText.textContent = "Güncelleme uygulanamadı.";
+      } finally {
+        els.btnApplyPcUpdate.disabled = false;
+      }
+    });
+  }
+
+  if (els.btnDismissUpdate) {
+    els.btnDismissUpdate.addEventListener("click", () => {
+      els.updateBanner.hidden = true;
+    });
+  }
+
+  function pushRaceSettings(immediate = false, presetOverride = null) {
+    raceSyncLockUntil = Date.now() + 500;
+    clearTimeout(raceSettingsDebounce);
+    const send = () => postJson("/api/race-settings", collectRacePayload(presetOverride));
+    if (immediate) {
+      send();
+    } else {
+      raceSettingsDebounce = setTimeout(send, 90);
+    }
+  }
+
+  for (const btn of els.presetBtns) {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.preset;
+      const preset = RACE_PRESETS[id];
+      if (!preset) return;
+      const merged = {
+        preset: id,
+        ...preset,
+        invert: Boolean(els.toggleRaceInvert.checked),
+      };
+      applyRaceSettingsToUi(merged, false);
+      pushRaceSettings(true, id);
+    });
+  }
+
+  for (const btn of els.pedalModeBtns) {
+    btn.addEventListener("click", () => {
+      currentPedalMode = btn.dataset.pedalMode || "analog_up";
+      applyRaceSettingsToUi({ pedal_mode: currentPedalMode }, false);
+      pushRaceSettings(true);
+    });
+  }
+
+  for (const btn of els.raceLayoutBtns) {
+    btn.addEventListener("click", () => {
+      currentRaceLayout = btn.dataset.raceLayout || "forza";
+      applyRaceSettingsToUi({ layout: currentRaceLayout }, false);
+      pushRaceSettings(true);
+    });
+  }
+
+  els.toggleRaceInvert.addEventListener("change", () => {
+    pushRaceSettings(true);
+  });
+
+  const raceSliderBindings = [
+    [els.sliderRaceSens, els.labelRaceSens, (v) => `${v.toFixed(2)}x`],
+    [els.sliderRaceAngle, els.labelRaceAngle, (v) => `${Math.round(v)}°`],
+    [els.sliderRaceDeadzone, els.labelRaceDeadzone, (v) => `%${Math.round(v)}`],
+    [els.sliderRaceLinearity, els.labelRaceLinearity, (v) => v.toFixed(2)],
+    [els.sliderRaceSmoothing, els.labelRaceSmoothing, (v) => `%${Math.round(v)}`],
+  ];
+
+  for (const [slider, label, fmt] of raceSliderBindings) {
+    slider.addEventListener("input", () => {
+      currentRacePreset = "custom";
+      if (slider === els.sliderRaceLinearity) {
+        currentCustomCurveEnabled = false;
+      }
+      applyRaceSettingsToUi({ preset: "custom" }, false);
+      if (slider === els.sliderRaceAngle) {
+        currentMaxAngle = Number(slider.value);
+      }
+      syncSliderUi(slider, label, fmt(Number(slider.value)));
+      pushRaceSettings(false, "custom");
+    });
+  }
+
+  if (!supportsAccentColor) {
+    [
+      els.sliderMouse,
+      els.sliderScroll,
+      els.sliderRaceSens,
+      els.sliderRaceAngle,
+      els.sliderRaceDeadzone,
+      els.sliderRaceLinearity,
+      els.sliderRaceSmoothing,
+    ].forEach((el) => syncSliderUi(el, null, el.getAttribute("aria-valuetext") || el.value));
+  }
+
+  function startCamPreview() {
+    if (previewTimer) return;
+    previewTimer = setInterval(() => {
+      const img = new Image();
+      img.onload = () => {
+        els.camPreviewImg.src = img.src;
+        els.camPreviewImg.hidden = false;
+        els.camPreviewEmpty.hidden = true;
+      };
+      img.src = `/api/camera/preview.jpg?t=${Date.now()}`;
+    }, 200);
+  }
+
+  function stopCamPreview() {
+    clearInterval(previewTimer);
+    previewTimer = null;
+    els.camPreviewImg.hidden = true;
+    els.camPreviewEmpty.hidden = false;
+  }
+
+  els.toggleCamPreview.addEventListener("change", () => {
+    if (!els.toggleCamPreview.checked) {
+      stopCamPreview();
+    }
+  });
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+  }
+
+  function setPhoneFeedback(text, isErr = false) {
+    els.phoneFilesFeedback.textContent = text || "";
+    els.phoneFilesFeedback.classList.toggle("err", Boolean(isErr));
+  }
+
+  function renderPhoneRoots() {
+    els.phoneRoots.replaceChildren();
+    for (const root of phoneFsRoots) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip-btn";
+      const active = phoneFsPath && root.path && phoneFsPath.toLowerCase() === root.path.toLowerCase();
+      btn.setAttribute("aria-pressed", String(Boolean(active)));
+      btn.textContent = root.label || root.path;
+      btn.addEventListener("click", () => loadPhoneFiles(root.path));
+      els.phoneRoots.appendChild(btn);
+    }
+  }
+
+  function renderPhoneEntries() {
+    const query = (els.inputPhoneFilter.value || "").trim().toLowerCase();
+    const filtered = query
+      ? phoneFsEntries.filter((e) => (e.name || "").toLowerCase().includes(query))
+      : phoneFsEntries;
+
+    els.phoneFileList.replaceChildren();
+    if (!phoneConnected) {
+      const msg = document.createElement("span");
+      msg.className = "muted";
+      msg.textContent = "Telefon bağlı değil.";
+      els.phoneFileList.appendChild(msg);
+      return;
+    }
+    if (filtered.length === 0) {
+      const msg = document.createElement("span");
+      msg.className = "muted";
+      msg.textContent = query ? "Aramayla eşleşen dosya yok." : "Bu klasör boş.";
+      els.phoneFileList.appendChild(msg);
+      return;
+    }
+
+    for (const entry of filtered) {
+      const row = document.createElement("div");
+      row.className = "phone-file-row";
+
+      const main = document.createElement("div");
+      main.className = "phone-file-main";
+
+      const kind = document.createElement("span");
+      kind.className = entry.is_dir ? "phone-file-kind is-dir" : "phone-file-kind";
+      kind.textContent = entry.is_dir ? "KLASÖR" : (entry.name.split(".").pop() || "DOSYA").slice(0, 6).toUpperCase();
+
+      const meta = document.createElement("div");
+      meta.className = "phone-file-meta";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "phone-file-name";
+      nameEl.textContent = entry.name;
+
+      const subEl = document.createElement("span");
+      subEl.className = "phone-file-sub tabular";
+      subEl.textContent = entry.is_dir ? "Açmak için tıkla" : formatBytes(entry.size);
+
+      meta.append(nameEl, subEl);
+      main.append(kind, meta);
+
+      const actionBtn = document.createElement("button");
+      actionBtn.type = "button";
+      actionBtn.className = entry.is_dir ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
+      actionBtn.textContent = entry.is_dir ? "Aç" : "PC'ye İndir";
+      actionBtn.addEventListener("click", () => {
+        if (entry.is_dir) {
+          loadPhoneFiles(entry.path);
+        } else {
+          pullPhoneFile(entry);
+        }
+      });
+
+      if (entry.is_dir) {
+        main.style.cursor = "pointer";
+        main.addEventListener("click", () => loadPhoneFiles(entry.path));
+      }
+
+      row.append(main, actionBtn);
+      els.phoneFileList.appendChild(row);
+    }
+  }
+
+  async function loadPhoneFiles(path = "") {
+    if (!phoneConnected) {
+      els.phonePermBox.hidden = true;
+      renderPhoneEntries();
+      return;
+    }
+    setPhoneFeedback("Telefon klasörü okunuyor...");
+    els.phonePermBox.hidden = true;
+    try {
+      const q = path ? `?path=${encodeURIComponent(path)}` : "";
+      const res = await fetch(`/api/phone-files/list${q}`);
+      const data = await res.json();
+      if (!data.ok) {
+        if (data.needs_permission) {
+          els.phonePermBox.hidden = false;
+          els.phoneFsBadge.textContent = "İzin Bekleniyor";
+          els.phoneFsBadge.className = "badge badge-amber";
+          setPhoneFeedback("Telefonda dosya erişim izni gerekli.", true);
+        } else {
+          setPhoneFeedback(data.error || "Telefon klasörü okunamadı.", true);
+        }
+        return;
+      }
+      phoneFsLoadedForConn = true;
+      phoneFsPath = data.path || "";
+      phoneFsParent = data.parent || "";
+      phoneFsRoots = Array.isArray(data.roots) ? data.roots : [];
+      phoneFsEntries = Array.isArray(data.entries) ? data.entries : [];
+      els.phoneFsBadge.textContent = "Erişim Hazır";
+      els.phoneFsBadge.className = "badge badge-ok";
+      els.phonePath.textContent = phoneFsPath || "/";
+      els.btnPhoneUp.disabled = !phoneFsParent;
+      setPhoneFeedback("");
+      renderPhoneRoots();
+      renderPhoneEntries();
+    } catch {
+      setPhoneFeedback("Telefon klasörü okunurken hata oluştu.", true);
+    }
+  }
+
+  async function pullPhoneFile(entry) {
+    if (!phoneConnected) return;
+    els.phoneTransferBox.dataset.clientBusy = "1";
+    els.phoneTransferBox.hidden = false;
+    els.phoneTransferLabel.textContent = `PC'ye indiriliyor: ${entry.name}`;
+    els.phoneTransferProgress.removeAttribute("value");
+    els.phoneTransferPct.textContent = "";
+    setPhoneFeedback(`İndiriliyor: ${entry.name}...`);
+    try {
+      const data = await postJson("/api/phone-files/pull", { path: entry.path });
+      if (!data.ok) {
+        if (data.needs_permission) {
+          els.phonePermBox.hidden = false;
+        }
+        setPhoneFeedback(data.error || "İndirme başarısız.", true);
+        return;
+      }
+      lastPulledPath = data.path || "";
+      els.btnPhoneOpenLast.hidden = !lastPulledPath;
+      setPhoneFeedback(`Downloads\\VeloDeck içine indirildi: ${data.name} (${formatBytes(data.size)})`);
+    } catch {
+      setPhoneFeedback("Dosya indirilirken bağlantı hatası oluştu.", true);
+    } finally {
+      delete els.phoneTransferBox.dataset.clientBusy;
+      els.phoneTransferBox.hidden = true;
+    }
+  }
+
+  async function pushFilesToPhone(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length || !phoneConnected) return;
+    els.phoneTransferBox.dataset.clientBusy = "1";
+    els.phoneTransferBox.hidden = false;
+    try {
+      for (const file of files) {
+        els.phoneTransferLabel.textContent = `Telefona gönderiliyor: ${file.name}`;
+        els.phoneTransferProgress.removeAttribute("value");
+        els.phoneTransferPct.textContent = formatBytes(file.size);
+        setPhoneFeedback(`Telefona gönderiliyor: ${file.name}...`);
+        const dirEnc = encodeURIComponent(phoneFsPath || "");
+        const nameEnc = encodeURIComponent(file.name);
+        const res = await fetch(`/api/phone-files/push?dir=${dirEnc}&name=${nameEnc}`, {
+          method: "POST",
+          body: file,
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          if (data.needs_permission) {
+            els.phonePermBox.hidden = false;
+          }
+          setPhoneFeedback(data.error || `Gönderilemedi: ${file.name}`, true);
+          return;
+        }
+        setPhoneFeedback(`Telefona gönderildi: ${data.name || file.name}`);
+      }
+      await loadPhoneFiles(phoneFsPath || "");
+    } catch {
+      setPhoneFeedback("Dosya telefona gönderilirken hata oluştu.", true);
+    } finally {
+      delete els.phoneTransferBox.dataset.clientBusy;
+      els.phoneTransferBox.hidden = true;
+    }
+  }
+
+  els.btnPhoneRefresh.addEventListener("click", () => loadPhoneFiles(phoneFsPath || ""));
+  els.btnPhonePermRetry.addEventListener("click", () => loadPhoneFiles(phoneFsPath || ""));
+  els.btnPhoneUp.addEventListener("click", () => {
+    if (phoneFsParent) loadPhoneFiles(phoneFsParent);
+  });
+  els.inputPhoneFilter.addEventListener("input", renderPhoneEntries);
+  els.btnPhoneOpenDl.addEventListener("click", () => postJson("/api/phone-files/open-downloads"));
+  els.btnPhoneOpenLast.addEventListener("click", () => {
+    if (lastPulledPath) {
+      postJson("/api/phone-files/open-local", { path: lastPulledPath });
+    }
+  });
+  els.btnPhoneUpload.addEventListener("click", () => els.inputPhoneUpload.click());
+  els.inputPhoneUpload.addEventListener("change", () => {
+    if (els.inputPhoneUpload.files && els.inputPhoneUpload.files.length) {
+      pushFilesToPhone(els.inputPhoneUpload.files);
+      els.inputPhoneUpload.value = "";
+    }
+  });
+
+  ["dragenter", "dragover"].forEach((evt) => {
+    els.phoneDropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      els.phoneDropzone.classList.add("drag-over");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    els.phoneDropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      els.phoneDropzone.classList.remove("drag-over");
+    });
+  });
+  els.phoneDropzone.addEventListener("drop", (e) => {
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      pushFilesToPhone(e.dataTransfer.files);
+    }
+  });
+
+  function connectDashboardWs() {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(`${proto}//${location.host}/ws/dashboard`);
+    ws.onmessage = (evt) => {
+      try {
+        applyStatus(JSON.parse(evt.data));
+      } catch {
+        // ignore malformed telemetry
+      }
+    };
+    ws.onclose = () => setTimeout(connectDashboardWs, 1000);
+  }
+
+  fetch("/api/status")
+    .then((r) => r.json())
+    .then(applyStatus)
+    .catch(() => {});
+  refreshAdbDevices();
+  connectDashboardWs();
+})();

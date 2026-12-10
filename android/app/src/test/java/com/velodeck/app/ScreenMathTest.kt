@@ -1,0 +1,72 @@
+package com.velodeck.app
+
+import com.velodeck.app.core.ScreenMath
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScreenMathTest {
+
+    @Test
+    fun computeViewportLetterboxes16By9InsidePortraitBox() {
+        val vp = ScreenMath.computeViewport(boxW = 1080f, boxH = 2400f, imgW = 1920, imgH = 1080)
+        assertEquals(1080f, vp.fitW, 1e-3f)
+        assertEquals(607.5f, vp.fitH, 1e-2f)
+        assertEquals(0f, vp.baseLeft, 1e-3f)
+        assertEquals((2400f - 607.5f) / 2f, vp.baseTop, 1e-2f)
+    }
+
+    @Test
+    fun screenToNormalizedRoundTripsAtDefaultAndZoomedViewport() {
+        val vp = ScreenMath.computeViewport(boxW = 2400f, boxH = 1080f, imgW = 1920, imgH = 1080)
+        val nx = 0.27f
+        val ny = 0.81f
+
+        val (sx, sy) = ScreenMath.normalizedToScreen(nx, ny, vp, zoom = 2.4f, panX = -180f, panY = 95f)
+        val (rnx, rny) = ScreenMath.screenToNormalized(sx, sy, vp, zoom = 2.4f, panX = -180f, panY = 95f)
+        assertEquals(nx, rnx, 1e-4f)
+        assertEquals(ny, rny, 1e-4f)
+    }
+
+    @Test
+    fun clampPanKeepsZoomedDesktopWithinBoundsAndResetsAt1x() {
+        val vp = ScreenMath.computeViewport(boxW = 1080f, boxH = 2400f, imgW = 1920, imgH = 1080)
+        assertEquals(0f to 0f, ScreenMath.clampPan(250f, -300f, vp, zoom = 1.0f))
+
+        // At zoom 2.0: fitW*2 = 2160 > 1080 -> maxPanX = 540, fitH*2 = 1215 < 2400 -> maxPanY = 0
+        val (px, py) = ScreenMath.clampPan(999f, 500f, vp, zoom = 2.0f)
+        assertEquals(540f, px, 1e-2f)
+        assertEquals(0f, py, 1e-2f)
+    }
+
+    @Test
+    fun scaleRelativeDeltaNormalizesAcrossDensityAndZoom() {
+        val (dx1, dy1) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 1.0f, zoom = 1.0f)
+        val (dx3, dy3) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 3.0f, zoom = 1.0f)
+        val (dxZoom, _) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 3.0f, zoom = 4.0f)
+        assertTrue(dx1 > dx3)
+        assertEquals(-dx3, dy3, 1e-4f)
+        assertEquals(dx3 * 0.5f, dxZoom, 1e-4f)
+    }
+
+    @Test
+    fun panToCenterCursorCentersMidpointAndClampsEdges() {
+        val vp = ScreenMath.computeViewport(boxW = 2400f, boxH = 1080f, imgW = 1920, imgH = 1080)
+        // Center cursor (0.5, 0.5) stays at pan (0, 0)
+        val (cxPan, cyPan) = ScreenMath.panToCenterCursor(0.5f, 0.5f, vp, zoom = 2.5f)
+        assertEquals(0f, cxPan, 1e-3f)
+        assertEquals(0f, cyPan, 1e-3f)
+
+        // Interior point (0.35, 0.35) should land right at screen center (boxW/2, boxH/2)
+        val (px, py) = ScreenMath.panToCenterCursor(0.35f, 0.35f, vp, zoom = 2.5f)
+        val (sx, sy) = ScreenMath.normalizedToScreen(0.35f, 0.35f, vp, zoom = 2.5f, panX = px, panY = py)
+        assertEquals(1200f, sx, 1e-2f)
+        assertEquals(540f, sy, 1e-2f)
+
+        // Corner (0.0, 0.0) clamps cleanly so top-left of image never drifts inside black margin
+        val (epx, epy) = ScreenMath.panToCenterCursor(0f, 0f, vp, zoom = 2.5f)
+        val (esx, esy) = ScreenMath.normalizedToScreen(0f, 0f, vp, zoom = 2.5f, panX = epx, panY = epy)
+        assertTrue("Expected top-left X <= baseLeft*zoom margin, got $esx", esx <= 1e-2f + vp.baseLeft * 2.5f)
+        assertEquals(0f, esy, 1e-2f)
+    }
+}

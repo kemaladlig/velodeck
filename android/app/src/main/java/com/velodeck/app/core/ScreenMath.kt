@@ -1,0 +1,108 @@
+package com.velodeck.app.core
+
+import kotlin.math.max
+import kotlin.math.sqrt
+
+data class ViewportMetrics(
+    val boxW: Float,
+    val boxH: Float,
+    val fitW: Float,
+    val fitH: Float,
+    val baseLeft: Float,
+    val baseTop: Float
+)
+
+/** Pure coordinate, zoom/pan clamping, and DPI-normalized delta helpers for Remote Desktop. */
+object ScreenMath {
+
+    fun computeViewport(
+        boxW: Float,
+        boxH: Float,
+        imgW: Int,
+        imgH: Int
+    ): ViewportMetrics {
+        val safeBoxW = boxW.coerceAtLeast(1f)
+        val safeBoxH = boxH.coerceAtLeast(1f)
+        val safeImgW = imgW.coerceAtLeast(1).toFloat()
+        val safeImgH = imgH.coerceAtLeast(1).toFloat()
+        val imgAspect = safeImgW / safeImgH
+        val boxAspect = safeBoxW / safeBoxH
+        val fitW = if (boxAspect > imgAspect) safeBoxH * imgAspect else safeBoxW
+        val fitH = if (boxAspect > imgAspect) safeBoxH else safeBoxW / imgAspect
+        val baseLeft = (safeBoxW - fitW) / 2f
+        val baseTop = (safeBoxH - fitH) / 2f
+        return ViewportMetrics(safeBoxW, safeBoxH, fitW, fitH, baseLeft, baseTop)
+    }
+
+    fun screenToNormalized(
+        sx: Float,
+        sy: Float,
+        vp: ViewportMetrics,
+        zoom: Float,
+        panX: Float,
+        panY: Float
+    ): Pair<Float, Float> {
+        val z = zoom.coerceAtLeast(1f)
+        val cx = vp.boxW / 2f
+        val cy = vp.boxH / 2f
+        val unscaledX = ((sx - panX) - cx) / z + cx
+        val unscaledY = ((sy - panY) - cy) / z + cy
+        val nx = ((unscaledX - vp.baseLeft) / vp.fitW.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val ny = ((unscaledY - vp.baseTop) / vp.fitH.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        return nx to ny
+    }
+
+    fun normalizedToScreen(
+        nx: Float,
+        ny: Float,
+        vp: ViewportMetrics,
+        zoom: Float,
+        panX: Float,
+        panY: Float
+    ): Pair<Float, Float> {
+        val z = zoom.coerceAtLeast(1f)
+        val baseX = vp.baseLeft + nx.coerceIn(0f, 1f) * vp.fitW
+        val baseY = vp.baseTop + ny.coerceIn(0f, 1f) * vp.fitH
+        val cx = vp.boxW / 2f
+        val cy = vp.boxH / 2f
+        val sx = (baseX - cx) * z + cx + panX
+        val sy = (baseY - cy) * z + cy + panY
+        return sx to sy
+    }
+
+    fun clampPan(
+        panX: Float,
+        panY: Float,
+        vp: ViewportMetrics,
+        zoom: Float
+    ): Pair<Float, Float> {
+        if (zoom <= 1.02f) return 0f to 0f
+        val maxPanX = max(0f, (vp.fitW * zoom - vp.boxW) / 2f)
+        val maxPanY = max(0f, (vp.fitH * zoom - vp.boxH) / 2f)
+        return panX.coerceIn(-maxPanX, maxPanX) to panY.coerceIn(-maxPanY, maxPanY)
+    }
+
+    fun panToCenterCursor(
+        nx: Float,
+        ny: Float,
+        vp: ViewportMetrics,
+        zoom: Float
+    ): Pair<Float, Float> {
+        if (zoom <= 1.02f) return 0f to 0f
+        val baseX = vp.baseLeft + nx.coerceIn(0f, 1f) * vp.fitW
+        val baseY = vp.baseTop + ny.coerceIn(0f, 1f) * vp.fitH
+        val cx = vp.boxW / 2f
+        val cy = vp.boxH / 2f
+        return clampPan(-(baseX - cx) * zoom, -(baseY - cy) * zoom, vp, zoom)
+    }
+
+    fun scaleRelativeDelta(
+        dxPx: Float,
+        dyPx: Float,
+        density: Float,
+        zoom: Float
+    ): Pair<Float, Float> {
+        val factor = (2.2f / density.coerceIn(0.75f, 5f)) / sqrt(zoom.coerceIn(1f, 4f))
+        return (dxPx * factor) to (dyPx * factor)
+    }
+}

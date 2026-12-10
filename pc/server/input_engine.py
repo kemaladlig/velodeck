@@ -1,0 +1,709 @@
+"""Windows SendInput engine for low-latency mouse, scroll, Unicode text, and safe macros."""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+from ctypes import wintypes
+
+from .protocol import clamp_float
+
+IS_WINDOWS = sys.platform == "win32"
+
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x01000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+MOUSEEVENTF_ABSOLUTE = 0x8000
+
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+
+VK_RETURN = 0x0D
+VK_BACK = 0x08
+VK_ESCAPE = 0x1B
+VK_TAB = 0x09
+VK_MENU = 0x12
+VK_CONTROL = 0x11
+VK_LWIN = 0x5B
+VK_SHIFT = 0x10
+VK_SNAPSHOT = 0x2C
+VK_DELETE = 0x2E
+VK_HOME = 0x24
+VK_END = 0x23
+VK_LEFT = 0x25
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+VK_F4 = 0x73
+VK_F5 = 0x74
+VK_F11 = 0x7A
+VK_VOLUME_MUTE = 0xAD
+VK_VOLUME_DOWN = 0xAE
+VK_VOLUME_UP = 0xAF
+VK_MEDIA_NEXT_TRACK = 0xB0
+VK_MEDIA_PREV_TRACK = 0xB1
+VK_MEDIA_PLAY_PAUSE = 0xB3
+VK_A = 0x41
+VK_C = 0x43
+VK_D = 0x44
+VK_K = 0x4B
+VK_S = 0x53
+VK_V = 0x56
+VK_Z = 0x5A
+VK_OEM_PERIOD = 0xBE
+
+SAFE_COMBOS: dict[str, tuple[int, ...]] = {
+    "alt_tab": (VK_MENU, VK_TAB),
+    "win_tab": (VK_LWIN, VK_TAB),
+    "win_d": (VK_LWIN, VK_D),
+    "alt_f4": (VK_MENU, VK_F4),
+    "task_manager": (VK_CONTROL, VK_SHIFT, VK_ESCAPE),
+    "screenshot": (VK_LWIN, VK_SHIFT, VK_S),
+    "emoji": (VK_LWIN, VK_OEM_PERIOD),
+    "mic_mute": (VK_LWIN, VK_MENU, VK_K),
+    "browser_back": (VK_MENU, VK_LEFT),
+    "browser_forward": (VK_MENU, VK_RIGHT),
+    "enter": (VK_RETURN,),
+    "backspace": (VK_BACK,),
+    "escape": (VK_ESCAPE,),
+    "tab": (VK_TAB,),
+    "delete": (VK_DELETE,),
+    "f5": (VK_F5,),
+    "f11": (VK_F11,),
+    "vol_up": (VK_VOLUME_UP,),
+    "vol_down": (VK_VOLUME_DOWN,),
+    "vol_mute": (VK_VOLUME_MUTE,),
+    "media_play": (VK_MEDIA_PLAY_PAUSE,),
+    "media_next": (VK_MEDIA_NEXT_TRACK,),
+    "media_prev": (VK_MEDIA_PREV_TRACK,),
+    "copy": (VK_CONTROL, VK_C),
+    "paste": (VK_CONTROL, VK_V),
+    "undo": (VK_CONTROL, VK_Z),
+    "select_all": (VK_CONTROL, VK_A),
+}
+
+ALLOWLISTED_SYSTEM_ACTIONS = frozenset({
+    "lock_pc",
+    "open_explorer",
+    "open_calc",
+    "open_notepad",
+    "open_settings",
+    "open_steam",
+    "open_browser",
+})
+
+
+def trigger_system_action(action_id: str) -> bool:
+    """Execute an allowlisted OS convenience action without shell injection risk."""
+    if action_id not in ALLOWLISTED_SYSTEM_ACTIONS:
+        return False
+    if not IS_WINDOWS:
+        return True
+    try:
+        if action_id == "lock_pc":
+            ctypes.windll.user32.LockWorkStation()
+        elif action_id == "open_explorer":
+            subprocess.Popen(["explorer.exe"])
+        elif action_id == "open_calc":
+            subprocess.Popen(["calc.exe"])
+        elif action_id == "open_notepad":
+            subprocess.Popen(["notepad.exe"])
+        elif action_id == "open_settings":
+            os.startfile("ms-settings:")
+        elif action_id == "open_steam":
+            os.startfile("steam://open/main")
+        elif action_id == "open_browser":
+            os.startfile("https://www.google.com")
+        return True
+    except Exception:
+        return False
+
+SAFE_KEYS: dict[str, int] = {
+    "up": VK_UP,
+    "down": VK_DOWN,
+    "left": VK_LEFT,
+    "right": VK_RIGHT,
+    "tab": VK_TAB,
+    "delete": VK_DELETE,
+    "enter": VK_RETURN,
+    "backspace": VK_BACK,
+    "escape": VK_ESCAPE,
+    "home": VK_HOME,
+    "end": VK_END,
+    "f5": VK_F5,
+    "f11": VK_F11,
+    "ctrl": VK_CONTROL,
+    "alt": VK_MENU,
+    "shift": VK_SHIFT,
+    "win": VK_LWIN,
+}
+
+MODIFIER_VKS = frozenset({VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN})
+
+
+def apply_pointer_curve(
+    dx: float,
+    dy: float,
+    sensitivity: float = 1.1,
+    acceleration: bool = True,
+) -> tuple[float, float]:
+    """Dual-zone precision curve: sub-1x at slow speed for accuracy, smooth ramp on flicks."""
+    raw_x = clamp_float(dx, -250.0, 250.0)
+    raw_y = clamp_float(dy, -250.0, 250.0)
+    sens = clamp_float(sensitivity, 0.2, 5.0)
+    if not acceleration:
+        return raw_x * sens, raw_y * sens
+
+    speed = math.hypot(raw_x, raw_y)
+    if speed < 3.0:
+        gain = 0.55 + (speed / 3.0) * 0.40  # 0.55..0.95
+    elif speed < 10.0:
+        gain = 0.95 + ((speed - 3.0) / 7.0) * 0.50  # 0.95..1.45
+    else:
+        gain = 1.45 + min((speed - 10.0) * 0.04, 0.80)  # 1.45..2.25
+    return raw_x * sens * gain, raw_y * sens * gain
+
+def enable_dpi_awareness() -> None:
+    """No-op on non-Windows platforms."""
+
+
+if IS_WINDOWS:
+    ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG),
+            ("dy", wintypes.LONG),
+            ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD),
+            ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [
+            ("uMsg", wintypes.DWORD),
+            ("wParamL", wintypes.WORD),
+            ("wParamH", wintypes.WORD),
+        ]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _anonymous_ = ("union",)
+        _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _SendInput = _user32.SendInput
+    _SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+    _SendInput.restype = wintypes.UINT
+    _GetSystemMetrics = _user32.GetSystemMetrics
+    _GetSystemMetrics.argtypes = (ctypes.c_int,)
+    _GetSystemMetrics.restype = ctypes.c_int
+    _GetCursorPos = _user32.GetCursorPos
+    _GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+    _GetCursorPos.restype = wintypes.BOOL
+    try:
+        _winmm = ctypes.WinDLL("winmm")
+        _timeBeginPeriod = _winmm.timeBeginPeriod
+        _timeEndPeriod = _winmm.timeEndPeriod
+    except Exception:
+        _timeBeginPeriod = None
+        _timeEndPeriod = None
+
+
+def enable_dpi_awareness() -> None:
+    """Ensure Windows reports physical pixel coordinates across scaled/multi-DPI displays."""
+    if not IS_WINDOWS:
+        return
+    try:
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        if _user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except Exception:
+        pass
+    try:
+        ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
+        return
+    except Exception:
+        pass
+    try:
+        _user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+class InputEngine:
+    """Thread-safe Windows input injection with 144Hz interpolated cursor smoothing."""
+
+    def __init__(self) -> None:
+        enable_dpi_awareness()
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._pending_x = 0.0
+        self._pending_y = 0.0
+        self._rem_x = 0.0
+        self._rem_y = 0.0
+        self._events_sent = 0
+        self._last_action = ""
+        self._last_error = 0
+        self._held_modifiers: set[int] = set()
+        self._running = True
+        self._timer_active = False
+        if IS_WINDOWS and _timeBeginPeriod is not None:
+            try:
+                _timeBeginPeriod(1)
+                self._timer_active = True
+            except Exception:
+                pass
+        self._worker = threading.Thread(target=self._mouse_loop, name="VeloDeckMouse", daemon=True)
+        self._worker.start()
+
+    def close(self) -> None:
+        self.release_all_modifiers()
+        with self._lock:
+            self._running = False
+            self._pending_x = 0.0
+            self._pending_y = 0.0
+            self._cond.notify_all()
+        if self._worker.is_alive():
+            self._worker.join(timeout=1.0)
+        if IS_WINDOWS and self._timer_active and _timeEndPeriod is not None:
+            try:
+                _timeEndPeriod(1)
+            except Exception:
+                pass
+            self._timer_active = False
+
+    def _send(self, items: list[INPUT], action_label: str = "") -> None:
+        if not IS_WINDOWS or not items:
+            return
+        arr = (INPUT * len(items))(*items)
+        ctypes.set_last_error(0)
+        sent = _SendInput(len(items), arr, ctypes.sizeof(INPUT))
+        err = ctypes.get_last_error() if sent == 0 else 0
+        self._events_sent += int(sent)
+        if action_label:
+            self._last_action = action_label
+        self._last_error = int(err)
+
+    def _mouse_loop(self) -> None:
+        step_dt = 1.0 / 144.0
+        while True:
+            with self._lock:
+                while self._running and abs(self._pending_x) < 0.05 and abs(self._pending_y) < 0.05:
+                    self._cond.wait(timeout=0.5)
+                if not self._running:
+                    break
+
+                # Crisp exponential interpolation: 60Hz touch updates become fluid 144Hz motion
+                sx = self._pending_x if abs(self._pending_x) < 0.75 else self._pending_x * 0.72
+                sy = self._pending_y if abs(self._pending_y) < 0.75 else self._pending_y * 0.72
+                self._pending_x -= sx
+                self._pending_y -= sy
+
+                self._rem_x += sx
+                self._rem_y += sy
+                ix = int(self._rem_x)
+                iy = int(self._rem_y)
+                self._rem_x -= ix
+                self._rem_y -= iy
+
+                if ix != 0 or iy != 0:
+                    inp = INPUT(
+                        type=INPUT_MOUSE,
+                        mi=MOUSEINPUT(dx=ix, dy=iy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0),
+                    )
+                    self._send([inp], "mouse_move")
+            time.sleep(step_dt)
+
+    def get_stats(self) -> dict[str, object]:
+        with self._lock:
+            return {
+                "events_sent": self._events_sent,
+                "last_action": self._last_action,
+                "last_error": self._last_error,
+            }
+
+    def move_mouse(
+        self,
+        dx: float,
+        dy: float,
+        sensitivity: float = 1.1,
+        acceleration: bool = True,
+    ) -> None:
+        sx, sy = apply_pointer_curve(dx, dy, sensitivity=sensitivity, acceleration=acceleration)
+        with self._lock:
+            self._pending_x += sx
+            self._pending_y += sy
+            self._cond.notify()
+
+    def get_cursor_normalized(
+        self,
+        monitor_rect: tuple[int, int, int, int] | None = None,
+    ) -> tuple[float, float]:
+        if not IS_WINDOWS:
+            return 0.5, 0.5
+        pt = wintypes.POINT()
+        if not _GetCursorPos(ctypes.byref(pt)):
+            return 0.5, 0.5
+        if monitor_rect is not None:
+            mx, my, mw, mh = monitor_rect
+            nx = (pt.x - mx) / max(1, mw - 1)
+            ny = (pt.y - my) / max(1, mh - 1)
+        else:
+            vx = _GetSystemMetrics(SM_XVIRTUALSCREEN)
+            vy = _GetSystemMetrics(SM_YVIRTUALSCREEN)
+            vw = max(1, _GetSystemMetrics(SM_CXVIRTUALSCREEN))
+            vh = max(1, _GetSystemMetrics(SM_CYVIRTUALSCREEN))
+            nx = (pt.x - vx) / max(1, vw - 1)
+            ny = (pt.y - vy) / max(1, vh - 1)
+        return clamp_float(nx, 0.0, 1.0), clamp_float(ny, 0.0, 1.0)
+
+    def move_mouse_abs(
+        self,
+        nx: float,
+        ny: float,
+        action: str = "move",
+        monitor_rect: tuple[int, int, int, int] | None = None,
+    ) -> None:
+        ux = clamp_float(nx, 0.0, 1.0)
+        uy = clamp_float(ny, 0.0, 1.0)
+
+        if IS_WINDOWS:
+            vx = _GetSystemMetrics(SM_XVIRTUALSCREEN)
+            vy = _GetSystemMetrics(SM_YVIRTUALSCREEN)
+            vw = max(1, _GetSystemMetrics(SM_CXVIRTUALSCREEN))
+            vh = max(1, _GetSystemMetrics(SM_CYVIRTUALSCREEN))
+        else:
+            vx, vy, vw, vh = 0, 0, 1920, 1080
+
+        if monitor_rect is not None:
+            mx, my, mw, mh = monitor_rect
+            px = mx + ux * max(1, mw - 1)
+            py = my + uy * max(1, mh - 1)
+        else:
+            px = vx + ux * max(1, vw - 1)
+            py = vy + uy * max(1, vh - 1)
+
+        abs_x = int(max(0.0, min(65535.0, ((px - vx) * 65535.0) / max(1, vw - 1))))
+        abs_y = int(max(0.0, min(65535.0, ((py - vy) * 65535.0) / max(1, vh - 1))))
+
+        move_item = INPUT(
+            type=INPUT_MOUSE,
+            mi=MOUSEINPUT(
+                dx=abs_x,
+                dy=abs_y,
+                mouseData=0,
+                dwFlags=MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                time=0,
+                dwExtraInfo=0,
+            ),
+        )
+
+        if action in ("down", "up"):
+            flag = MOUSEEVENTF_LEFTDOWN if action == "down" else MOUSEEVENTF_LEFTUP
+            btn_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, flag, 0, 0))
+            with self._lock:
+                self._pending_x = 0.0
+                self._pending_y = 0.0
+                self._send([move_item, btn_item], f"mouse_abs_{action}")
+            return
+
+        if action in ("click", "right_click"):
+            down_flag, up_flag = (
+                (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+                if action == "right_click"
+                else (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+            )
+            down_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0))
+            up_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0))
+            with self._lock:
+                self._pending_x = 0.0
+                self._pending_y = 0.0
+                self._send([move_item], f"mouse_abs_{action}_move")
+            time.sleep(0.008)
+            with self._lock:
+                self._send([down_item], f"mouse_abs_{action}_down")
+            time.sleep(0.010)
+            with self._lock:
+                self._send([up_item], f"mouse_abs_{action}")
+            return
+
+        with self._lock:
+            self._pending_x = 0.0
+            self._pending_y = 0.0
+            self._send([move_item], f"mouse_abs_{action}")
+
+    def mouse_click(self, button: str = "left", action: str = "click") -> None:
+        flags_map = {
+            "left": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+            "right": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+            "middle": (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+        }
+        pair = flags_map.get(button)
+        if not pair:
+            return
+        down_flag, up_flag = pair
+        if action == "click":
+            down_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0))
+            up_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0))
+            with self._lock:
+                self._send([down_item], f"mouse_{button}_down")
+            time.sleep(0.010)
+            with self._lock:
+                self._send([up_item], f"mouse_{button}_click")
+            return
+
+        items: list[INPUT] = []
+        if action == "down":
+            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0)))
+        elif action == "up":
+            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0)))
+        with self._lock:
+            self._send(items, f"mouse_{button}_{action}")
+
+    def scroll_mouse(
+        self,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        sensitivity: float = 1.0,
+        natural: bool = False,
+    ) -> None:
+        scale = clamp_float(sensitivity, 0.2, 4.0) * (-1.0 if natural else 1.0)
+        items: list[INPUT] = []
+        wy = int(clamp_float(dy, -20.0, 20.0) * 120.0 * scale)
+        wx = int(clamp_float(dx, -20.0, 20.0) * 120.0 * scale)
+        if wy != 0:
+            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, wy & 0xFFFFFFFF, MOUSEEVENTF_WHEEL, 0, 0)))
+        if wx != 0:
+            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, wx & 0xFFFFFFFF, MOUSEEVENTF_HWHEEL, 0, 0)))
+        with self._lock:
+            self._send(items, "mouse_scroll")
+
+    def key_action(self, key_name: str, action: str = "tap") -> bool:
+        vk = SAFE_KEYS.get(key_name)
+        if vk is None:
+            return False
+        items: list[INPUT] = []
+        with self._lock:
+            if action in ("down", "tap"):
+                items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, 0, 0, 0)))
+                if action == "down" and vk in MODIFIER_VKS:
+                    self._held_modifiers.add(vk)
+            if action in ("up", "tap"):
+                items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0)))
+                if vk in MODIFIER_VKS:
+                    self._held_modifiers.discard(vk)
+            self._send(items, f"key:{key_name}:{action}")
+        return True
+
+    def release_all_modifiers(self) -> None:
+        with self._lock:
+            if not self._held_modifiers:
+                return
+            items = [
+                INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0))
+                for vk in list(self._held_modifiers)
+            ]
+            self._held_modifiers.clear()
+            self._send(items, "key:release_modifiers")
+
+    def type_text(self, text: str) -> None:
+        if not text:
+            return
+        safe_text = text[:256]
+        items: list[INPUT] = []
+        for ch in safe_text:
+            if ch == "\n":
+                items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(VK_RETURN, 0, 0, 0, 0)))
+                items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(VK_RETURN, 0, KEYEVENTF_KEYUP, 0, 0)))
+                continue
+            code = ord(ch)
+            items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE, 0, 0)))
+            items.append(INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)))
+        with self._lock:
+            self._send(items, "key_text")
+
+    def trigger_combo(self, combo_id: str) -> bool:
+        keys = SAFE_COMBOS.get(combo_id)
+        if not keys:
+            return False
+        items: list[INPUT] = [
+            INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, 0, 0, 0)) for vk in keys
+        ]
+        items.extend(
+            INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0)) for vk in reversed(keys)
+        )
+        with self._lock:
+            self._send(items, f"combo:{combo_id}")
+        return True
+
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+VALID_SHUTDOWN_MINUTES = frozenset({0, 15, 30, 60})
+
+
+def get_clipboard_text(max_chars: int = 16384) -> str:
+    """Read Unicode text from Windows clipboard safely."""
+    if not IS_WINDOWS:
+        return ""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = (wintypes.HWND,)
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = ()
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.IsClipboardFormatAvailable.argtypes = (wintypes.UINT,)
+    user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = (wintypes.UINT,)
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = (ctypes.c_void_p,)
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+    if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+        return ""
+    if not user32.OpenClipboard(None):
+        return ""
+    try:
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return ""
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return ""
+        try:
+            text = ctypes.wstring_at(ptr)
+            return text[:max_chars]
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def set_clipboard_text(text: str, max_chars: int = 16384) -> bool:
+    """Write Unicode text to Windows clipboard safely."""
+    if not IS_WINDOWS:
+        return True
+    clean = str(text or "")[:max_chars]
+    raw = (clean + "\x00").encode("utf-16-le")
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = (wintypes.HWND,)
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = ()
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.SetClipboardData.argtypes = (wintypes.UINT, ctypes.c_void_p)
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.argtypes = ()
+    user32.CloseClipboard.restype = wintypes.BOOL
+    kernel32.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = (ctypes.c_void_p,)
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.GlobalFree.restype = ctypes.c_void_p
+
+    if not user32.OpenClipboard(None):
+        return False
+    h_mem = None
+    try:
+        if not user32.EmptyClipboard():
+            return False
+        h_mem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+        if not h_mem:
+            return False
+        ptr = kernel32.GlobalLock(h_mem)
+        if not ptr:
+            kernel32.GlobalFree(h_mem)
+            h_mem = None
+            return False
+        ctypes.memmove(ptr, raw, len(raw))
+        kernel32.GlobalUnlock(h_mem)
+        if not user32.SetClipboardData(CF_UNICODETEXT, h_mem):
+            kernel32.GlobalFree(h_mem)
+            h_mem = None
+            return False
+        # Ownership transferred to Windows clipboard on success
+        h_mem = None
+        return True
+    finally:
+        if h_mem:
+            kernel32.GlobalFree(h_mem)
+        user32.CloseClipboard()
+
+
+def schedule_shutdown_timer(minutes: int) -> tuple[bool, str]:
+    """Schedule or cancel a Windows shutdown timer using a strict duration allowlist."""
+    try:
+        mins = int(minutes)
+    except (TypeError, ValueError):
+        return False, "Geçersiz zamanlayıcı süresi."
+    if mins not in VALID_SHUTDOWN_MINUTES:
+        return False, "Yalnızca 0 (iptal), 15, 30 veya 60 dakika desteklenir."
+    if not IS_WINDOWS:
+        return True, "İptal edildi." if mins == 0 else f"{mins} dk kapatma planlandı."
+
+    try:
+        if mins == 0:
+            subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
+            return True, "PC kapatma zamanlayıcısı iptal edildi."
+        proc = subprocess.run(
+            ["shutdown", "/s", "/t", str(mins * 60)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return True, f"PC {mins} dakika sonra kapanacak."
+        # Replace an existing timer if one was already active
+        subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
+        proc2 = subprocess.run(
+            ["shutdown", "/s", "/t", str(mins * 60)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc2.returncode == 0:
+            return True, f"PC {mins} dakika sonra kapanacak."
+        return False, "Kapatma zamanlayıcısı ayarlanamadı."
+    except Exception as exc:
+        return False, f"Zamanlayıcı hatası: {exc}"

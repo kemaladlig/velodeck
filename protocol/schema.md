@@ -1,0 +1,161 @@
+# VeloDeck Wire Protocol Specification (v1)
+
+Single source of truth for communication between the Android client and Windows PC server on TCP port `8765`.
+
+## 1. QR Pairing Payload (UTF-8 JSON)
+
+```json
+{
+  "v": 1,
+  "host": "192.168.1.100",
+  "port": 8765,
+  "pin": "482910",
+  "name": "DESKTOP-PC"
+}
+```
+
+## 2. REST API (`http://127.0.0.1:8765` — Localhost-Only Admin & Dashboard, plus Token-Gated `/api/files/*`)
+
+Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and loopback `Origin` (`403` otherwise):
+- `GET /api/status` — Current host info, session state, paired devices, connected client, active mode, ping ms, ViGEm & OBS Virtual Camera health.
+- `GET /api/qr.png` — PNG QR code encoding the QR pairing payload.
+- `POST /api/pin/regenerate` — Generates a fresh 6-digit PIN and session token; disconnects existing active control client cleanly.
+- `GET /api/devices` — Lists paired trusted devices (`id`, `name`, `created_at`, `last_seen`).
+- `POST /api/devices/{device_id}/revoke` — Revokes a paired device and disconnects it if currently active.
+- `POST /api/devices/revoke-all` — Revokes all paired devices and disconnects any active session.
+- `GET /api/adb/devices` — Lists connected ADB devices (`serial`, `state`, `model`).
+- `POST /api/adb/connect` — Runs `adb reverse tcp:8765 tcp:8765` on selected/first authorized device.
+- `POST /api/adb/install-apk` — Installs built `app-debug.apk` to connected Android device via ADB.
+- `GET /api/camera/preview.jpg` — Latest decoded virtual camera frame (JPEG) for optional PC UI preview.
+- `POST /api/gamepad/reset` — Forces virtual Xbox 360 / vJoy steering inputs back to neutral.
+- `POST /api/gamepad/driver` — Switches Race mode backend (`"vjoy"` DirectInput Wheel vs `"xinput"` Xbox 360) with mutual exclusion and persistence.
+- `POST /api/gamepad/vjoy/configure` — Runs elevated `vJoyConfig.exe` setup to enable and configure vJoy Device #1 (`X`, `Y`, `Z`, `RZ`, 16 buttons, 1 POV).
+- `POST /api/gamepad/test-axis` — Starts a delayed single-axis test sweep (`"steer"`, `"throttle"`, `"brake"`) for easy in-game Forza wheel binding.
+- `POST /api/race-settings` — Updates live steering/pedal/layout/custom-curve tuning (`preset`, `sensitivity`, `max_angle`, `deadzone`, `linearity`, `smoothing`, `invert`, `pedal_mode`, `layout`, `custom_curve_enabled`, `custom_curve`) and pushes `race_settings` to the connected Android client.
+- `POST /api/race-presets` — Saves or updates a user-created custom race preset and pushes `custom_race_presets` to the connected Android client.
+- `DELETE /api/race-presets/{preset_id}` — Deletes a saved custom race preset and syncs the updated list to the connected Android client.
+- `POST /api/telemetry/config` — Enables/disables opt-in Forza UDP Data Out telemetry listener (`enabled`, `port`).
+- `GET /api/update/check` — Checks GitHub Releases (`kemaladlig/velodeck`) on demand for newer PC/Android versions.
+- `POST /api/update/apply-pc` — Safely downloads and extracts a verified GitHub Release PC update ZIP.
+- `GET /api/phone-files/list?path=...` — Requests directory listing + storage roots from the connected phone over `/ws/control`.
+- `POST /api/phone-files/pull` — Requests the connected phone to stream a file to PC `Downloads/VeloDeck`.
+- `POST /api/phone-files/push?dir=...&name=...` — Stages a PC file and instructs the connected phone to stream it into `dir`.
+- `POST /api/phone-files/open-downloads` — Opens PC `Downloads/VeloDeck` in Windows Explorer.
+- `POST /api/phone-files/open-local` — Opens a downloaded file located inside `Downloads/VeloDeck`.
+
+Token-authenticated phone file relay endpoints (`x-velodeck-token` header or `token` query parameter + one-time `transfer_id`):
+- `POST /api/phone-files/relay-upload?transfer_id=...&name=...` — Streams a pulled phone file directly into PC `Downloads/VeloDeck`.
+- `GET /api/phone-files/relay-download?transfer_id=...` — Streams a staged PC file to the connected phone.
+
+## 3. Control WebSocket (`/ws/control`)
+
+### Authentication (Mandatory First Message)
+Client MUST send within 5s of opening:
+```json
+{
+  "type": "auth",
+  "pin": "482910",
+  "device": "Redmi Note 9",
+  "transport": "wifi",
+  "remember": true,
+  "device_key": "<optional_paired_device_key>"
+}
+```
+- Invalid PIN/device key or missing auth closes the socket with WebSocket close code `4401`.
+- 5 failed auth attempts from the same IP within 60 seconds trigger a 60s lockout (`4429`).
+- Cross-origin browser WebSocket requests are rejected with `4403`.
+- On success, server replies:
+```json
+{
+  "type": "auth_ok",
+  "token": "<session_token>",
+  "pc_name": "DESKTOP-PC",
+  "device_id": "dev_...",
+  "device_key": "<issued_on_pin_pairing>"
+}
+```
+- Disconnecting rotates the ephemeral session `token` and `udp_key`; UDP control packets are also bound to the authenticated client IP.
+
+### Keepalive / Latency Measurement
+Client -> Server: `{"type": "ping", "ts": 1733610000123}`
+Server -> Client: `{"type": "pong", "ts": 1733610000123}`
+
+### Mode Switching
+- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "touchpad" | "camera" | "screen" | "files" | "macros" | "monitor"}`
+- Switching away from `race` or `gamepad` immediately resets virtual Xbox 360 / vJoy axes/buttons to neutral.
+
+### Compact Binary Packets (Little-Endian, 100 Hz Zero-GC Streaming)
+
+#### `0x01` — Race Wheel Packet (9 bytes: `<BhHHH`)
+Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons_u16)` -> **9 bytes**:
+- Byte 0 (`uint8`): `0x01`
+- Bytes 1..2 (`int16`): `steer` in `[-32767, 32767]` mapped to `[-1.0, 1.0]`
+- Bytes 3..4 (`uint16`): `throttle` in `[0, 65535]` mapped to `[0.0, 1.0]`
+- Bytes 5..6 (`uint16`): `brake` in `[0, 65535]` mapped to `[0.0, 1.0]`
+- Bytes 7..8 (`uint16`): `buttons` bitmask
+
+#### `0x02` — Full Xbox 360 Gamepad Packet (15 bytes: `<BhhhhHHH`)
+- Byte 0 (`uint8`): `0x02`
+- Bytes 1..2 (`int16`): `lx` `[-32767, 32767]`
+- Bytes 3..4 (`int16`): `ly` `[-32767, 32767]`
+- Bytes 5..6 (`int16`): `rx` `[-32767, 32767]`
+- Bytes 7..8 (`int16`): `ry` `[-32767, 32767]`
+- Bytes 9..10 (`uint16`): `lt` `[0, 65535]`
+- Bytes 11..12 (`uint16`): `rt` `[0, 65535]`
+- Bytes 13..14 (`uint16`): `buttons` bitmask
+
+#### `0x03` — Compact Relative Mouse Move Packet (5 bytes: `<Bhh`)
+- Byte 0 (`uint8`): `0x03`
+- Bytes 1..2 (`int16`): `dx * 10` clamped to `[-32767, 32767]`
+- Bytes 3..4 (`int16`): `dy * 10` clamped to `[-32767, 32767]`
+
+### Xbox 360 Button Bitmask (`uint16`, matches XInput bit positions)
+- `0x0001` DPAD_UP
+- `0x0002` DPAD_DOWN
+- `0x0004` DPAD_LEFT
+- `0x0008` DPAD_RIGHT
+- `0x0010` START
+- `0x0020` BACK
+- `0x0040` LEFT_THUMB
+- `0x0080` RIGHT_THUMB
+- `0x0100` LB (LEFT_SHOULDER)
+- `0x0200` RB (RIGHT_SHOULDER)
+- `0x1000` A
+- `0x2000` B
+- `0x4000` X
+- `0x8000` Y
+
+### JSON Fallback / Control Messages
+- Race JSON: `{"type":"race","steer":0.0,"throttle":0.0,"brake":0.0,"buttons":0}`
+- Gamepad JSON: `{"type":"gamepad","lx":0,"ly":0,"rx":0,"ry":0,"lt":0,"rt":0,"buttons":0}`
+- Mouse Move: `{"type":"mouse_move","dx":4.5,"dy":-2.0}`
+- Mouse Absolute Touch: `{"type":"mouse_abs","nx":0.5,"ny":0.5,"action":"move"|"down"|"up"|"click"|"right_click","monitor":1}`
+- Mouse Click: `{"type":"mouse_click","button":"left"|"right"|"middle","action":"click"|"down"|"up"}`
+- Mouse Scroll: `{"type":"mouse_scroll","dx":0.0,"dy":-1.5}`
+- Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false}`
+- Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up","layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
+- Custom Race Presets Sync (bidirectional Client <-> Server): `{"type":"custom_race_presets","mode":"replace"|"merge","presets":[{"id":"user_a1b2c3d4","name":"Forza GT3",...}]}`
+- Keyboard Unicode Text: `{"type":"key_text","text":"merhaba"}`
+- Keyboard Key Action: `{"type":"key_action","key":"up"|"down"|"left"|"right"|"tab"|"delete"|"enter"|"backspace"|"escape"|"home"|"end"|"f5"|"f11"|"ctrl"|"alt"|"shift"|"win","action":"tap"|"down"|"up"}`
+- Keyboard Safe Macro: `{"type":"key_combo","combo":"alt_tab"|"win_tab"|"win_d"|"alt_f4"|"screenshot"|"enter"|"backspace"|"escape"|"tab"|"delete"|"f5"|"f11"|"vol_up"|"vol_down"|"vol_mute"|"media_play"|"media_next"|"media_prev"|"copy"|"paste"|"undo"|"select_all"}`
+- Camera Config: `{"type":"camera_config","width":1280,"height":720,"fps":30,"active":true}`
+- Opt-in Forza Telemetry Config & Stream: Client -> Server `{"type":"telemetry_config","enabled":true,"port":5300}`; Server -> Client `{"type":"telemetry","is_race_on":true,"rpm":6500,"max_rpm":8500,"rpm_ratio":0.76,"speed_kmh":184.2,"gear":"4","tire_slip":0.2}`
+- Clipboard Sync: Client -> Server `{"type":"clipboard_set","text":"..."}` / `{"type":"clipboard_get"}`; Server -> Client `{"type":"clipboard_text","text":"..."}`
+- System Monitor (On-Demand): Client -> Server `{"type":"sys_stats_req"}`; Server -> Client `{"type":"sys_stats","data":{...}}`
+- Safe Shutdown Timer: Client -> Server `{"type":"shutdown_timer","minutes":0|15|30|60}`; Server -> Client `{"type":"action_feedback","ok":true,"message":"..."}`
+- Phone File List RPC (Server -> Client): `{"type":"phone_fs_list","req_id":"...","path":""}`
+- Phone File Pull RPC (Server -> Client): `{"type":"phone_fs_pull","transfer_id":"...","path":"/storage/emulated/0/Download/photo.jpg"}`
+- Phone File Push RPC (Server -> Client): `{"type":"phone_fs_push","transfer_id":"...","dir":"/storage/emulated/0/Download","name":"doc.pdf","size":1024}`
+- Phone File RPC Response (Client -> Server): `{"type":"phone_fs_res","req_id":"...","ok":true,"needs_permission":false,"path":"...","parent":"...","roots":[...],"entries":[...]}`
+
+## 4. Camera Binary WebSocket (`/ws/camera?token=<session_token>`)
+
+- Requires valid `token` query parameter matching `/ws/control` session token (otherwise closes with `4401`).
+- Binary frames: either raw JPEG (`0xFF 0xD8...`) or prefixed with 4-byte header `b"VD" + uint8(rot_quarters) + uint8(flags)` (`flags & 1` = horizontal mirror) followed by raw JPEG bytes.
+- Server rotates/mirrors on PC, uses latest-frame-wins queue (size 1) to prevent latency accumulation, and outputs RGB frames to `OBS Virtual Camera`.
+
+## 5. Remote Desktop Screen Stream WebSocket (`/ws/screen?token=<session_token>`)
+
+- Requires valid `token` query parameter matching `/ws/control` session token (otherwise closes with `4401`).
+- Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1}`.
+- Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor (still backwards-compatible with plain `0xFF 0xD8` JPEG).

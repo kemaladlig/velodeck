@@ -1,0 +1,460 @@
+package com.velodeck.app.features
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.ui.components.VeloBackdrop
+import com.velodeck.app.ui.components.VeloGlassCard
+import com.velodeck.app.ui.components.VeloScreenHeader
+import com.velodeck.app.ui.theme.VeloColors
+import kotlin.math.abs
+import kotlin.math.hypot
+
+private enum class PadGestureState {
+    MAYBE_SINGLE,
+    SINGLE_MOVE,
+    DOUBLE_TAP_DRAG,
+    MULTI_LOCKED
+}
+
+@Composable
+fun TouchpadScreen(
+    client: ConnectionClient,
+    onBack: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    var config by remember { mutableStateOf(client.loadTouchpadConfig()) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showKeyboard by remember { mutableStateOf(false) }
+    var activeTouchPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var isDraggingVisual by remember { mutableStateOf(false) }
+    val pingMs by client.pingMs.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        client.sendInputSettings(config)
+    }
+
+    VeloBackdrop(accent = VeloColors.Amber) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            VeloScreenHeader(
+                title = "Touchpad",
+                subtitle = "$pingMs ms • Çoklu Dokunuş",
+                onBack = onBack,
+                trailing = {
+                    Surface(
+                        onClick = { showKeyboard = !showKeyboard },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (showKeyboard) VeloColors.CyanMuted else VeloColors.Elevated,
+                        border = BorderStroke(1.dp, if (showKeyboard) VeloColors.Cyan else VeloColors.BorderStrong),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Keyboard,
+                                contentDescription = "Klavye",
+                                tint = if (showKeyboard) VeloColors.Cyan else VeloColors.TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { showSettings = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = VeloColors.Elevated,
+                        border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = "Hassasiyet Ayarları",
+                                tint = VeloColors.TextPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            )
+
+            // Precision Multi-Touch Trackpad Surface with Locked Gesture State Machine
+            VeloGlassCard(
+                accent = if (isDraggingVisual) VeloColors.Amber else VeloColors.Cyan,
+                cornerRadius = 22.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .pointerInput(Unit) {
+                        var lastSingleTapUpTime = 0L
+                        awaitEachGesture {
+                            var state = PadGestureState.MAYBE_SINGLE
+                            var maxPointers = 0
+                            var totalMoved = 0f
+                            var prevPos = Offset.Zero
+                            var prevCentroid = Offset.Zero
+                            var multiStartCentroid = Offset.Zero
+                            var threeFingerFired = false
+                            var dragDownSent = false
+                            val startTime = System.currentTimeMillis()
+                            var isDoubleTapCandidate = (startTime - lastSingleTapUpTime) < 260L
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.filter { it.pressed }
+                                maxPointers = maxOf(maxPointers, active.size)
+                                event.changes.forEach { it.consume() }
+                                activeTouchPoints = active.map { it.position }
+
+                                if (active.isEmpty()) {
+                                    isDraggingVisual = false
+                                    activeTouchPoints = emptyList()
+                                    val elapsed = System.currentTimeMillis() - startTime
+                                    if (dragDownSent) {
+                                        client.sendMouseClick("left", "up")
+                                    } else if (elapsed < 260L && totalMoved < 18f) {
+                                        when (maxPointers) {
+                                            1 -> {
+                                                client.sendMouseClick("left", "click")
+                                                lastSingleTapUpTime = System.currentTimeMillis()
+                                            }
+                                            2 -> client.sendMouseClick("right", "click")
+                                            3 -> {
+                                                client.sendMouseClick("middle", "click")
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    }
+                                    break
+                                }
+
+                                if (active.size >= 2 && state != PadGestureState.MULTI_LOCKED) {
+                                    if (dragDownSent) {
+                                        client.sendMouseClick("left", "up")
+                                        dragDownSent = false
+                                    }
+                                    isDraggingVisual = false
+                                    state = PadGestureState.MULTI_LOCKED
+                                    isDoubleTapCandidate = false
+                                    val c = avgCentroid(active.map { it.position })
+                                    prevCentroid = c
+                                    multiStartCentroid = c
+                                    continue
+                                }
+
+                                if (state == PadGestureState.MULTI_LOCKED) {
+                                    val c = avgCentroid(active.map { it.position })
+                                    val dx = c.x - prevCentroid.x
+                                    val dy = c.y - prevCentroid.y
+                                    totalMoved += hypot(dx, dy)
+                                    prevCentroid = c
+
+                                    if (active.size >= 3 && !threeFingerFired) {
+                                        val netX = c.x - multiStartCentroid.x
+                                        val netY = c.y - multiStartCentroid.y
+                                        if (abs(netY) > 52f || abs(netX) > 64f) {
+                                            threeFingerFired = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (abs(netY) >= abs(netX)) {
+                                                client.sendKeyCombo(if (netY < 0f) "win_tab" else "win_d")
+                                            } else {
+                                                client.sendKeyCombo("alt_tab")
+                                            }
+                                        }
+                                    } else if (active.size == 2) {
+                                        if (abs(dy) > 1.0f || abs(dx) > 1.0f) {
+                                            client.sendMouseScroll(dx * 0.04f, dy * 0.06f)
+                                        }
+                                    }
+                                    continue
+                                }
+
+                                // Single pointer handling
+                                val pos = active[0].position
+                                if (prevPos == Offset.Zero) {
+                                    prevPos = pos
+                                    continue
+                                }
+                                val dx = pos.x - prevPos.x
+                                val dy = pos.y - prevPos.y
+                                val stepDist = hypot(dx, dy)
+                                totalMoved += stepDist
+                                prevPos = pos
+
+                                if (state == PadGestureState.MAYBE_SINGLE) {
+                                    val elapsed = System.currentTimeMillis() - startTime
+                                    if (elapsed >= 65L || totalMoved > 10f) {
+                                        if (isDoubleTapCandidate) {
+                                            state = PadGestureState.DOUBLE_TAP_DRAG
+                                            dragDownSent = true
+                                            isDraggingVisual = true
+                                            client.sendMouseClick("left", "down")
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else {
+                                            state = PadGestureState.SINGLE_MOVE
+                                        }
+                                    }
+                                }
+
+                                if (state == PadGestureState.SINGLE_MOVE || state == PadGestureState.DOUBLE_TAP_DRAG) {
+                                    if (abs(dx) > 0.1f || abs(dy) > 0.1f) {
+                                        client.sendMouseMoveFast(dx, dy)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val step = 24.dp.toPx()
+                        var x = step
+                        while (x < size.width) {
+                            var y = step
+                            while (y < size.height) {
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.065f),
+                                    radius = 1.2.dp.toPx(),
+                                    center = Offset(x, y)
+                                )
+                                y += step
+                            }
+                            x += step
+                        }
+                        val haloColor = if (isDraggingVisual) VeloColors.Amber else VeloColors.Cyan
+                        val haloRadius = 46.dp.toPx()
+                        activeTouchPoints.forEach { pt ->
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(haloColor.copy(alpha = 0.42f), Color.Transparent),
+                                    center = pt,
+                                    radius = haloRadius
+                                ),
+                                radius = haloRadius,
+                                center = pt
+                            )
+                            drawCircle(
+                                color = haloColor.copy(alpha = 0.9f),
+                                radius = 7.dp.toPx(),
+                                center = pt
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                            .graphicsLayer { alpha = if (activeTouchPoints.isEmpty()) 0.85f else 0.25f },
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GestureHintChip("1P İmleç / Tık")
+                        GestureHintChip("2P Kaydır / Sağ")
+                        GestureHintChip("3P Masaüstü")
+                    }
+                }
+            }
+
+            // Tactile Left / Middle / Right Click Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MouseHoldBar("Sol Tık", "left", client, Modifier.weight(1.3f))
+                MouseHoldBar("Orta", "middle", client, Modifier.weight(0.7f))
+                MouseHoldBar("Sağ Tık", "right", client, Modifier.weight(1f))
+            }
+
+            if (showKeyboard) {
+                PcKeyboardBar(
+                    client = client,
+                    onClose = { showKeyboard = false }
+                )
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MacroChip("Ses -", Icons.AutoMirrored.Rounded.VolumeDown, Modifier.weight(1f)) { client.sendKeyCombo("vol_down") }
+                    MacroChip("Sessiz", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f)) { client.sendKeyCombo("vol_mute") }
+                    MacroChip("Ses +", Icons.AutoMirrored.Rounded.VolumeUp, Modifier.weight(1f)) { client.sendKeyCombo("vol_up") }
+                    MacroChip("Alt+Tab", Icons.Rounded.SwapHoriz, Modifier.weight(1f)) { client.sendKeyCombo("alt_tab") }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MacroChip("Önceki", Icons.Rounded.FastRewind, Modifier.weight(1f)) { client.sendKeyCombo("media_prev") }
+                    MacroChip("Oynat", Icons.Rounded.PlayArrow, Modifier.weight(1f)) { client.sendKeyCombo("media_play") }
+                    MacroChip("Sonraki", Icons.Rounded.FastForward, Modifier.weight(1f)) { client.sendKeyCombo("media_next") }
+                    MacroChip("Masaüstü", Icons.Rounded.DesktopWindows, Modifier.weight(1f)) { client.sendKeyCombo("win_d") }
+                    MacroChip("Ekran", Icons.Rounded.ScreenshotMonitor, Modifier.weight(1f)) { client.sendKeyCombo("screenshot") }
+                }
+            }
+        }
+    }
+
+    if (showSettings) {
+        TouchpadSettingsSheet(
+            config = config,
+            onConfigChange = { next ->
+                config = next
+                client.saveTouchpadConfig(next)
+            },
+            onDismiss = { showSettings = false }
+        )
+    }
+}
+
+@Composable
+private fun GestureHintChip(text: String) {
+    Surface(
+        shape = CircleShape,
+        color = VeloColors.Glass,
+        border = BorderStroke(1.dp, VeloColors.Border)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = VeloColors.TextSecondary
+        )
+    }
+}
+
+private fun avgCentroid(points: List<Offset>): Offset {
+    var sx = 0f
+    var sy = 0f
+    points.forEach { sx += it.x; sy += it.y }
+    val n = points.size.coerceAtLeast(1)
+    return Offset(sx / n, sy / n)
+}
+
+@Composable
+private fun MouseHoldBar(
+    label: String,
+    button: String,
+    client: ConnectionClient,
+    modifier: Modifier = Modifier
+) {
+    var pressed by remember { mutableStateOf(false) }
+    val bgBrush = Brush.verticalGradient(
+        colors = if (pressed) {
+            listOf(VeloColors.CyanMuted, VeloColors.SurfaceBottom)
+        } else {
+            listOf(VeloColors.SurfaceTop, VeloColors.SurfaceBottom)
+        }
+    )
+    Surface(
+        modifier = modifier
+            .height(50.dp)
+            .pointerInput(button) {
+                awaitEachGesture {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val down = event.changes.any { it.pressed }
+                        event.changes.forEach { it.consume() }
+                        if (down && !pressed) {
+                            pressed = true
+                            client.sendMouseClick(button, "down")
+                        } else if (!down) {
+                            if (pressed) {
+                                pressed = false
+                                client.sendMouseClick(button, "up")
+                            }
+                            break
+                        }
+                    }
+                }
+            },
+        shape = RoundedCornerShape(13.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, if (pressed) VeloColors.Cyan else VeloColors.BorderStrong)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgBrush),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (pressed) VeloColors.Cyan else VeloColors.TextPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun MacroChip(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(54.dp),
+        shape = RoundedCornerShape(13.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, VeloColors.BorderStrong)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(VeloColors.SurfaceTop, VeloColors.SurfaceBottom))),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = VeloColors.Cyan)
+            Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        }
+    }
+}

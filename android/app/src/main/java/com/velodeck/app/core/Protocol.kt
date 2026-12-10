@@ -1,0 +1,214 @@
+package com.velodeck.app.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.roundToInt
+
+@Serializable
+data class QrPairingPayload(
+    val v: Int = 1,
+    val host: String,
+    val port: Int = 8765,
+    val pin: String,
+    val name: String = ""
+)
+
+data class ScreenFrame(
+    val cursorX: Float,
+    val cursorY: Float,
+    val jpegOffset: Int,
+    val jpegLength: Int
+)
+
+data class MonitorInfo(
+    val index: Int,
+    val width: Int,
+    val height: Int
+)
+
+data class FileRoot(
+    val label: String,
+    val path: String
+)
+
+data class FileEntry(
+    val name: String,
+    val path: String,
+    val isDir: Boolean,
+    val size: Long,
+    val mtime: Long
+)
+
+data class FileListing(
+    val path: String,
+    val parent: String,
+    val entries: List<FileEntry>
+)
+
+data class ForzaTelemetry(
+    val isRaceOn: Boolean = false,
+    val rpm: Int = 0,
+    val maxRpm: Int = 0,
+    val rpmRatio: Float = 0f,
+    val speedKmh: Float = 0f,
+    val gear: String = "N",
+    val tireSlip: Float = 0f
+)
+
+data class GpuStats(
+    val name: String,
+    val utilPct: Float,
+    val tempC: Float,
+    val vramUsedMb: Float,
+    val vramTotalMb: Float
+)
+
+data class ProcessRamInfo(
+    val name: String,
+    val ramMb: Float
+)
+
+data class SystemStats(
+    val cpuPct: Float = 0f,
+    val cpuMhz: Int = 0,
+    val cpuCores: Int = 0,
+    val ramPct: Float = 0f,
+    val ramUsedGb: Float = 0f,
+    val ramTotalGb: Float = 0f,
+    val diskPct: Float = 0f,
+    val diskUsedGb: Float = 0f,
+    val diskTotalGb: Float = 0f,
+    val downMbps: Float = 0f,
+    val upMbps: Float = 0f,
+    val uptimeSec: Long = 0L,
+    val gpu: GpuStats? = null,
+    val topProcesses: List<ProcessRamInfo> = emptyList()
+)
+
+data class AppUpdateInfo(
+    val ok: Boolean,
+    val currentVersion: String,
+    val latestVersion: String,
+    val updateAvailable: Boolean,
+    val releaseUrl: String,
+    val apkUrl: String = "",
+    val error: String = ""
+)
+
+object XInputButtons {
+    const val DPAD_UP = 0x0001
+    const val DPAD_DOWN = 0x0002
+    const val DPAD_LEFT = 0x0004
+    const val DPAD_RIGHT = 0x0008
+    const val START = 0x0010
+    const val BACK = 0x0020
+    const val LEFT_THUMB = 0x0040
+    const val RIGHT_THUMB = 0x0080
+    const val LB = 0x0100
+    const val RB = 0x0200
+    const val A = 0x1000
+    const val B = 0x2000
+    const val X = 0x4000
+    const val Y = 0x8000
+}
+
+enum class DeckMode(val wireName: String) {
+    HOME("home"),
+    RACE("race"),
+    GAMEPAD("gamepad"),
+    TOUCHPAD("touchpad"),
+    CAMERA("camera"),
+    SCREEN("screen"),
+    FILES("files"),
+    MACROS("macros"),
+    MONITOR("monitor")
+}
+
+object Protocol {
+    const val PKT_RACE: Byte = 0x01
+    const val PKT_GAMEPAD: Byte = 0x02
+    const val PKT_MOUSE_MOVE: Byte = 0x03
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun parseQrPayload(raw: String): QrPairingPayload? {
+        return runCatching {
+            val parsed = json.decodeFromString<QrPairingPayload>(raw.trim())
+            if (parsed.host.isNotBlank() && parsed.pin.length >= 4 && parsed.port in 1..65535) {
+                parsed
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    fun clampSigned(value: Float): Float =
+        if (value.isNaN()) 0f else value.coerceIn(-1f, 1f)
+
+    fun clampUnit(value: Float): Float =
+        if (value.isNaN()) 0f else value.coerceIn(0f, 1f)
+
+    fun packRace(
+        steer: Float,
+        throttle: Float,
+        brake: Float,
+        buttons: Int,
+        out: ByteArray = ByteArray(9)
+    ): ByteArray {
+        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(PKT_RACE)
+        buf.putShort((clampSigned(steer) * 32767f).roundToInt().toShort())
+        buf.putShort((clampUnit(throttle) * 65535f).roundToInt().coerceIn(0, 65535).toShort())
+        buf.putShort((clampUnit(brake) * 65535f).roundToInt().coerceIn(0, 65535).toShort())
+        buf.putShort((buttons and 0xFFFF).toShort())
+        return out
+    }
+
+    fun packGamepad(
+        lx: Float,
+        ly: Float,
+        rx: Float,
+        ry: Float,
+        lt: Float,
+        rt: Float,
+        buttons: Int,
+        out: ByteArray = ByteArray(15)
+    ): ByteArray {
+        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(PKT_GAMEPAD)
+        buf.putShort((clampSigned(lx) * 32767f).roundToInt().toShort())
+        buf.putShort((clampSigned(ly) * 32767f).roundToInt().toShort())
+        buf.putShort((clampSigned(rx) * 32767f).roundToInt().toShort())
+        buf.putShort((clampSigned(ry) * 32767f).roundToInt().toShort())
+        buf.putShort((clampUnit(lt) * 65535f).roundToInt().coerceIn(0, 65535).toShort())
+        buf.putShort((clampUnit(rt) * 65535f).roundToInt().coerceIn(0, 65535).toShort())
+        buf.putShort((buttons and 0xFFFF).toShort())
+        return out
+    }
+
+    fun packMouseMove(
+        dx: Float,
+        dy: Float,
+        out: ByteArray = ByteArray(5)
+    ): ByteArray {
+        val sx = (dx * 10f).let { if (it.isNaN()) 0 else it.roundToInt().coerceIn(-32767, 32767) }
+        val sy = (dy * 10f).let { if (it.isNaN()) 0 else it.roundToInt().coerceIn(-32767, 32767) }
+        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(PKT_MOUSE_MOVE)
+        buf.putShort(sx.toShort())
+        buf.putShort(sy.toShort())
+        return out
+    }
+
+    fun parseScreenFrame(bytes: ByteArray): ScreenFrame {
+        if (bytes.size > 6 && bytes[0] == 'V'.code.toByte() && bytes[1] == 'S'.code.toByte()) {
+            val buf = ByteBuffer.wrap(bytes, 2, 4).order(ByteOrder.LITTLE_ENDIAN)
+            val cx = (buf.short.toInt() and 0xFFFF) / 65535f
+            val cy = (buf.short.toInt() and 0xFFFF) / 65535f
+            return ScreenFrame(cx, cy, 6, bytes.size - 6)
+        }
+        return ScreenFrame(0.5f, 0.5f, 0, bytes.size)
+    }
+}

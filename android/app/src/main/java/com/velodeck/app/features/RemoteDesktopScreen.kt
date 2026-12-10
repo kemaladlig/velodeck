@@ -1,0 +1,1127 @@
+package com.velodeck.app.features
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Mouse
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.ZoomOutMap
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.Protocol
+import com.velodeck.app.core.ScreenMath
+import com.velodeck.app.ui.components.VeloActionToast
+import com.velodeck.app.ui.theme.VeloColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.hypot
+
+private enum class ScreenGestureState {
+    MAYBE_SINGLE,
+    SINGLE_MOVE,
+    DOUBLE_TAP_DRAG,
+    TOUCH_DRAG,
+    LONG_PRESS_DONE,
+    MULTI_UNDECIDED,
+    MULTI_SCROLL,
+    MULTI_ZOOM_PAN
+}
+
+private enum class OrientationLock(val label: String, val androidVal: Int) {
+    AUTO("Oto", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR),
+    LANDSCAPE("Yatay", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE),
+    PORTRAIT("Dikey", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+}
+
+private enum class StreamPreset(
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val quality: Int
+) {
+    HD_30("720p 30", 1280, 720, 30, 72),
+    HD_60("720p 60", 1280, 720, 60, 68),
+    FHD_30("1080p", 1920, 1080, 30, 78)
+}
+
+private enum class FollowZoomMode(val label: String, val zoom: Float) {
+    OFF("Takip", 1f),
+    MEDIUM("2.2x", 2.2f),
+    CLOSE("3.2x", 3.2f)
+}
+
+@Composable
+fun RemoteDesktopScreen(
+    client: ConnectionClient,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val haptic = LocalHapticFeedback.current
+
+    // Default to Cursor (Fare) mode with live vector cursor for small desktop controls
+    var touchMode by remember { mutableStateOf(false) }
+    var followZoomMode by remember { mutableStateOf(FollowZoomMode.OFF) }
+    var streamPreset by remember { mutableStateOf(StreamPreset.HD_30) }
+    var showHud by remember { mutableStateOf(true) }
+    var showKeyboard by remember { mutableStateOf(false) }
+    var showQuickBar by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var activeMonitor by remember { mutableIntStateOf(1) }
+    var backGuardVisible by remember { mutableStateOf(false) }
+    var backPressTs by remember { mutableLongStateOf(0L) }
+    var orientationLock by remember { mutableStateOf(OrientationLock.AUTO) }
+    var tpConfig by remember { mutableStateOf(client.loadTouchpadConfig()) }
+    var dragLocked by remember { mutableStateOf(false) }
+    var isDraggingVisual by remember { mutableStateOf(false) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    val monitors by client.monitors.collectAsStateWithLifecycle()
+
+    BackHandler {
+        if (showKeyboard) {
+            showKeyboard = false
+            return@BackHandler
+        }
+        val now = System.currentTimeMillis()
+        if (now - backPressTs < 2000L) {
+            onBack()
+        } else {
+            backPressTs = now
+            backGuardVisible = true
+        }
+    }
+
+    LaunchedEffect(backGuardVisible) {
+        if (backGuardVisible) {
+            delay(2000)
+            backGuardVisible = false
+        }
+    }
+
+    LaunchedEffect(toastMessage) {
+        if (toastMessage != null) {
+            delay(1700)
+            toastMessage = null
+        }
+    }
+
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+
+    val animZoom by animateFloatAsState(
+        targetValue = zoom,
+        animationSpec = tween(durationMillis = 85),
+        label = "follow_zoom"
+    )
+    val animPanX by animateFloatAsState(
+        targetValue = panX,
+        animationSpec = tween(durationMillis = 85),
+        label = "follow_pan_x"
+    )
+    val animPanY by animateFloatAsState(
+        targetValue = panY,
+        animationSpec = tween(durationMillis = 85),
+        label = "follow_pan_y"
+    )
+    val renderZoom = if (followZoomMode != FollowZoomMode.OFF) animZoom else zoom
+    val renderPanX = if (followZoomMode != FollowZoomMode.OFF) animPanX else panX
+    val renderPanY = if (followZoomMode != FollowZoomMode.OFF) animPanY else panY
+
+    var cursorX by remember { mutableFloatStateOf(0.5f) }
+    var cursorY by remember { mutableFloatStateOf(0.5f) }
+
+    var ripplePos by remember { mutableStateOf<Offset?>(null) }
+    var rippleColor by remember { mutableStateOf(VeloColors.Cyan) }
+    var rippleTs by remember { mutableLongStateOf(0L) }
+    var rippleAlpha by remember { mutableFloatStateOf(0f) }
+
+    val latestFrameRef = remember { AtomicReference<ByteArray?>(null) }
+    var activeBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val pingMs by client.pingMs.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        client.sendInputSettings(tpConfig)
+    }
+
+    LaunchedEffect(orientationLock) {
+        activity?.requestedOrientation = orientationLock.androidVal
+    }
+
+    DisposableEffect(Unit) {
+        val initPreset = streamPreset
+        client.startScreenStream(
+            width = initPreset.width,
+            height = initPreset.height,
+            fps = initPreset.fps,
+            quality = initPreset.quality,
+            monitor = activeMonitor
+        ) { bytes ->
+            latestFrameRef.set(bytes)
+        }
+        onDispose {
+            if (dragLocked) {
+                client.sendMouseClick("left", "up")
+            }
+            client.stopScreenStream()
+        }
+    }
+
+    LaunchedEffect(streamPreset, activeMonitor) {
+        client.updateScreenConfig(
+            width = streamPreset.width,
+            height = streamPreset.height,
+            fps = streamPreset.fps,
+            quality = streamPreset.quality,
+            monitor = activeMonitor
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            val raw = latestFrameRef.getAndSet(null)
+            if (raw != null) {
+                val frame = Protocol.parseScreenFrame(raw)
+                cursorX = frame.cursorX
+                cursorY = frame.cursorY
+                val decoded = withContext(Dispatchers.Default) {
+                    BitmapFactory.decodeByteArray(raw, frame.jpegOffset, frame.jpegLength)
+                }
+                if (decoded != null) {
+                    activeBitmap = decoded
+                }
+            } else {
+                delay(8)
+            }
+        }
+    }
+
+    LaunchedEffect(rippleTs) {
+        if (rippleTs > 0L) {
+            rippleAlpha = 1f
+            repeat(12) {
+                delay(20)
+                rippleAlpha = (1f - (it + 1) / 12f).coerceAtLeast(0f)
+            }
+            rippleAlpha = 0f
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VeloColors.Canvas)
+    ) {
+        val density = LocalDensity.current
+        val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val moveSlopPx = with(density) { 8.dp.toPx() }
+        val tapSlopPx = with(density) { 11.dp.toPx() }
+        val edgeMarginPx = with(density) { 48.dp.toPx() }
+
+        val bmp = activeBitmap
+        if (bmp == null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(color = VeloColors.Cyan)
+                Text("PC ekranı yükleniyor...", style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            val viewport = ScreenMath.computeViewport(boxW, boxH, bmp.width, bmp.height)
+
+            LaunchedEffect(followZoomMode, cursorX, cursorY, zoom, viewport) {
+                if (followZoomMode != FollowZoomMode.OFF) {
+                    val (px, py) = ScreenMath.panToCenterCursor(cursorX, cursorY, viewport, zoom)
+                    panX = px
+                    panY = py
+                }
+            }
+
+            // Keep live state fresh inside pointerInput(Unit) so frames/rotations/mode switches never break gestures
+            val latestTouchMode by rememberUpdatedState(touchMode)
+            val latestFollowZoomMode by rememberUpdatedState(followZoomMode)
+            val latestMonitor by rememberUpdatedState(activeMonitor)
+            val latestViewport by rememberUpdatedState(viewport)
+            val latestDragLocked by rememberUpdatedState(dragLocked)
+            val latestDensity by rememberUpdatedState(density.density)
+            val latestRenderZoom by rememberUpdatedState(renderZoom)
+            val latestRenderPanX by rememberUpdatedState(renderPanX)
+            val latestRenderPanY by rememberUpdatedState(renderPanY)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        var lastTapTime = 0L
+                        awaitEachGesture {
+                            val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            firstDown.consume()
+                            val startTs = System.currentTimeMillis()
+                            val startPos = firstDown.position
+                            var prevPos = firstDown.position
+
+                            var state = ScreenGestureState.MAYBE_SINGLE
+                            var maxPointers = 1
+                            var totalMoved = 0f
+                            var multiTotalPan = 0f
+                            var pinchAccum = 0f
+                            var multiStartCentroid = Offset.Zero
+                            var dragDownSent = false
+                            var longPressSent = false
+                            val isDoubleTapCandidate = (startTs - lastTapTime) < 260L
+
+                            while (true) {
+                                val event = if (state == ScreenGestureState.MAYBE_SINGLE && !longPressSent) {
+                                    val remaining = (520L - (System.currentTimeMillis() - startTs)).coerceAtLeast(1L)
+                                    val timedEvent = withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                                    if (timedEvent == null) {
+                                        if (totalMoved < tapSlopPx) {
+                                            longPressSent = true
+                                            state = ScreenGestureState.LONG_PRESS_DONE
+                                            val vp = latestViewport
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (latestTouchMode) {
+                                                val (nx, ny) = ScreenMath.screenToNormalized(
+                                                    startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                                )
+                                                cursorX = nx
+                                                cursorY = ny
+                                                client.sendMouseAbs(nx, ny, "right_click", latestMonitor)
+                                                ripplePos = startPos
+                                            } else {
+                                                client.sendMouseClick("right", "click")
+                                                val (cx, cy) = ScreenMath.normalizedToScreen(
+                                                    cursorX, cursorY, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                                )
+                                                ripplePos = Offset(cx, cy)
+                                            }
+                                            rippleColor = VeloColors.Amber
+                                            rippleTs = System.currentTimeMillis()
+                                        }
+                                        continue
+                                    }
+                                    timedEvent
+                                } else {
+                                    awaitPointerEvent()
+                                }
+
+                                val vp = latestViewport
+                                val active = event.changes.filter { it.pressed }
+                                maxPointers = maxOf(maxPointers, active.size)
+
+                                if (active.isEmpty()) {
+                                    event.changes.forEach { it.consume() }
+                                    isDraggingVisual = false
+                                    val elapsed = System.currentTimeMillis() - startTs
+                                    if (dragDownSent) {
+                                        if (latestTouchMode) {
+                                            val (nx, ny) = ScreenMath.screenToNormalized(
+                                                prevPos.x, prevPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                            )
+                                            cursorX = nx
+                                            cursorY = ny
+                                            client.sendMouseAbs(nx, ny, "up", latestMonitor)
+                                        } else {
+                                            client.sendMouseClick("left", "up")
+                                        }
+                                    } else if (state == ScreenGestureState.MAYBE_SINGLE &&
+                                        !longPressSent &&
+                                        totalMoved < tapSlopPx
+                                    ) {
+                                        if (latestTouchMode) {
+                                            val (nx, ny) = ScreenMath.screenToNormalized(
+                                                startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                            )
+                                            cursorX = nx
+                                            cursorY = ny
+                                            client.sendMouseAbs(nx, ny, "click", latestMonitor)
+                                            ripplePos = startPos
+                                            rippleColor = VeloColors.Cyan
+                                            rippleTs = System.currentTimeMillis()
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else if (latestDragLocked) {
+                                            dragLocked = false
+                                            client.sendMouseClick("left", "up")
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } else {
+                                            client.sendMouseClick("left", "click")
+                                            val (cx, cy) = ScreenMath.normalizedToScreen(
+                                                cursorX, cursorY, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                            )
+                                            ripplePos = Offset(cx, cy)
+                                            rippleColor = VeloColors.Cyan
+                                            rippleTs = System.currentTimeMillis()
+                                            lastTapTime = System.currentTimeMillis()
+                                        }
+                                    } else if (state == ScreenGestureState.MULTI_UNDECIDED &&
+                                        maxPointers == 2 &&
+                                        !longPressSent &&
+                                        elapsed < 300L &&
+                                        multiTotalPan < tapSlopPx * 1.6f &&
+                                        pinchAccum < 0.08f
+                                    ) {
+                                        if (latestTouchMode) {
+                                            val (nx, ny) = ScreenMath.screenToNormalized(
+                                                multiStartCentroid.x, multiStartCentroid.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                            )
+                                            cursorX = nx
+                                            cursorY = ny
+                                            client.sendMouseAbs(nx, ny, "right_click", latestMonitor)
+                                            ripplePos = multiStartCentroid
+                                        } else {
+                                            client.sendMouseClick("right", "click")
+                                            val (cx, cy) = ScreenMath.normalizedToScreen(
+                                                cursorX, cursorY, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                            )
+                                            ripplePos = Offset(cx, cy)
+                                        }
+                                        rippleColor = VeloColors.Amber
+                                        rippleTs = System.currentTimeMillis()
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    break
+                                }
+
+                                // Transition cleanly to 2-finger mode if 2nd finger lands
+                                if (active.size >= 2 &&
+                                    state != ScreenGestureState.MULTI_UNDECIDED &&
+                                    state != ScreenGestureState.MULTI_SCROLL &&
+                                    state != ScreenGestureState.MULTI_ZOOM_PAN
+                                ) {
+                                    if (dragDownSent) {
+                                        if (latestTouchMode) {
+                                            val (nx, ny) = ScreenMath.screenToNormalized(
+                                                prevPos.x, prevPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                            )
+                                            client.sendMouseAbs(nx, ny, "up", latestMonitor)
+                                        } else {
+                                            client.sendMouseClick("left", "up")
+                                        }
+                                        dragDownSent = false
+                                    }
+                                    isDraggingVisual = false
+                                    multiStartCentroid = avgScreenCentroid(active)
+                                    multiTotalPan = 0f
+                                    pinchAccum = 0f
+                                    state = ScreenGestureState.MULTI_UNDECIDED
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                }
+
+                                if (state == ScreenGestureState.MULTI_UNDECIDED ||
+                                    state == ScreenGestureState.MULTI_SCROLL ||
+                                    state == ScreenGestureState.MULTI_ZOOM_PAN
+                                ) {
+                                    if (active.size >= 2) {
+                                        val z = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        pinchAccum += abs(z - 1f)
+                                        multiTotalPan += hypot(pan.x, pan.y)
+
+                                        if (state == ScreenGestureState.MULTI_UNDECIDED) {
+                                            if (pinchAccum > 0.08f || (multiTotalPan > moveSlopPx * 1.2f && zoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
+                                                state = ScreenGestureState.MULTI_ZOOM_PAN
+                                            } else if (multiTotalPan > moveSlopPx * 1.2f) {
+                                                state = ScreenGestureState.MULTI_SCROLL
+                                            }
+                                        }
+
+                                        when (state) {
+                                            ScreenGestureState.MULTI_SCROLL -> {
+                                                if (abs(pan.x) > 0.4f || abs(pan.y) > 0.4f) {
+                                                    val dScale = latestDensity.coerceAtLeast(1f)
+                                                    client.sendMouseScroll(
+                                                        (pan.x * 0.035f) / dScale,
+                                                        (pan.y * 0.055f) / dScale
+                                                    )
+                                                }
+                                            }
+                                            ScreenGestureState.MULTI_ZOOM_PAN -> {
+                                                val prevZoom = zoom
+                                                val newZoom = (prevZoom * z).coerceIn(1f, 4f)
+                                                if (latestFollowZoomMode != FollowZoomMode.OFF) {
+                                                    zoom = newZoom
+                                                    if (newZoom <= 1.05f) {
+                                                        followZoomMode = FollowZoomMode.OFF
+                                                        zoom = 1f
+                                                        panX = 0f
+                                                        panY = 0f
+                                                    } else {
+                                                        val (px, py) = ScreenMath.panToCenterCursor(
+                                                            cursorX, cursorY, vp, newZoom
+                                                        )
+                                                        panX = px
+                                                        panY = py
+                                                    }
+                                                } else {
+                                                    val (nextPanX, nextPanY) = if (abs(newZoom - prevZoom) > 0.001f) {
+                                                        val cx = vp.boxW / 2f
+                                                        val cy = vp.boxH / 2f
+                                                        val ratio = newZoom / prevZoom
+                                                        val rawX = (centroid.x - cx) * (1f - ratio) + panX * ratio + pan.x
+                                                        val rawY = (centroid.y - cy) * (1f - ratio) + panY * ratio + pan.y
+                                                        ScreenMath.clampPan(rawX, rawY, vp, newZoom)
+                                                    } else {
+                                                        ScreenMath.clampPan(panX + pan.x, panY + pan.y, vp, newZoom)
+                                                    }
+                                                    zoom = newZoom
+                                                    panX = nextPanX
+                                                    panY = nextPanY
+                                                }
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                }
+
+                                if (state == ScreenGestureState.LONG_PRESS_DONE) {
+                                    event.changes.forEach { it.consume() }
+                                    continue
+                                }
+
+                                // Single-finger path
+                                val ptr = active[0]
+                                val pos = ptr.position
+                                ptr.consume()
+
+                                val dx = pos.x - prevPos.x
+                                val dy = pos.y - prevPos.y
+                                totalMoved += hypot(dx, dy)
+                                prevPos = pos
+
+                                if (state == ScreenGestureState.MAYBE_SINGLE && totalMoved >= moveSlopPx) {
+                                    if (latestTouchMode) {
+                                        state = ScreenGestureState.TOUCH_DRAG
+                                        dragDownSent = true
+                                        isDraggingVisual = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val (snx, sny) = ScreenMath.screenToNormalized(
+                                            startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                        )
+                                        client.sendMouseAbs(snx, sny, "down", latestMonitor)
+                                        val (nx, ny) = ScreenMath.screenToNormalized(
+                                            pos.x, pos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                        )
+                                        cursorX = nx
+                                        cursorY = ny
+                                        client.sendMouseAbs(nx, ny, "move", latestMonitor)
+                                    } else if (isDoubleTapCandidate && !latestDragLocked) {
+                                        state = ScreenGestureState.DOUBLE_TAP_DRAG
+                                        dragDownSent = true
+                                        isDraggingVisual = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        client.sendMouseClick("left", "down")
+                                        val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
+                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, zoom
+                                        )
+                                        client.sendMouseMoveFast(sdx, sdy)
+                                    } else {
+                                        state = ScreenGestureState.SINGLE_MOVE
+                                        isDraggingVisual = latestDragLocked
+                                        val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
+                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, zoom
+                                        )
+                                        client.sendMouseMoveFast(sdx, sdy)
+                                    }
+                                    continue
+                                }
+
+                                when (state) {
+                                    ScreenGestureState.TOUCH_DRAG -> {
+                                        val (nx, ny) = ScreenMath.screenToNormalized(
+                                            pos.x, pos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                        )
+                                        cursorX = nx
+                                        cursorY = ny
+                                        client.sendMouseAbs(nx, ny, "move", latestMonitor)
+                                    }
+                                    ScreenGestureState.SINGLE_MOVE,
+                                    ScreenGestureState.DOUBLE_TAP_DRAG -> {
+                                        if (abs(dx) > 0.1f || abs(dy) > 0.1f) {
+                                            val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
+                                                dx, dy, latestDensity, zoom
+                                            )
+                                            client.sendMouseMoveFast(sdx, sdy)
+                                        }
+                                        if (zoom > 1.05f && latestFollowZoomMode == FollowZoomMode.OFF) {
+                                            val (cx, cy) = ScreenMath.normalizedToScreen(
+                                                cursorX, cursorY, vp, zoom, panX, panY
+                                            )
+                                            var rawPanX = panX
+                                            var rawPanY = panY
+                                            if (cx < edgeMarginPx) rawPanX += (edgeMarginPx - cx) * 0.25f
+                                            if (cx > vp.boxW - edgeMarginPx) rawPanX -= (cx - (vp.boxW - edgeMarginPx)) * 0.25f
+                                            if (cy < edgeMarginPx) rawPanY += (edgeMarginPx - cy) * 0.25f
+                                            if (cy > vp.boxH - edgeMarginPx) rawPanY -= (cy - (vp.boxH - edgeMarginPx)) * 0.25f
+                                            val (clampedX, clampedY) = ScreenMath.clampPan(rawPanX, rawPanY, vp, zoom)
+                                            panX = clampedX
+                                            panY = clampedY
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "PC Ekranı",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = renderZoom
+                            scaleY = renderZoom
+                            translationX = renderPanX
+                            translationY = renderPanY
+                        }
+                )
+
+                // Vector Windows cursor overlay + drag halo + touch ripple
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val (cx, cy) = ScreenMath.normalizedToScreen(cursorX, cursorY, viewport, renderZoom, renderPanX, renderPanY)
+                    val cPos = Offset(cx, cy)
+                    if (isDraggingVisual || dragLocked) {
+                        drawCircle(
+                            color = VeloColors.Amber.copy(alpha = 0.35f),
+                            radius = 16.dp.toPx(),
+                            center = cPos,
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                    val s = 18.dp.toPx()
+                    val arrow = Path().apply {
+                        moveTo(cPos.x, cPos.y)
+                        lineTo(cPos.x, cPos.y + s)
+                        lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
+                        lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
+                        lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
+                        lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
+                        lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
+                        close()
+                    }
+                    drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
+                    drawPath(arrow, color = Color.White)
+
+                    val rPos = ripplePos
+                    if (rPos != null && rippleAlpha > 0f) {
+                        drawCircle(
+                            color = rippleColor.copy(alpha = rippleAlpha),
+                            radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
+                            center = rPos,
+                            style = Stroke(width = 2.5.dp.toPx())
+                        )
+                    }
+                }
+            }
+        }
+
+        // Collapsible Floating HUD Pill
+        if (showHud) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = VeloColors.Canvas.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .padding(8.dp)
+                    .align(Alignment.TopCenter)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri", tint = VeloColors.TextPrimary)
+                    }
+                    Surface(
+                        onClick = {
+                            if (dragLocked) {
+                                dragLocked = false
+                                client.sendMouseClick("left", "up")
+                            }
+                            touchMode = !touchMode
+                            if (touchMode && followZoomMode != FollowZoomMode.OFF) {
+                                followZoomMode = FollowZoomMode.OFF
+                                zoom = 1f
+                                panX = 0f
+                                panY = 0f
+                            }
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            toastMessage = if (touchMode) {
+                                "Dokun: Direkt tıkla ve sürükle"
+                            } else {
+                                "Fare: İmleci kaydır, dokun = tık"
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.CyanMuted
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                if (touchMode) Icons.Rounded.TouchApp else Icons.Rounded.Mouse,
+                                contentDescription = null,
+                                tint = VeloColors.Cyan,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (touchMode) "Dokun" else "Fare",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = VeloColors.Cyan
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            val entries = FollowZoomMode.entries
+                            val next = entries[(followZoomMode.ordinal + 1) % entries.size]
+                            followZoomMode = next
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (next != FollowZoomMode.OFF) {
+                                touchMode = false
+                                zoom = next.zoom
+                                val vpNow = ScreenMath.computeViewport(
+                                    boxW, boxH,
+                                    bmp?.width ?: 1280,
+                                    bmp?.height ?: 720
+                                )
+                                val (px, py) = ScreenMath.panToCenterCursor(cursorX, cursorY, vpNow, next.zoom)
+                                panX = px
+                                panY = py
+                                toastMessage = "İmleç Zoom ${next.label} — Kaydır, dokun = sol tık"
+                            } else {
+                                zoom = 1f
+                                panX = 0f
+                                panY = 0f
+                                toastMessage = "Tam ekran görünüm"
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (followZoomMode != FollowZoomMode.OFF) VeloColors.AmberMuted else VeloColors.Surface,
+                        border = if (followZoomMode != FollowZoomMode.OFF) BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.6f)) else null
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.MyLocation,
+                                contentDescription = "İmleç Zoom",
+                                tint = if (followZoomMode != FollowZoomMode.OFF) VeloColors.Amber else VeloColors.TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = followZoomMode.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (followZoomMode != FollowZoomMode.OFF) VeloColors.Amber else VeloColors.TextPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            val entries = StreamPreset.entries
+                            streamPreset = entries[(streamPreset.ordinal + 1) % entries.size]
+                            toastMessage = "Akış: ${streamPreset.label}"
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.Surface
+                    ) {
+                        Text(
+                            text = streamPreset.label,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.Amber
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            val entries = OrientationLock.entries
+                            orientationLock = entries[(orientationLock.ordinal + 1) % entries.size]
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.Surface
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Rounded.ScreenRotation, contentDescription = null, tint = VeloColors.TextSecondary, modifier = Modifier.size(14.dp))
+                            Text(orientationLock.label, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextPrimary)
+                        }
+                    }
+                    if (zoom > 1.02f) {
+                        IconButton(
+                            onClick = {
+                                followZoomMode = FollowZoomMode.OFF
+                                zoom = 1f
+                                panX = 0f
+                                panY = 0f
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = "1x Sıfırla", tint = VeloColors.Cyan, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                    IconButton(onClick = { showQuickBar = !showQuickBar }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Rounded.Bolt,
+                            contentDescription = "Hızlı Kontroller",
+                            tint = if (showQuickBar) VeloColors.Cyan else VeloColors.TextPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "Ayarlar", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = { showKeyboard = !showKeyboard }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Rounded.Keyboard,
+                            contentDescription = "Klavye",
+                            tint = if (showKeyboard) VeloColors.Cyan else VeloColors.TextPrimary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Text(
+                        text = "${pingMs}ms",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.Emerald,
+                        modifier = Modifier.padding(horizontal = 3.dp)
+                    )
+                    IconButton(onClick = { showHud = false }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Gizle", tint = VeloColors.TextSecondary, modifier = Modifier.size(17.dp))
+                    }
+                }
+            }
+        } else {
+            Surface(
+                shape = CircleShape,
+                color = VeloColors.Canvas.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .padding(10.dp)
+                    .align(Alignment.TopEnd)
+            ) {
+                IconButton(onClick = { showHud = true }, modifier = Modifier.size(38.dp)) {
+                    Icon(Icons.Rounded.Visibility, contentDescription = "Menüyü Göster", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        if (showQuickBar && showHud) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = VeloColors.Canvas.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .padding(top = 60.dp)
+                    .align(Alignment.TopCenter)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { client.sendKeyCombo("vol_down") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = "Ses Azalt", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { client.sendKeyCombo("vol_mute") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = "Sessiz", tint = VeloColors.Amber, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { client.sendKeyCombo("vol_up") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Ses Artır", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { client.sendKeyCombo("media_play") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Oynat/Duraklat", tint = VeloColors.Emerald, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { client.sendKeyCombo("alt_tab") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.SwapHoriz, contentDescription = "Alt+Tab", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = { client.sendKeyCombo("task_manager") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Memory, contentDescription = "Görev Yöneticisi", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
+                    }
+                    if (monitors.size > 1) {
+                        IconButton(
+                            onClick = { activeMonitor = (activeMonitor % monitors.size) + 1 },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.Monitor, contentDescription = "Monitör Değiştir", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    IconButton(onClick = { client.sendSystemAction("lock_pc") }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Rounded.Lock, contentDescription = "PC Kilitle", tint = VeloColors.Crimson, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        // Compact bottom-right mouse & drag-lock pill
+        if (showHud && !showKeyboard) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = VeloColors.Canvas.copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, if (dragLocked) VeloColors.Amber else VeloColors.BorderStrong),
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .padding(12.dp)
+                    .align(Alignment.BottomEnd)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HoldMouseButton(label = "Sol", client = client)
+                    Surface(
+                        onClick = {
+                            val next = !dragLocked
+                            dragLocked = next
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            client.sendMouseClick("left", if (next) "down" else "up")
+                            toastMessage = if (next) "Sürükleme kilidi açık" else "Sürükleme bırakıldı"
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (dragLocked) VeloColors.AmberMuted else VeloColors.Surface,
+                        border = BorderStroke(1.dp, if (dragLocked) VeloColors.Amber else VeloColors.Border),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.OpenWith,
+                                contentDescription = "Sürükle",
+                                tint = if (dragLocked) VeloColors.Amber else VeloColors.TextPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Sürükle",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (dragLocked) VeloColors.Amber else VeloColors.TextPrimary
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            client.sendMouseClick("right", "click")
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.Surface,
+                        border = BorderStroke(1.dp, VeloColors.Border),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
+                            Text("Sağ", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary)
+                        }
+                    }
+                }
+            }
+        }
+
+        VeloActionToast(
+            message = toastMessage,
+            accent = if (dragLocked) VeloColors.Amber else VeloColors.Cyan,
+            modifier = Modifier
+                .safeDrawingPadding()
+                .padding(top = 64.dp)
+                .align(Alignment.TopCenter)
+        )
+
+        if (backGuardVisible) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = VeloColors.Canvas.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, VeloColors.Amber),
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .padding(bottom = 18.dp)
+                    .align(Alignment.BottomCenter)
+            ) {
+                Text(
+                    text = "Çıkmak için tekrar geri yap",
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VeloColors.Amber
+                )
+            }
+        }
+
+        if (showKeyboard) {
+            PcKeyboardBar(
+                client = client,
+                onClose = { showKeyboard = false },
+                modifier = Modifier
+                    .safeDrawingPadding()
+                    .imePadding()
+                    .align(Alignment.BottomCenter)
+            )
+        }
+    }
+
+    if (showSettings) {
+        TouchpadSettingsSheet(
+            config = tpConfig,
+            onConfigChange = { next ->
+                tpConfig = next
+                client.saveTouchpadConfig(next)
+            },
+            onDismiss = { showSettings = false }
+        )
+    }
+}
+
+@Composable
+private fun HoldMouseButton(
+    label: String,
+    client: ConnectionClient
+) {
+    var pressed by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (pressed) VeloColors.CyanMuted else VeloColors.Surface,
+        border = BorderStroke(1.dp, if (pressed) VeloColors.Cyan else VeloColors.Border),
+        modifier = Modifier
+            .height(36.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val down = event.changes.any { it.pressed }
+                        event.changes.forEach { it.consume() }
+                        if (down && !pressed) {
+                            pressed = true
+                            client.sendMouseClick("left", "down")
+                        } else if (!down) {
+                            if (pressed) {
+                                pressed = false
+                                client.sendMouseClick("left", "up")
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (pressed) VeloColors.Cyan else VeloColors.TextPrimary
+            )
+        }
+    }
+}
+
+private fun avgScreenCentroid(points: List<PointerInputChange>): Offset {
+    var sx = 0f
+    var sy = 0f
+    points.forEach { sx += it.position.x; sy += it.position.y }
+    val n = points.size.coerceAtLeast(1)
+    return Offset(sx / n, sy / n)
+}

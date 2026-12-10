@@ -1,0 +1,1 @@
+# VeloDeck ProGuard rules

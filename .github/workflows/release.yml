@@ -1,0 +1,44 @@
+name: Build & Release VeloDeck
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# NOTE: GitHub Releases are published manually from the maintainer machine
+# (pc/build_bundle.ps1 + gh release create) because the stable Android
+# signing key lives only there. CI builds are debug-signed with an ephemeral
+# key, so auto-publishing them on tags would break in-place APK updates.
+
+jobs:
+  test-pc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install PC dependencies
+        run: python -m pip install --upgrade pip && pip install -r pc/requirements.txt
+      - name: Run PC pytest suite
+        run: pytest pc/tests -v
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Run Android unit tests and build APK
+        working-directory: android
+        run: gradle testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: velodeck-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk

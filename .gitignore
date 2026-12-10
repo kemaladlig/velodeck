@@ -1,0 +1,38 @@
+# Python / PC
+pc/.venv/
+pc/.pytest_cache/
+pc/velodeck.log
+**/__pycache__/
+*.py[cod]
+*.upd
+*.part
+
+# Android / Gradle / Local paths & Signing Secrets
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore
+android/build/
+android/app/build/
+android/.gradle/
+android/.kotlin/
+android/**/build/
+
+# Distribution & IDE
+dist/
+.vscode/
+.idea/
+*.iml
+Thumbs.db
+.DS_Store
+
+# Extra secret hardening (never commit local state)
+.env
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+settings.json
+paired_devices.json
+custom_presets.json
