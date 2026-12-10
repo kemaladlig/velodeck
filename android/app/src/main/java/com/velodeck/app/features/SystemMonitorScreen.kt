@@ -78,7 +78,11 @@ fun SystemMonitorScreen(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("PC sistem verileri alınıyor...", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "PC sistem verileri alınıyor...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = VeloColors.TextPrimary
+                        )
                     }
                 }
             } else {
@@ -122,6 +126,7 @@ fun SystemMonitorScreen(
                                     text = gpu.name,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
+                                    color = VeloColors.TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -146,7 +151,11 @@ fun SystemMonitorScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("GPU Kullanımı: %${gpu.utilPct.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = "GPU Kullanımı: %${gpu.utilPct.roundToInt()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VeloColors.TextSecondary
+                                )
                                 Text(
                                     text = String.format(
                                         Locale.US,
@@ -154,14 +163,15 @@ fun SystemMonitorScreen(
                                         gpu.vramUsedMb / 1024f,
                                         gpu.vramTotalMb / 1024f
                                     ),
-                                    style = MaterialTheme.typography.bodySmall
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = VeloColors.TextSecondary
                                 )
                             }
                         }
                     }
                 }
 
-                VeloGlassCard(cornerRadius = 18.dp) {
+                VeloGlassCard(accent = VeloColors.Cobalt, cornerRadius = 18.dp) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -170,18 +180,25 @@ fun SystemMonitorScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Sistem Diski", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "Sistem Diski",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = VeloColors.TextPrimary
+                            )
                             Text(
                                 text = String.format(Locale.US, "%.0f / %.0f GB (%%%d)", s.diskUsedGb, s.diskTotalGb, s.diskPct.roundToInt()),
                                 style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = VeloColors.TextPrimary
                             )
                         }
                         LinearProgressIndicator(
                             progress = { (s.diskPct / 100f).coerceIn(0f, 1f) },
-                            color = VeloColors.Cobalt,
+                            color = VeloColors.Cyan,
                             trackColor = VeloColors.Elevated,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -231,6 +248,7 @@ fun SystemMonitorScreen(
                                         Text(
                                             text = proc.name,
                                             style = MaterialTheme.typography.bodyMedium,
+                                            color = VeloColors.TextPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
@@ -273,7 +291,7 @@ private fun MetricGaugeCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = VeloColors.TextPrimary)
                 Text(valueText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = accent)
             }
             LinearProgressIndicator(
@@ -285,7 +303,7 @@ private fun MetricGaugeCard(
                     .height(8.dp)
                     .clip(RoundedCornerShape(999.dp))
             )
-            Text(subText, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subText, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

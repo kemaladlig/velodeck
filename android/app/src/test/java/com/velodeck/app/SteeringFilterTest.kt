@@ -170,4 +170,17 @@ class SteeringFilterTest {
         assertEquals(0.90f, SteeringMath.mapAngleToSteer(50f, cfg), 1e-3f)
         assertEquals(-0.90f, SteeringMath.mapAngleToSteer(-50f, cfg.copy(invert = false)), 1e-3f)
     }
+
+    @Test
+    fun sanitizePedalStepsAndCustomStepMappingWorkCorrectly() {
+        assertEquals(listOf(25, 50, 100), SteeringMath.sanitizePedalSteps(listOf(50)))
+        assertEquals(listOf(15, 40, 75, 100), SteeringMath.sanitizePedalSteps(listOf(120, 75, 2, 15, 40, 75, 100)))
+
+        val custom4 = listOf(10, 35, 70, 100)
+        val h = 400f
+        assertEquals(1.00f, SteeringMath.mapPedalTouch(20f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
+        assertEquals(0.70f, SteeringMath.mapPedalTouch(150f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
+        assertEquals(0.35f, SteeringMath.mapPedalTouch(250f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
+        assertEquals(0.10f, SteeringMath.mapPedalTouch(380f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
+    }
 }

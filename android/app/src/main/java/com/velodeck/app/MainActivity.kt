@@ -11,8 +11,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +40,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.ConnectionStatus
@@ -57,6 +56,7 @@ import com.velodeck.app.features.RaceWheelScreen
 import com.velodeck.app.features.RemoteDesktopScreen
 import com.velodeck.app.features.SystemMonitorScreen
 import com.velodeck.app.features.TouchpadScreen
+import com.velodeck.app.features.VolumeMixerScreen
 import com.velodeck.app.ui.theme.VeloColors
 import com.velodeck.app.ui.theme.VeloDeckTheme
 
@@ -94,12 +94,35 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun VeloDeckApp() {
     val context = LocalContext.current
+    val activity = context as? Activity
     val client = remember { ConnectionClient(context.applicationContext) }
     val status by client.status.collectAsStateWithLifecycle()
     val navController = rememberNavController()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
 
     DisposableEffect(Unit) {
         onDispose { client.disconnect() }
+    }
+
+    LaunchedEffect(currentRoute) {
+        if (activity == null) return@LaunchedEffect
+        val (orient, immersive, keepOn) = when (currentRoute) {
+            "connect" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, false)
+            "race", "gamepad", "custom_pad" -> Triple(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, true, true)
+            "camera" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, true, true)
+            "screen" -> Triple(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, true, true)
+            else -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, true)
+        }
+        applyScreenMode(activity, orient, immersive, keepOn)
+    }
+
+    fun returnHome() {
+        if (activity != null) {
+            applyScreenMode(activity, ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = true)
+        }
+        client.setMode(DeckMode.HOME)
+        navController.popBackStack()
     }
 
     LaunchedEffect(status) {
@@ -129,17 +152,15 @@ fun VeloDeckApp() {
             navController = navController,
             startDestination = "connect",
             modifier = Modifier.fillMaxSize(),
-            enterTransition = { fadeIn(tween(200)) + slideInHorizontally(tween(220)) { it / 10 } },
-            exitTransition = { fadeOut(tween(160)) },
-            popEnterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(200)) { -it / 12 } },
-            popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(200)) { it / 10 } }
+            enterTransition = { fadeIn(tween(150)) },
+            exitTransition = { fadeOut(tween(120)) },
+            popEnterTransition = { fadeIn(tween(150)) },
+            popExitTransition = { fadeOut(tween(120)) }
         ) {
         composable("connect") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = false)
             ConnectScreen(client = client, status = status)
         }
         composable("home") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = true)
             LaunchedEffect(Unit) { client.setMode(DeckMode.HOME) }
             HomeScreen(
                 client = client,
@@ -151,95 +172,69 @@ fun VeloDeckApp() {
             )
         }
         composable("race") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, immersive = true, keepScreenOn = true)
             RaceWheelScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
             )
         }
         composable("gamepad") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, immersive = true, keepScreenOn = true)
             GamepadScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
             )
         }
         composable("custom_pad") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, immersive = true, keepScreenOn = true)
             CustomControllerScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
             )
         }
         composable("touchpad") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = true)
             TouchpadScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
             )
         }
         composable("camera") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = true, keepScreenOn = true)
             CameraStreamScreen(
                 client = client,
                 onBack = {
                     client.stopCameraStream()
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
+                    returnHome()
                 }
             )
         }
         composable("screen") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, immersive = true, keepScreenOn = true)
             RemoteDesktopScreen(
                 client = client,
                 onBack = {
                     client.stopScreenStream()
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
+                    returnHome()
                 }
             )
         }
         composable("files") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = true)
             FileTransferScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
             )
         }
         composable("macros") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = true)
             MacroDeckScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
             )
         }
         composable("monitor") {
-            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, immersive = false, keepScreenOn = true)
             SystemMonitorScreen(
                 client = client,
-                onBack = {
-                    client.setMode(DeckMode.HOME)
-                    navController.popBackStack()
-                }
+                onBack = { returnHome() }
+            )
+        }
+        composable("mixer") {
+            VolumeMixerScreen(
+                client = client,
+                onBack = { returnHome() }
             )
         }
     }
@@ -276,35 +271,30 @@ fun VeloDeckApp() {
     }
 }
 
-@Composable
-private fun ScreenModeEffect(
+private fun applyScreenMode(
+    activity: Activity,
     orientation: Int,
     immersive: Boolean,
     keepScreenOn: Boolean
 ) {
-    val context = LocalContext.current
-    DisposableEffect(orientation, immersive, keepScreenOn) {
-        val activity = context as? Activity
-        if (activity != null) {
-            activity.requestedOrientation = orientation
+    if (activity.requestedOrientation != orientation) {
+        activity.requestedOrientation = orientation
+    }
 
-            if (keepScreenOn) {
-                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            } else {
-                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
+    if (keepScreenOn) {
+        activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
 
-            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-            controller.isAppearanceLightStatusBars = false
-            controller.isAppearanceLightNavigationBars = false
-            if (immersive) {
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
-        onDispose { }
+    val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+    controller.isAppearanceLightStatusBars = false
+    controller.isAppearanceLightNavigationBars = false
+    if (immersive) {
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    } else {
+        controller.show(WindowInsetsCompat.Type.systemBars())
     }
 }

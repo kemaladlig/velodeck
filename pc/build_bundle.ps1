@@ -120,7 +120,7 @@ Notlar:
 - Forza / ETS 2'de Xbox kolu yerine gerçek DirectInput direksiyon olarak görünmesi için Windows 11 uyumlu vJoy 2.1.9.1 sürücüsünü kurup VeloDeck panelinden tek tıkla etkinleştirebilirsiniz (kurulu değilse otomatik Xbox 360 modunda çalışır).
 - Yeni sürümler çıktığında VeloDeck PC panelindeki "Güncelleme" butonuyla mevcut kurulumu bozmadan tek tıkta güncelleyebilirsiniz.
 - Sanal Kamera (Webcam) özelliği için bilgisayarda OBS Studio kurulu olmalıdır.
-- Program bilgisayar açılışında otomatik başlamaz; tepsiden "Çıkış" deyince tamamen kapanır.
+- Bilgisayar açılışında otomatik başlatma isteğe bağlıdır: kurulum sırasında, PC panelindeki "Başlangıç & Güvenilir Cihazlar" bölümünden veya sistem tepsisi menüsünden açıp kapatabilirsiniz. Tepsiden "Çıkış" deyince program tamamen kapanır.
 "@
 [System.IO.File]::WriteAllText((Join-Path $stageDir "OKU_BENI.txt"), $readmeTxt, $utf8Bom)
 

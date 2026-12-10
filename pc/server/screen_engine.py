@@ -51,9 +51,14 @@ class ScreenSession:
     def __init__(self, engine: ScreenEngine) -> None:
         self._engine = engine
         self._sct = None
+        self._monitors: list[dict[str, int]] = []
+        self._monitors_refreshed_at: float = 0.0
 
     def __enter__(self) -> ScreenSession:
         self._sct = _open_mss()
+        if self._sct is not None:
+            self._monitors = self._engine._extract_monitors(self._sct)
+            self._monitors_refreshed_at = time.monotonic()
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -74,7 +79,24 @@ class ScreenSession:
     ) -> bytes | None:
         if self._sct is None:
             return self._engine.capture_framed_jpeg(width, height, quality, monitor, cursor_pos_fn)
-        return self._engine._capture_with_sct(self._sct, width, height, quality, monitor, cursor_pos_fn)
+        now = time.monotonic()
+        if (
+            not self._monitors
+            or (now - self._monitors_refreshed_at) >= 5.0
+            or monitor < 1
+            or monitor > len(self._monitors)
+        ):
+            self._monitors = self._engine._extract_monitors(self._sct)
+            self._monitors_refreshed_at = now
+        return self._engine._capture_with_sct(
+            self._sct,
+            width,
+            height,
+            quality,
+            monitor,
+            cursor_pos_fn,
+            refresh_monitors=False,
+        )
 
 
 class ScreenEngine:
@@ -154,21 +176,27 @@ class ScreenEngine:
         quality: int = 72,
         monitor: int = 1,
         cursor_pos_fn: Callable[[tuple[int, int, int, int] | None], tuple[float, float]] | None = None,
+        refresh_monitors: bool = True,
     ) -> bytes | None:
         target_w = max(480, min(1920, int(width)))
         target_h = max(270, min(1080, int(height)))
         q = max(40, min(92, int(quality)))
         try:
-            self._extract_monitors(sct)
-            idx = max(1, min(int(monitor), len(sct.monitors) - 1))
-            mon = sct.monitors[idx]
+            if refresh_monitors:
+                self._extract_monitors(sct)
+            monitors = sct.monitors
+            idx = max(1, min(int(monitor), len(monitors) - 1))
+            mon = monitors[idx]
             mon_rect = (int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
             raw = sct.grab(mon)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             if img.width > target_w or img.height > target_h:
-                img.thumbnail((target_w, target_h), Image.Resampling.BILINEAR)
+                scale = min(target_w / img.width, target_h / img.height)
+                new_w = max(1, int(round(img.width * scale)))
+                new_h = max(1, int(round(img.height * scale)))
+                img = img.resize((new_w, new_h), Image.Resampling.BILINEAR, reducing_gap=2.0)
             buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=q)
+            img.save(buf, format="JPEG", quality=q, subsampling="4:2:0")
             with self._lock:
                 self._stats.active = True
                 self._stats.width = img.width

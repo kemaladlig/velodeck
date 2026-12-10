@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -211,7 +212,7 @@ fun HomeScreen(
                     }
                 }
 
-                VeloSectionLabel("Kontrol Modülleri")
+                VeloSectionLabel("Oyun & Sürüş")
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -225,7 +226,7 @@ fun HomeScreen(
                             accent = VeloColors.Cyan,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(126.dp),
+                                .height(118.dp),
                             onClick = { onOpenMode(DeckMode.RACE) }
                         )
                         ModuleCard(
@@ -235,14 +236,37 @@ fun HomeScreen(
                             accent = VeloColors.Emerald,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(126.dp),
+                                .height(118.dp),
                             onClick = { onOpenMode(DeckMode.GAMEPAD) }
                         )
                     }
+                    WideModuleCard(
+                        title = "Özel Kontrolcü",
+                        subtitle = "Kendi tuş, kaydırak & pedal düzenin • Presetler",
+                        badge = "STÜDYO",
+                        icon = Icons.Rounded.Tune,
+                        accent = VeloColors.Violet,
+                        onClick = { onOpenMode(DeckMode.CUSTOM_PAD) }
+                    )
+                }
+
+                VeloSectionLabel("PC & Medya Kontrolü")
+
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        ModuleCard(
+                            title = "Ses Karıştırıcısı",
+                            subtitle = "Uygulama Sesleri",
+                            icon = Icons.Rounded.GraphicEq,
+                            accent = VeloColors.Violet,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(118.dp),
+                            onClick = { onOpenMode(DeckMode.MIXER) }
+                        )
                         ModuleCard(
                             title = "Touchpad",
                             subtitle = "Fare & Hareketler",
@@ -250,8 +274,23 @@ fun HomeScreen(
                             accent = VeloColors.Amber,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(126.dp),
+                                .height(118.dp),
                             onClick = { onOpenMode(DeckMode.TOUCHPAD) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        ModuleCard(
+                            title = "Makro Deck",
+                            subtitle = "18 Hızlı Kısayol",
+                            icon = Icons.Rounded.Bolt,
+                            accent = VeloColors.Cyan,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(118.dp),
+                            onClick = { onOpenMode(DeckMode.MACROS) }
                         )
                         ModuleCard(
                             title = "Sanal Kamera",
@@ -260,60 +299,38 @@ fun HomeScreen(
                             accent = VeloColors.Crimson,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(126.dp),
+                                .height(118.dp),
                             onClick = { onOpenMode(DeckMode.CAMERA) }
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        ModuleCard(
-                            title = "Dosyalar",
-                            subtitle = "Sınırsız Aktarım",
-                            icon = Icons.Rounded.FolderOpen,
-                            accent = VeloColors.Cobalt,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(126.dp),
-                            onClick = { onOpenMode(DeckMode.FILES) }
-                        )
-                        ModuleCard(
-                            title = "Makro Deck",
-                            subtitle = "18 Hızlı Kısayol",
-                            icon = Icons.Rounded.Bolt,
-                            accent = VeloColors.Violet,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(126.dp),
-                            onClick = { onOpenMode(DeckMode.MACROS) }
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        ModuleCard(
-                            title = "Özel Kontrolcü",
-                            subtitle = "Kendi Tuş & Kaydırağın",
-                            icon = Icons.Rounded.Tune,
-                            accent = VeloColors.Violet,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(126.dp),
-                            onClick = { onOpenMode(DeckMode.CUSTOM_PAD) }
-                        )
-                        ModuleCard(
-                            title = "Sistem Monitörü",
-                            subtitle = "CPU • RAM • GPU",
-                            icon = Icons.Rounded.MonitorHeart,
-                            accent = VeloColors.Emerald,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(126.dp),
-                            onClick = { onOpenMode(DeckMode.MONITOR) }
-                        )
-                    }
+                }
+
+                VeloSectionLabel("Araçlar & Sistem")
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ModuleCard(
+                        title = "Dosyalar",
+                        subtitle = "Sınırsız Aktarım",
+                        icon = Icons.Rounded.FolderOpen,
+                        accent = VeloColors.Cobalt,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(118.dp),
+                        onClick = { onOpenMode(DeckMode.FILES) }
+                    )
+                    ModuleCard(
+                        title = "Sistem Monitörü",
+                        subtitle = "CPU • RAM • GPU",
+                        icon = Icons.Rounded.MonitorHeart,
+                        accent = VeloColors.Emerald,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(118.dp),
+                        onClick = { onOpenMode(DeckMode.MONITOR) }
+                    )
                 }
 
                 VeloSectionLabel("Hızlı PC Kontrolü")
@@ -386,6 +403,85 @@ fun HomeScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun WideModuleCard(
+    title: String,
+    subtitle: String,
+    badge: String,
+    icon: ImageVector,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    VeloGlassCard(
+        onClick = onClick,
+        accent = accent,
+        cornerRadius = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(78.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.36f)),
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = VeloColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VeloColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(22.dp)
+            )
+        }
     }
 }
 

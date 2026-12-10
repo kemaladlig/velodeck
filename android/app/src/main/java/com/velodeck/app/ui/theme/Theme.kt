@@ -37,6 +37,11 @@ private val VeloTypography = Typography(
         letterSpacing = (-0.4).sp,
         color = VeloColors.TextPrimary
     ),
+    headlineSmall = TextStyle(
+        fontSize = 20.sp,
+        fontWeight = FontWeight.Bold,
+        color = VeloColors.TextPrimary
+    ),
     titleLarge = TextStyle(
         fontSize = 18.sp,
         fontWeight = FontWeight.SemiBold,
@@ -45,6 +50,16 @@ private val VeloTypography = Typography(
     titleMedium = TextStyle(
         fontSize = 15.sp,
         fontWeight = FontWeight.SemiBold,
+        color = VeloColors.TextPrimary
+    ),
+    titleSmall = TextStyle(
+        fontSize = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = VeloColors.TextPrimary
+    ),
+    bodyLarge = TextStyle(
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
         color = VeloColors.TextPrimary
     ),
     bodyMedium = TextStyle(
@@ -65,6 +80,11 @@ private val VeloTypography = Typography(
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.9.sp,
+        color = VeloColors.TextSecondary
+    ),
+    labelSmall = TextStyle(
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
         color = VeloColors.TextSecondary
     )
 )

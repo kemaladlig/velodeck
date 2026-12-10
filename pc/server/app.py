@@ -22,7 +22,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import adb_bridge, file_engine
+from . import adb_bridge, autostart, file_engine
+from .audio_mixer import AudioMixer
 from .camera_engine import CameraEngine
 from .config import SessionState
 from .custom_presets import CustomRacePresetStore
@@ -74,6 +75,7 @@ class RaceSettingsRequest(BaseModel):
     smoothing: float | None = None
     invert: bool | None = None
     pedal_mode: str | None = None
+    pedal_steps: list[int] | None = None
     layout: str | None = None
     custom_curve_enabled: bool | None = None
     custom_curve: list[float] | None = None
@@ -89,9 +91,25 @@ class CustomPresetRequest(BaseModel):
     smoothing: float | None = None
     invert: bool | None = None
     pedal_mode: str | None = None
+    pedal_steps: list[int] | None = None
     layout: str | None = None
     custom_curve_enabled: bool | None = None
     custom_curve: list[float] | None = None
+
+
+class AudioMasterRequest(BaseModel):
+    volume: float | None = None
+    muted: bool | None = None
+
+
+class AudioAppRequest(BaseModel):
+    id: str
+    volume: float | None = None
+    muted: bool | None = None
+
+
+class AutostartRequest(BaseModel):
+    enabled: bool
 
 
 class FileOpenRequest(BaseModel):
@@ -141,6 +159,7 @@ class VeloDeckRuntime:
         self.camera = CameraEngine()
         self.screen = ScreenEngine()
         self.telemetry = TelemetryEngine()
+        self.audio_mixer = AudioMixer()
         self.active_control_ws: WebSocket | None = None
         self.active_camera_ws: WebSocket | None = None
         self.active_screen_ws: WebSocket | None = None
@@ -204,6 +223,7 @@ class VeloDeckRuntime:
             "screen": self.screen.get_stats(),
             "monitors": self.screen.get_monitors(),
             "telemetry": self.telemetry.get_status(),
+            "autostart": autostart.get_autostart_status(),
         }
 
     def shutdown(self) -> None:
@@ -427,6 +447,35 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         _require_local(request)
         status = rt.telemetry.set_config(body.enabled, body.port)
         return JSONResponse(status, status_code=400 if status.get("error") else 200)
+
+    @app.get("/api/audio/sessions")
+    async def api_audio_sessions(request: Request) -> JSONResponse:
+        _require_local(request)
+        state = await asyncio.to_thread(rt.audio_mixer.get_state)
+        return JSONResponse(state)
+
+    @app.post("/api/audio/master")
+    async def api_audio_master(request: Request, body: AudioMasterRequest) -> JSONResponse:
+        _require_local(request)
+        state = await asyncio.to_thread(rt.audio_mixer.set_master, body.volume, body.muted)
+        return JSONResponse(state)
+
+    @app.post("/api/audio/app")
+    async def api_audio_app(request: Request, body: AudioAppRequest) -> JSONResponse:
+        _require_local(request)
+        state = await asyncio.to_thread(rt.audio_mixer.set_app, body.id, body.volume, body.muted)
+        return JSONResponse(state)
+
+    @app.get("/api/autostart")
+    async def api_autostart_get(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse(autostart.get_autostart_status())
+
+    @app.post("/api/autostart")
+    async def api_autostart_set(request: Request, body: AutostartRequest) -> JSONResponse:
+        _require_local(request)
+        res = autostart.set_autostart(body.enabled, minimized=True)
+        return JSONResponse(res, status_code=200 if res.get("ok") or not res.get("supported") else 500)
 
     @app.get("/api/update/check")
     async def api_update_check(request: Request) -> JSONResponse:
@@ -971,17 +1020,30 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                     )
                 elif mtype == "mouse_abs":
                     mon_idx = int(data.get("monitor", 1))
-                    rt.input.move_mouse_abs(
-                        float(data.get("nx", 0.5)),
-                        float(data.get("ny", 0.5)),
-                        str(data.get("action", "move")),
-                        rt.screen.get_monitor_rect(mon_idx),
-                    )
+                    action = str(data.get("action", "move"))
+                    mon_rect = rt.screen.get_monitor_rect(mon_idx)
+                    if action in ("click", "right_click"):
+                        await asyncio.to_thread(
+                            rt.input.move_mouse_abs,
+                            float(data.get("nx", 0.5)),
+                            float(data.get("ny", 0.5)),
+                            action,
+                            mon_rect,
+                        )
+                    else:
+                        rt.input.move_mouse_abs(
+                            float(data.get("nx", 0.5)),
+                            float(data.get("ny", 0.5)),
+                            action,
+                            mon_rect,
+                        )
                 elif mtype == "mouse_click":
-                    rt.input.mouse_click(
-                        str(data.get("button", "left")),
-                        str(data.get("action", "click")),
-                    )
+                    btn = str(data.get("button", "left"))
+                    action = str(data.get("action", "click"))
+                    if action == "click":
+                        await asyncio.to_thread(rt.input.mouse_click, btn, action)
+                    else:
+                        rt.input.mouse_click(btn, action)
                 elif mtype == "mouse_scroll":
                     rt.input.scroll_mouse(
                         float(data.get("dx", 0.0)),
@@ -1034,6 +1096,28 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 elif mtype == "sys_stats_req":
                     snap = await asyncio.to_thread(get_system_snapshot)
                     await websocket.send_text(json.dumps({"type": "sys_stats", "data": snap}))
+                elif mtype == "audio_mixer_req":
+                    audio_state = await asyncio.to_thread(rt.audio_mixer.get_state)
+                    await websocket.send_text(json.dumps({"type": "audio_mixer", "data": audio_state}))
+                elif mtype == "audio_set_master":
+                    vol_raw = data.get("volume")
+                    mute_raw = data.get("muted")
+                    audio_state = await asyncio.to_thread(
+                        rt.audio_mixer.set_master,
+                        float(vol_raw) if vol_raw is not None else None,
+                        bool(mute_raw) if mute_raw is not None else None,
+                    )
+                    await websocket.send_text(json.dumps({"type": "audio_mixer", "data": audio_state}))
+                elif mtype == "audio_set_app":
+                    vol_raw = data.get("volume")
+                    mute_raw = data.get("muted")
+                    audio_state = await asyncio.to_thread(
+                        rt.audio_mixer.set_app,
+                        str(data.get("id", "")),
+                        float(vol_raw) if vol_raw is not None else None,
+                        bool(mute_raw) if mute_raw is not None else None,
+                    )
+                    await websocket.send_text(json.dumps({"type": "audio_mixer", "data": audio_state}))
                 elif mtype == "shutdown_timer":
                     ok, msg = await asyncio.to_thread(schedule_shutdown_timer, int(data.get("minutes", 0)))
                     await websocket.send_text(json.dumps({"type": "action_feedback", "ok": ok, "message": msg}))

@@ -29,9 +29,12 @@ enum class WidgetBinding(
     val buttonBit: Int = 0,
     val isBidirectional: Boolean = false,
     val isUnitAxis: Boolean = false,
-    val is2DStick: Boolean = false
+    val is2DStick: Boolean = false,
+    val isSteerButton: Boolean = false
 ) {
     STEER("Direksiyon (X)", isBidirectional = true),
+    STEER_LEFT("Sola Dön ◀", isSteerButton = true),
+    STEER_RIGHT("Sağa Dön ▶", isSteerButton = true),
     THROTTLE("Gaz (RT)", isUnitAxis = true),
     BRAKE("Fren (LT)", isUnitAxis = true),
     LEFT_STICK("Sol Analog (2D)", isBidirectional = true, is2DStick = true),
@@ -59,7 +62,7 @@ enum class WidgetBinding(
         val allButtons: List<WidgetBinding> = entries.filter { it.buttonBit != 0 }
 
         fun allowedFor(type: CustomWidgetType): List<WidgetBinding> = when (type) {
-            CustomWidgetType.BUTTON -> allButtons
+            CustomWidgetType.BUTTON -> listOf(STEER_LEFT, STEER_RIGHT) + allButtons
             CustomWidgetType.SLIDER -> listOf(STEER, LEFT_STICK_X, RIGHT_STICK_X, THROTTLE, BRAKE)
             CustomWidgetType.TOUCH_ZONE -> listOf(STEER, LEFT_STICK_X, LEFT_STICK, RIGHT_STICK, RIGHT_STICK_X)
             CustomWidgetType.PEDAL -> listOf(THROTTLE, BRAKE)
@@ -115,9 +118,11 @@ data class CustomWidget(
     val sliderBehavior: SliderBehavior = SliderBehavior.AUTO_CENTER,
     val zoneMode: ZoneMode = ZoneMode.ABSOLUTE,
     val pedalMode: String = PedalMode.STEPPED_3.wireName,
+    val pedalSteps: List<Int> = DEFAULT_PEDAL_STEPS,
     val sensitivity: Float = 1.0f,
     val deadzone: Float = 0.04f,
-    val stepped: Boolean = false
+    val stepped: Boolean = false,
+    val steerStrength: Float = 1.0f
 )
 
 @Serializable
@@ -395,12 +400,102 @@ object CustomControllerPresets {
         )
     )
 
+    val buttonSteerRace = CustomControllerLayout(
+        id = "tpl_button_steer_race",
+        name = "Tuşlu Yarış (Sol/Sağ)",
+        outputMode = ControllerOutputMode.RACE,
+        gridSnap = true,
+        widgets = listOf(
+            CustomWidget(
+                id = "w_steer_left",
+                type = CustomWidgetType.BUTTON,
+                binding = WidgetBinding.STEER_LEFT,
+                label = "SOL ◀",
+                x = 0.03f, y = 0.44f, w = 0.21f, h = 0.46f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.CYAN,
+                steerStrength = 1.0f
+            ),
+            CustomWidget(
+                id = "w_steer_right",
+                type = CustomWidgetType.BUTTON,
+                binding = WidgetBinding.STEER_RIGHT,
+                label = "SAĞ ▶",
+                x = 0.26f, y = 0.44f, w = 0.21f, h = 0.46f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.CYAN,
+                steerStrength = 1.0f
+            ),
+            CustomWidget(
+                id = "w_bs_shift_down",
+                type = CustomWidgetType.BUTTON,
+                binding = WidgetBinding.BTN_X,
+                label = "VİTES -",
+                x = 0.03f, y = 0.08f, w = 0.14f, h = 0.24f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.VIOLET
+            ),
+            CustomWidget(
+                id = "w_bs_shift_up",
+                type = CustomWidgetType.BUTTON,
+                binding = WidgetBinding.BTN_B,
+                label = "VİTES +",
+                x = 0.19f, y = 0.08f, w = 0.14f, h = 0.24f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.EMERALD
+            ),
+            CustomWidget(
+                id = "w_bs_rewind",
+                type = CustomWidgetType.BUTTON,
+                binding = WidgetBinding.BTN_Y,
+                label = "GERİ SAR",
+                x = 0.35f, y = 0.08f, w = 0.12f, h = 0.24f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.AMBER
+            ),
+            CustomWidget(
+                id = "w_bs_handbrake",
+                type = CustomWidgetType.BUTTON,
+                binding = WidgetBinding.BTN_A,
+                label = "EL FRENİ",
+                x = 0.49f, y = 0.50f, w = 0.16f, h = 0.34f,
+                shape = WidgetShape.ROUND,
+                accent = WidgetAccent.CRIMSON
+            ),
+            CustomWidget(
+                id = "w_bs_brake",
+                type = CustomWidgetType.PEDAL,
+                binding = WidgetBinding.BRAKE,
+                label = "FREN",
+                x = 0.68f, y = 0.08f, w = 0.14f, h = 0.84f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.CRIMSON,
+                pedalMode = PedalMode.STEPPED_3.wireName,
+                pedalSteps = DEFAULT_PEDAL_STEPS
+            ),
+            CustomWidget(
+                id = "w_bs_gas",
+                type = CustomWidgetType.PEDAL,
+                binding = WidgetBinding.THROTTLE,
+                label = "GAZ",
+                x = 0.84f, y = 0.08f, w = 0.14f, h = 0.84f,
+                shape = WidgetShape.RECT,
+                accent = WidgetAccent.EMERALD,
+                pedalMode = PedalMode.STEPPED_3.wireName,
+                pedalSteps = DEFAULT_PEDAL_STEPS
+            )
+        )
+    )
+
     val all: List<CustomControllerLayout> = listOf(
         forzaSliderWheel,
+        buttonSteerRace,
         forzaTouchXbox,
         classicCustomXbox,
         blankCanvas
     )
+
+    fun defaultById(id: String): CustomControllerLayout? = all.firstOrNull { it.id == id }
 }
 
 object CustomControllerMath {
@@ -435,6 +530,8 @@ object CustomControllerMath {
             sensitivity = sens,
             deadzone = dz,
             binding = safeBinding,
+            pedalSteps = SteeringMath.sanitizePedalSteps(widget.pedalSteps),
+            steerStrength = widget.steerStrength.coerceIn(0.25f, 1.0f),
             label = widget.label.take(24).ifBlank { safeBinding.label }
         )
     }
@@ -446,7 +543,8 @@ object CustomControllerMath {
         bidirectional: Boolean,
         deadzone: Float,
         sensitivity: Float,
-        stepped: Boolean
+        stepped: Boolean,
+        steps: List<Int> = DEFAULT_PEDAL_STEPS
     ): Float {
         val s = span.coerceAtLeast(1f)
         val frac = if (horizontal) {
@@ -457,33 +555,24 @@ object CustomControllerMath {
         val dz = deadzone.coerceIn(0f, 0.25f)
         val sens = sensitivity.coerceIn(0.4f, 2.5f)
 
+        fun snapStep(n: Float): Float {
+            if (!stepped) return n
+            val clean = SteeringMath.sanitizePedalSteps(steps)
+            val idx = (n * clean.size).toInt().coerceIn(0, clean.size - 1)
+            return clean[idx] / 100f
+        }
+
         if (!bidirectional) {
             if (frac <= dz) return 0f
             val norm = (((frac - dz) / (1f - dz)) * sens).coerceIn(0f, 1f)
-            return if (stepped) {
-                when {
-                    norm < 0.34f -> 0.25f
-                    norm < 0.72f -> 0.50f
-                    else -> 1.0f
-                }
-            } else {
-                norm
-            }
+            return snapStep(norm)
         }
 
         val signed = ((frac * 2f - 1f) * sens).coerceIn(-1f, 1f)
         val mag = abs(signed)
         if (mag <= dz) return 0f
         val norm = ((mag - dz) / (1f - dz)).coerceIn(0f, 1f)
-        val snapped = if (stepped) {
-            when {
-                norm < 0.34f -> 0.25f
-                norm < 0.72f -> 0.50f
-                else -> 1.0f
-            }
-        } else {
-            norm
-        }
+        val snapped = snapStep(norm)
         return if (signed >= 0f) snapped else -snapped
     }
 
@@ -556,6 +645,8 @@ object CustomControllerMath {
         outputs: Map<String, WidgetOutput>
     ): CombinedRaceFrame {
         var steer = 0f
+        var btnSteerLeft = 0f
+        var btnSteerRight = 0f
         var throttle = 0f
         var brake = 0f
         var buttons = 0
@@ -567,11 +658,15 @@ object CustomControllerMath {
                 WidgetBinding.STEER,
                 WidgetBinding.LEFT_STICK,
                 WidgetBinding.LEFT_STICK_X -> steer = dominantSigned(steer, out.x)
+                WidgetBinding.STEER_LEFT -> btnSteerLeft = maxOf(btnSteerLeft, abs(out.x))
+                WidgetBinding.STEER_RIGHT -> btnSteerRight = maxOf(btnSteerRight, abs(out.x))
                 WidgetBinding.THROTTLE -> throttle = maxOf(throttle, out.unit)
                 WidgetBinding.BRAKE -> brake = maxOf(brake, out.unit)
                 else -> Unit
             }
         }
+        val btnSteer = btnSteerRight - btnSteerLeft
+        steer = dominantSigned(steer, btnSteer)
         return CombinedRaceFrame(
             steer = Protocol.clampSigned(steer),
             throttle = Protocol.clampUnit(throttle),
@@ -590,6 +685,8 @@ object CustomControllerMath {
         var ry = 0f
         var lt = 0f
         var rt = 0f
+        var btnSteerLeft = 0f
+        var btnSteerRight = 0f
         var buttons = 0
 
         for (w in widgets) {
@@ -604,6 +701,8 @@ object CustomControllerMath {
                 WidgetBinding.LEFT_STICK_X -> {
                     lx = dominantSigned(lx, out.x)
                 }
+                WidgetBinding.STEER_LEFT -> btnSteerLeft = maxOf(btnSteerLeft, abs(out.x))
+                WidgetBinding.STEER_RIGHT -> btnSteerRight = maxOf(btnSteerRight, abs(out.x))
                 WidgetBinding.RIGHT_STICK -> {
                     rx = dominantSigned(rx, out.x)
                     ry = dominantSigned(ry, out.y)
@@ -616,6 +715,8 @@ object CustomControllerMath {
                 else -> Unit
             }
         }
+        val btnSteer = btnSteerRight - btnSteerLeft
+        lx = dominantSigned(lx, btnSteer)
         return CombinedGamepadFrame(
             lx = Protocol.clampSigned(lx),
             ly = Protocol.clampSigned(ly),

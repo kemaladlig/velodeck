@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.MainActivity
 import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.DEFAULT_PEDAL_STEPS
 import com.velodeck.app.core.ForzaTelemetry
 import com.velodeck.app.core.PedalMode
 import com.velodeck.app.core.Protocol
@@ -294,6 +295,7 @@ fun RaceWheelScreen(
                 accent = VeloColors.Crimson,
                 valueState = brakeRef,
                 pedalMode = profile.pedalMode,
+                pedalSteps = profile.pedalSteps,
                 modifier = Modifier
                     .width(118.dp)
                     .fillMaxHeight(0.92f)
@@ -504,6 +506,7 @@ fun RaceWheelScreen(
                 accent = VeloColors.Emerald,
                 valueState = throttleRef,
                 pedalMode = profile.pedalMode,
+                pedalSteps = profile.pedalSteps,
                 modifier = Modifier
                     .width(118.dp)
                     .fillMaxHeight(0.92f)
@@ -874,16 +877,18 @@ private fun AnalogPedalStrip(
     accent: Color,
     valueState: MutableFloatState,
     pedalMode: PedalMode,
+    pedalSteps: List<Int> = DEFAULT_PEDAL_STEPS,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val pct = (valueState.floatValue * 100).roundToInt()
+    val cleanSteps = remember(pedalSteps) { SteeringMath.sanitizePedalSteps(pedalSteps) }
 
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
             .background(VeloColors.Surface)
-            .pointerInput(pedalMode) {
+            .pointerInput(pedalMode, cleanSteps) {
                 awaitEachGesture {
                     var wasMax = false
                     var firedInitial = false
@@ -902,7 +907,7 @@ private fun AnalogPedalStrip(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         val h = size.height.toFloat().coerceAtLeast(1f)
-                        val normalized = SteeringMath.mapPedalTouch(ptr.position.y, h, pedalMode)
+                        val normalized = SteeringMath.mapPedalTouch(ptr.position.y, h, pedalMode, cleanSteps)
                         if (pedalMode == PedalMode.STEPPED_3) {
                             if (lastSteppedVal >= 0f && normalized != lastSteppedVal) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -948,20 +953,16 @@ private fun AnalogPedalStrip(
             }
 
             if (pedalMode == PedalMode.STEPPED_3) {
-                val topBandY = size.height / 3f
-                val midBandY = size.height * 2f / 3f
-                drawLine(
-                    color = Color(0x45FFFFFF),
-                    start = Offset(10.dp.toPx(), topBandY),
-                    end = Offset(size.width - 10.dp.toPx(), topBandY),
-                    strokeWidth = 1.4.dp.toPx()
-                )
-                drawLine(
-                    color = Color(0x45FFFFFF),
-                    start = Offset(10.dp.toPx(), midBandY),
-                    end = Offset(size.width - 10.dp.toPx(), midBandY),
-                    strokeWidth = 1.4.dp.toPx()
-                )
+                val n = cleanSteps.size
+                for (i in 1 until n) {
+                    val y = size.height * i / n.toFloat()
+                    drawLine(
+                        color = Color(0x45FFFFFF),
+                        start = Offset(10.dp.toPx(), y),
+                        end = Offset(size.width - 10.dp.toPx(), y),
+                        strokeWidth = 1.4.dp.toPx()
+                    )
+                }
             } else if (pedalMode == PedalMode.ANALOG_UP) {
                 val fullY = size.height * 0.18f
                 val halfY = size.height * 0.59f
@@ -996,7 +997,7 @@ private fun AnalogPedalStrip(
 
         if (pedalMode == PedalMode.STEPPED_3) {
             Column(modifier = Modifier.fillMaxSize()) {
-                listOf(100, 50, 25).forEach { bandPct ->
+                cleanSteps.reversed().forEach { bandPct ->
                     val bandActive = pct == bandPct
                     Box(
                         modifier = Modifier

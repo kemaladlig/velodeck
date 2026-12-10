@@ -145,6 +145,9 @@ class ConnectionClient(context: Context) {
     private val _systemStats = MutableStateFlow<SystemStats?>(null)
     val systemStats: StateFlow<SystemStats?> = _systemStats.asStateFlow()
 
+    private val _audioMixer = MutableStateFlow<AudioMixerState?>(null)
+    val audioMixer: StateFlow<AudioMixerState?> = _audioMixer.asStateFlow()
+
     private val _remoteClipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val remoteClipboard: SharedFlow<String> = _remoteClipboard.asSharedFlow()
 
@@ -406,6 +409,18 @@ class ConnectionClient(context: Context) {
         return SteeringMath.sanitizeCustomCurve(parts)
     }
 
+    private fun parsePedalStepsJson(arr: JSONArray?): List<Int> {
+        if (arr == null || arr.length() == 0) return DEFAULT_PEDAL_STEPS
+        val list = List(arr.length()) { i -> arr.optInt(i, -1) }
+        return SteeringMath.sanitizePedalSteps(list)
+    }
+
+    private fun parsePedalStepsPrefsString(raw: String?): List<Int> {
+        if (raw.isNullOrBlank()) return DEFAULT_PEDAL_STEPS
+        val parts = raw.split(",").mapNotNull { it.trim().toIntOrNull() }
+        return SteeringMath.sanitizePedalSteps(parts)
+    }
+
     fun loadRaceProfile(): RaceProfile {
         val legacyDigital = prefs.getBoolean("race_digital_pedals", false)
         val defaultPedal = if (legacyDigital) PedalMode.DIGITAL.wireName else PedalMode.ANALOG_UP.wireName
@@ -423,12 +438,14 @@ class ConnectionClient(context: Context) {
             presetId = prefs.getString("race_preset", "forza_race") ?: "forza_race",
             steering = cfg,
             pedalMode = PedalMode.fromWire(prefs.getString("race_pedal_mode", defaultPedal)),
+            pedalSteps = parsePedalStepsPrefsString(prefs.getString("race_pedal_steps", null)),
             layout = RaceLayout.fromWire(prefs.getString("race_layout", RaceLayout.FORZA.wireName))
         )
     }
 
     fun saveRaceProfile(profile: RaceProfile, syncToPc: Boolean = true) {
         val sanitizedCurve = SteeringMath.sanitizeCustomCurve(profile.steering.customCurve)
+        val sanitizedSteps = SteeringMath.sanitizePedalSteps(profile.pedalSteps)
         prefs.edit()
             .putString("race_preset", profile.presetId)
             .putFloat("race_sensitivity", profile.steering.sensitivity.coerceIn(0.5f, 2.0f))
@@ -440,10 +457,16 @@ class ConnectionClient(context: Context) {
             .putBoolean("race_custom_curve_enabled", profile.steering.customCurveEnabled)
             .putString("race_custom_curve", sanitizedCurve.joinToString(","))
             .putString("race_pedal_mode", profile.pedalMode.wireName)
+            .putString("race_pedal_steps", sanitizedSteps.joinToString(","))
             .putString("race_layout", profile.layout.wireName)
             .apply()
         if (syncToPc) {
-            sendRaceSettings(profile.copy(steering = profile.steering.copy(customCurve = sanitizedCurve)))
+            sendRaceSettings(
+                profile.copy(
+                    steering = profile.steering.copy(customCurve = sanitizedCurve),
+                    pedalSteps = sanitizedSteps
+                )
+            )
         }
     }
 
@@ -453,6 +476,8 @@ class ConnectionClient(context: Context) {
         val s = preset.profile.steering
         val curveArr = JSONArray()
         SteeringMath.sanitizeCustomCurve(s.customCurve).forEach { curveArr.put(it.toDouble()) }
+        val stepsArr = JSONArray()
+        SteeringMath.sanitizePedalSteps(preset.profile.pedalSteps).forEach { stepsArr.put(it) }
         return JSONObject()
             .put("id", preset.id)
             .put("name", preset.label)
@@ -463,6 +488,7 @@ class ConnectionClient(context: Context) {
             .put("smoothing", s.smoothing.toDouble())
             .put("invert", s.invert)
             .put("pedal_mode", preset.profile.pedalMode.wireName)
+            .put("pedal_steps", stepsArr)
             .put("layout", preset.profile.layout.wireName)
             .put("custom_curve_enabled", s.customCurveEnabled)
             .put("custom_curve", curveArr)
@@ -495,6 +521,7 @@ class ConnectionClient(context: Context) {
                 presetId = id,
                 steering = cfg,
                 pedalMode = PedalMode.fromWire(obj.optString("pedal_mode", PedalMode.ANALOG_UP.wireName)),
+                pedalSteps = parsePedalStepsJson(obj.optJSONArray("pedal_steps")),
                 layout = RaceLayout.fromWire(obj.optString("layout", RaceLayout.FORZA.wireName))
             ),
             isCustom = true
@@ -768,6 +795,7 @@ class ConnectionClient(context: Context) {
                                     customCurve = parseCurveJson(obj.optJSONArray("custom_curve"), base.steering.customCurve)
                                 ),
                                 pedalMode = PedalMode.fromWire(obj.optString("pedal_mode", base.pedalMode.wireName)),
+                                pedalSteps = if (obj.has("pedal_steps")) parsePedalStepsJson(obj.optJSONArray("pedal_steps")) else base.pedalSteps,
                                 layout = RaceLayout.fromWire(obj.optString("layout", base.layout.wireName))
                             )
                             saveRaceProfile(parsed, syncToPc = false)
@@ -838,6 +866,37 @@ class ConnectionClient(context: Context) {
                         }
                         "clipboard_text" -> {
                             _remoteClipboard.tryEmit(obj.optString("text", ""))
+                        }
+                        "audio_mixer" -> {
+                            val d = obj.optJSONObject("data")
+                            if (d != null) {
+                                val m = d.optJSONObject("master")
+                                val sArr = d.optJSONArray("sessions")
+                                val sessions = buildList {
+                                    if (sArr != null) {
+                                        for (i in 0 until sArr.length()) {
+                                            val so = sArr.optJSONObject(i) ?: continue
+                                            add(
+                                                AudioSessionInfo(
+                                                    id = so.optString("id"),
+                                                    name = so.optString("name"),
+                                                    exe = so.optString("exe"),
+                                                    volume = so.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f),
+                                                    muted = so.optBoolean("muted", false),
+                                                    active = so.optBoolean("active", false),
+                                                    isSystem = so.optBoolean("is_system", false)
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                                _audioMixer.value = AudioMixerState(
+                                    available = d.optBoolean("available", false),
+                                    masterVolume = (m?.optDouble("volume", 1.0)?.toFloat() ?: 1f).coerceIn(0f, 1f),
+                                    masterMuted = m?.optBoolean("muted", false) ?: false,
+                                    sessions = sessions
+                                )
+                            }
                         }
                         "action_feedback" -> {
                             val msg = obj.optString("message", "")
@@ -1131,6 +1190,8 @@ class ConnectionClient(context: Context) {
     fun sendRaceSettings(profile: RaceProfile) {
         val curveArr = JSONArray()
         SteeringMath.sanitizeCustomCurve(profile.steering.customCurve).forEach { curveArr.put(it.toDouble()) }
+        val stepsArr = JSONArray()
+        SteeringMath.sanitizePedalSteps(profile.pedalSteps).forEach { stepsArr.put(it) }
         val obj = JSONObject()
             .put("type", "race_settings")
             .put("preset", profile.presetId)
@@ -1141,6 +1202,7 @@ class ConnectionClient(context: Context) {
             .put("smoothing", profile.steering.smoothing.toDouble())
             .put("invert", profile.steering.invert)
             .put("pedal_mode", profile.pedalMode.wireName)
+            .put("pedal_steps", stepsArr)
             .put("layout", profile.layout.wireName)
             .put("custom_curve_enabled", profile.steering.customCurveEnabled)
             .put("custom_curve", curveArr)
@@ -1165,6 +1227,26 @@ class ConnectionClient(context: Context) {
 
     fun requestSystemStats() {
         sendJson(JSONObject().put("type", "sys_stats_req"))
+    }
+
+    fun requestAudioMixer() {
+        sendJson(JSONObject().put("type", "audio_mixer_req"))
+    }
+
+    fun setMasterAudio(volume: Float? = null, muted: Boolean? = null) {
+        val obj = JSONObject().put("type", "audio_set_master")
+        if (volume != null) obj.put("volume", volume.coerceIn(0f, 1f).toDouble())
+        if (muted != null) obj.put("muted", muted)
+        sendJson(obj)
+    }
+
+    fun setAppAudio(sessionId: String, volume: Float? = null, muted: Boolean? = null) {
+        val obj = JSONObject()
+            .put("type", "audio_set_app")
+            .put("id", sessionId)
+        if (volume != null) obj.put("volume", volume.coerceIn(0f, 1f).toDouble())
+        if (muted != null) obj.put("muted", muted)
+        sendJson(obj)
     }
 
     fun sendClipboardText(text: String) {

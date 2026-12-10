@@ -35,6 +35,11 @@ Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and
 - `POST /api/race-presets` — Saves or updates a user-created custom race preset and pushes `custom_race_presets` to the connected Android client.
 - `DELETE /api/race-presets/{preset_id}` — Deletes a saved custom race preset and syncs the updated list to the connected Android client.
 - `POST /api/telemetry/config` — Enables/disables opt-in Forza UDP Data Out telemetry listener (`enabled`, `port`).
+- `GET /api/audio/sessions` — Returns Windows master volume/mute and per-application Core Audio session levels.
+- `POST /api/audio/master` — Sets Windows master volume (`0.0..1.0`) and/or mute flag.
+- `POST /api/audio/app` — Sets volume (`0.0..1.0`) and/or mute flag for an application session (`id`).
+- `GET /api/autostart` — Returns per-user Windows `HKCU\...\Run` auto-start status (`supported`, `enabled`, `command`).
+- `POST /api/autostart` — Enables or disables per-user Windows auto-start (`enabled`) launching VeloDeck minimized to tray.
 - `GET /api/update/check` — Checks GitHub Releases (`kemaladlig/velodeck`) on demand for newer PC/Android versions.
 - `POST /api/update/apply-pc` — Safely downloads and extracts a verified GitHub Release PC update ZIP.
 - `GET /api/phone-files/list?path=...` — Requests directory listing + storage roots from the connected phone over `/ws/control`.
@@ -81,7 +86,7 @@ Client -> Server: `{"type": "ping", "ts": 1733610000123}`
 Server -> Client: `{"type": "pong", "ts": 1733610000123}`
 
 ### Mode Switching
-- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "custom_pad" | "touchpad" | "camera" | "screen" | "files" | "macros" | "monitor"}`
+- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "custom_pad" | "touchpad" | "camera" | "screen" | "files" | "macros" | "monitor" | "mixer"}`
 - Switching away from `race`, `gamepad`, or `custom_pad` immediately resets virtual Xbox 360 / vJoy axes/buttons to neutral.
 
 ### Compact Binary Packets (Little-Endian, 100 Hz Zero-GC Streaming)
@@ -133,7 +138,7 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Mouse Click: `{"type":"mouse_click","button":"left"|"right"|"middle","action":"click"|"down"|"up"}`
 - Mouse Scroll: `{"type":"mouse_scroll","dx":0.0,"dy":-1.5}`
 - Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false}`
-- Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up"|"analog_down"|"stepped_3"|"digital","layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
+- Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up"|"analog_down"|"stepped_3"|"digital","pedal_steps":[25,50,100],"layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
 - Custom Race Presets Sync (bidirectional Client <-> Server): `{"type":"custom_race_presets","mode":"replace"|"merge","presets":[{"id":"user_a1b2c3d4","name":"Forza GT3",...}]}`
 - Keyboard Unicode Text: `{"type":"key_text","text":"merhaba"}`
 - Keyboard Key Action: `{"type":"key_action","key":"up"|"down"|"left"|"right"|"tab"|"delete"|"enter"|"backspace"|"escape"|"home"|"end"|"f5"|"f11"|"ctrl"|"alt"|"shift"|"win","action":"tap"|"down"|"up"}`
@@ -142,6 +147,7 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Opt-in Forza Telemetry Config & Stream: Client -> Server `{"type":"telemetry_config","enabled":true,"port":5300}`; Server -> Client `{"type":"telemetry","is_race_on":true,"rpm":6500,"max_rpm":8500,"rpm_ratio":0.76,"speed_kmh":184.2,"gear":"4","tire_slip":0.2}`
 - Clipboard Sync: Client -> Server `{"type":"clipboard_set","text":"..."}` / `{"type":"clipboard_get"}`; Server -> Client `{"type":"clipboard_text","text":"..."}`
 - System Monitor (On-Demand): Client -> Server `{"type":"sys_stats_req"}`; Server -> Client `{"type":"sys_stats","data":{...}}`
+- Volume Mixer (On-Demand): Client -> Server `{"type":"audio_mixer_req"}` / `{"type":"audio_set_master","volume":0.8,"muted":false}` / `{"type":"audio_set_app","id":"app:chrome.exe","volume":0.5,"muted":false}`; Server -> Client `{"type":"audio_mixer","data":{"available":true,"master":{"volume":0.8,"muted":false},"sessions":[...]}}`
 - Safe Shutdown Timer: Client -> Server `{"type":"shutdown_timer","minutes":0|15|30|60}`; Server -> Client `{"type":"action_feedback","ok":true,"message":"..."}`
 - Phone File List RPC (Server -> Client): `{"type":"phone_fs_list","req_id":"...","path":""}`
 - Phone File Pull RPC (Server -> Client): `{"type":"phone_fs_pull","transfer_id":"...","path":"/storage/emulated/0/Download/photo.jpg"}`

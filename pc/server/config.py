@@ -226,6 +226,9 @@ class SessionState:
             curve = out.get("custom_curve")
             if isinstance(curve, list):
                 out["custom_curve"] = list(curve)
+            steps = out.get("pedal_steps")
+            if isinstance(steps, list):
+                out["pedal_steps"] = list(steps)
             return out
 
     def update_race_settings(self, payload: dict[str, object]) -> dict[str, object]:
@@ -235,4 +238,7 @@ class SessionState:
             curve = out.get("custom_curve")
             if isinstance(curve, list):
                 out["custom_curve"] = list(curve)
+            steps = out.get("pedal_steps")
+            if isinstance(steps, list):
+                out["pedal_steps"] = list(steps)
             return out

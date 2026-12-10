@@ -3,6 +3,7 @@
     [switch]$SkipDrivers,
     [switch]$SkipFirewall,
     [switch]$SkipShortcut,
+    [switch]$SkipAutostart,
     [switch]$NoLaunch,
     [switch]$DryRun
 )
@@ -341,7 +342,7 @@ if ($tcpRule -and $udpRule) {
     }
 }
 
-# [5/5] Masaustu ve Baslat Menusu kisayollari (otomatik baslatma kesinlikle eklenmez)
+# [5/5] Masaustu, Baslat Menusu kisayollari ve istege bagli Windows baslangici
 Write-Info "[5/5] Masaustu ve Baslat Menusu kisayollari kontrol ediliyor..."
 $desktopDir = [Environment]::GetFolderPath("Desktop")
 $startMenuDir = [Environment]::GetFolderPath("Programs")
@@ -367,6 +368,28 @@ if ($SkipShortcut) {
         $sc.Description = "VeloDeck Yerel PC Kontrol Merkezi"
         $sc.Save()
         Write-Ok "Kisayol olusturuldu: $scPath"
+    }
+}
+
+$runKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+if ($SkipAutostart) {
+    Write-Warn "Otomatik baslatma adimi atlandi (-SkipAutostart)."
+} elseif ($DryRun) {
+    Write-Info "DryRun: Istek halinde HKCU Run otomatik baslatma sorulacak (sistem tepsisinde gizli baslatma)."
+} else {
+    $wantAutostart = Read-YesNo -Prompt "Bilgisayar acildiginda VeloDeck sistem tepsisinde otomatik baslasin mi? [E/h]" -DefaultYes $true
+    if ($wantAutostart) {
+        if (-not (Test-Path -LiteralPath $runKeyPath)) {
+            New-Item -Path $runKeyPath -Force | Out-Null
+        }
+        $autoCmd = "`"$venvPyw`" `"$pcDir\velodeck.py`" --minimized"
+        Set-ItemProperty -Path $runKeyPath -Name "VeloDeck" -Value $autoCmd
+        Write-Ok "Windows acilisinda otomatik baslatma etkinlestirildi (sistem tepsisi)."
+    } else {
+        if (Test-Path -LiteralPath $runKeyPath) {
+            Remove-ItemProperty -Path $runKeyPath -Name "VeloDeck" -ErrorAction SilentlyContinue
+        }
+        Write-Info "Otomatik baslatma atlandi (istediginiz zaman VeloDeck panelinden acabilirsiniz)."
     }
 }
 

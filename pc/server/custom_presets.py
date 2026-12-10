@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_CUSTOM_CURVE: list[float] = [0.25, 0.50, 0.75, 1.00]
+DEFAULT_PEDAL_STEPS: list[int] = [25, 50, 100]
 MAX_CUSTOM_PRESETS = 16
 
 VALID_RACE_PRESETS = frozenset({"forza_race", "forza_drift", "forza_highway", "arcade", "ets2", "custom"})
@@ -107,6 +108,26 @@ def evaluate_custom_curve(norm: float, curve: list[float]) -> float:
     return max(0.0, min(1.0, val))
 
 
+def sanitize_pedal_steps(raw: object) -> list[int]:
+    """Validate, clamp (5..100), deduplicate, and sort ascending up to 6 pedal steps."""
+    if not isinstance(raw, (list, tuple)):
+        return list(DEFAULT_PEDAL_STEPS)
+    cleaned: set[int] = set()
+    for item in raw:
+        if isinstance(item, bool):
+            continue
+        try:
+            num = int(round(float(item)))
+        except (TypeError, ValueError):
+            continue
+        if 5 <= num <= 100:
+            cleaned.add(num)
+    ordered = sorted(cleaned)[:6]
+    if len(ordered) < 2:
+        return list(DEFAULT_PEDAL_STEPS)
+    return ordered
+
+
 def default_race_tuning_dict() -> dict[str, object]:
     """Return default Forza-oriented steering, pedal, layout, and curve settings."""
     return {
@@ -118,6 +139,7 @@ def default_race_tuning_dict() -> dict[str, object]:
         "smoothing": 0.25,
         "invert": False,
         "pedal_mode": "analog_up",
+        "pedal_steps": list(DEFAULT_PEDAL_STEPS),
         "layout": "forza",
         "custom_curve_enabled": False,
         "custom_curve": list(DEFAULT_CUSTOM_CURVE),
@@ -140,6 +162,9 @@ def sanitize_race_profile_fields(
         val = str(payload["pedal_mode"]).strip()
         if val in VALID_PEDAL_MODES:
             out["pedal_mode"] = val
+
+    if "pedal_steps" in payload and payload["pedal_steps"] is not None:
+        out["pedal_steps"] = sanitize_pedal_steps(payload["pedal_steps"])
 
     if "layout" in payload and payload["layout"] is not None:
         val = str(payload["layout"]).strip()
@@ -224,6 +249,9 @@ class CustomRacePresetStore:
         curve = copied.get("custom_curve")
         if isinstance(curve, list):
             copied["custom_curve"] = list(curve)
+        steps = copied.get("pedal_steps")
+        if isinstance(steps, list):
+            copied["pedal_steps"] = list(steps)
         return copied
 
     def list_presets(self) -> list[dict[str, object]]:

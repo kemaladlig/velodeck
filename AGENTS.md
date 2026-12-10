@@ -10,13 +10,13 @@ Local-only, ad-free Android + Windows 11 PC companion suite (Steering Wheel, Xbo
   - `pc/start_velodeck.bat` — One-click Windows launcher (auto-invokes `install.bat` if `.venv` is missing).
   - `pc/install.bat` / `pc/setup.ps1` — One-click Windows 10/11 installer (Python, `.venv`, optional ViGEmBus, Private Firewall rules, Desktop shortcut).
   - `pc/build_bundle.ps1` — Builds shareable `dist/VeloDeck-Paket.zip` containing `VeloDeck.apk` + PC installer.
-  - `pc/server/` — Vertical-slice backend (`version.py`, `config.py`, `custom_presets.py`, `protocol.py`, `gamepad_engine.py`, `vjoy_wheel.py`, `telemetry_engine.py`, `system_monitor.py`, `updater.py`, `input_engine.py`, `camera_engine.py`, `adb_bridge.py`, `paired_devices.py`, `app.py`).
+  - `pc/server/` — Vertical-slice backend (`version.py`, `config.py`, `custom_presets.py`, `protocol.py`, `gamepad_engine.py`, `vjoy_wheel.py`, `telemetry_engine.py`, `system_monitor.py`, `audio_mixer.py`, `autostart.py`, `updater.py`, `input_engine.py`, `camera_engine.py`, `adb_bridge.py`, `paired_devices.py`, `app.py`).
   - `pc/ui/` — Obsidian Cockpit WebView2 UI (`index.html`, `styles.css`, `app.js`).
   - `pc/tests/` — Pytest suite (`test_protocol.py`, `test_engines.py`).
 - `android/` — Native Kotlin + Jetpack Compose Android app (minSdk 26, targetSdk 35).
   - `android/app/src/main/java/com/velodeck/app/core/` — `Protocol.kt`, `ConnectionClient.kt`, `SteeringSensor.kt`, `CustomControllerModel.kt`, `ScreenMath.kt`, `PhoneFileProvider.kt`.
   - `android/app/src/main/java/com/velodeck/app/ui/theme/` — Obsidian Cockpit tokens (`Color.kt`, `Theme.kt`).
-  - `android/app/src/main/java/com/velodeck/app/features/` — `ConnectScreen.kt`, `HomeScreen.kt`, `RaceWheelScreen.kt`, `RaceSettingsSheet.kt`, `GamepadScreen.kt`, `CustomControllerScreen.kt`, `TouchpadScreen.kt`, `CameraStreamScreen.kt`, `SystemMonitorScreen.kt`.
+  - `android/app/src/main/java/com/velodeck/app/features/` — `ConnectScreen.kt`, `HomeScreen.kt`, `RaceWheelScreen.kt`, `RaceSettingsSheet.kt`, `GamepadScreen.kt`, `CustomControllerScreen.kt`, `TouchpadScreen.kt`, `CameraStreamScreen.kt`, `SystemMonitorScreen.kt`, `VolumeMixerScreen.kt`.
 
 ## Commands
 
@@ -30,6 +30,6 @@ Local-only, ad-free Android + Windows 11 PC companion suite (Steering Wheel, Xbo
 
 ## Guardrails
 
-- Never register Windows auto-start (no Run keys, Startup shortcuts, or services).
+- Never force Windows auto-start silently; only register `HKCU\...\Run` when the user opts in via the installer prompt, PC UI, or tray toggle.
 - Always reset virtual Xbox 360 inputs to neutral on disconnect or mode change.
 - Keep all tokens and wire protocol constants aligned with `protocol/schema.md`.

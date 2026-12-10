@@ -138,4 +138,44 @@ class CustomControllerModelTest {
         val fixedPedal = CustomControllerMath.clampWidget(badPedal)
         assertEquals(WidgetBinding.THROTTLE, fixedPedal.binding)
     }
+
+    @Test
+    fun steerLeftAndRightButtonsAggregateAndCancelCleanly() {
+        val widgets = listOf(
+            CustomWidget("left", CustomWidgetType.BUTTON, WidgetBinding.STEER_LEFT, "SOL", 0f, 0f, 0.2f, 0.3f, steerStrength = 0.8f),
+            CustomWidget("right", CustomWidgetType.BUTTON, WidgetBinding.STEER_RIGHT, "SAĞ", 0.2f, 0f, 0.2f, 0.3f, steerStrength = 1.0f)
+        )
+        val onlyLeft = CustomControllerMath.aggregateRace(widgets, mapOf("left" to WidgetOutput(x = -0.8f)))
+        assertEquals(-0.8f, onlyLeft.steer, 1e-5f)
+
+        val onlyRight = CustomControllerMath.aggregateGamepad(widgets, mapOf("right" to WidgetOutput(x = 1.0f)))
+        assertEquals(1.0f, onlyRight.lx, 1e-5f)
+
+        val bothEqual = CustomControllerMath.aggregateRace(
+            widgets,
+            mapOf("left" to WidgetOutput(x = -0.7f), "right" to WidgetOutput(x = 0.7f))
+        )
+        assertEquals(0.0f, bothEqual.steer, 1e-5f)
+    }
+
+    @Test
+    fun buttonSteerPresetAndPedalStepsRoundTrip() {
+        val preset = CustomControllerPresets.defaultById(CustomControllerPresets.buttonSteerRace.id)
+        assertNotNull(preset)
+        assertTrue(preset!!.widgets.any { it.binding == WidgetBinding.STEER_LEFT })
+        assertTrue(preset.widgets.any { it.binding == WidgetBinding.STEER_RIGHT })
+
+        val customStepsWidget = CustomWidget(
+            id = "p_custom",
+            type = CustomWidgetType.PEDAL,
+            binding = WidgetBinding.THROTTLE,
+            label = "GAZ",
+            x = 0.8f, y = 0.1f, w = 0.14f, h = 0.8f,
+            pedalSteps = listOf(10, 30, 60, 100)
+        )
+        val layout = CustomControllerLayout("usr_steps", "Step Test", ControllerOutputMode.RACE, true, listOf(customStepsWidget))
+        val decoded = CustomControllerMath.decodeSingleLayout(CustomControllerMath.encodeSingleLayout(layout))
+        assertNotNull(decoded)
+        assertEquals(listOf(10, 30, 60, 100), decoded!!.widgets.first().pedalSteps)
+    }
 }

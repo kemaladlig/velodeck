@@ -97,6 +97,23 @@ data class AppUpdateInfo(
     val error: String = ""
 )
 
+data class AudioSessionInfo(
+    val id: String,
+    val name: String,
+    val exe: String,
+    val volume: Float,
+    val muted: Boolean,
+    val active: Boolean,
+    val isSystem: Boolean
+)
+
+data class AudioMixerState(
+    val available: Boolean = false,
+    val masterVolume: Float = 1f,
+    val masterMuted: Boolean = false,
+    val sessions: List<AudioSessionInfo> = emptyList()
+)
+
 object XInputButtons {
     const val DPAD_UP = 0x0001
     const val DPAD_DOWN = 0x0002
@@ -124,7 +141,8 @@ enum class DeckMode(val wireName: String) {
     SCREEN("screen"),
     FILES("files"),
     MACROS("macros"),
-    MONITOR("monitor")
+    MONITOR("monitor"),
+    MIXER("mixer")
 }
 
 object Protocol {

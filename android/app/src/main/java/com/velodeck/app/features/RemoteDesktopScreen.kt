@@ -87,13 +87,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.ScreenMath
+import com.velodeck.app.core.ViewportMetrics
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -212,13 +212,14 @@ fun RemoteDesktopScreen(
 
     var cursorX by remember { mutableFloatStateOf(0.5f) }
     var cursorY by remember { mutableFloatStateOf(0.5f) }
+    var lastLocalCursorMoveMs by remember { mutableLongStateOf(0L) }
 
     var ripplePos by remember { mutableStateOf<Offset?>(null) }
     var rippleColor by remember { mutableStateOf(VeloColors.Cyan) }
     var rippleTs by remember { mutableLongStateOf(0L) }
     var rippleAlpha by remember { mutableFloatStateOf(0f) }
 
-    val latestFrameRef = remember { AtomicReference<ByteArray?>(null) }
+    val frameChannel = remember { Channel<ByteArray>(Channel.CONFLATED) }
     var activeBitmap by remember { mutableStateOf<Bitmap?>(null) }
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
 
@@ -239,13 +240,14 @@ fun RemoteDesktopScreen(
             quality = initPreset.quality,
             monitor = activeMonitor
         ) { bytes ->
-            latestFrameRef.set(bytes)
+            frameChannel.trySend(bytes)
         }
         onDispose {
             if (dragLocked) {
                 client.sendMouseClick("left", "up")
             }
             client.stopScreenStream()
+            frameChannel.close()
         }
     }
 
@@ -260,20 +262,47 @@ fun RemoteDesktopScreen(
     }
 
     LaunchedEffect(Unit) {
-        while (isActive) {
-            val raw = latestFrameRef.getAndSet(null)
-            if (raw != null) {
-                val frame = Protocol.parseScreenFrame(raw)
+        val pool = arrayOfNulls<Bitmap>(2)
+        var slot = 0
+        for (raw in frameChannel) {
+            val frame = Protocol.parseScreenFrame(raw)
+            val now = System.currentTimeMillis()
+            val sinceLocal = now - lastLocalCursorMoveMs
+            if (sinceLocal > 140L) {
                 cursorX = frame.cursorX
                 cursorY = frame.cursorY
-                val decoded = withContext(Dispatchers.Default) {
-                    BitmapFactory.decodeByteArray(raw, frame.jpegOffset, frame.jpegLength)
+            } else if (abs(frame.cursorX - cursorX) > 0.16f || abs(frame.cursorY - cursorY) > 0.16f) {
+                cursorX = cursorX * 0.7f + frame.cursorX * 0.3f
+                cursorY = cursorY * 0.7f + frame.cursorY * 0.3f
+            }
+
+            val reusable = pool[slot]
+            val decoded = withContext(Dispatchers.Default) {
+                val opts = BitmapFactory.Options().apply {
+                    inMutable = true
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    if (reusable != null && !reusable.isRecycled) {
+                        inBitmap = reusable
+                    }
                 }
-                if (decoded != null) {
-                    activeBitmap = decoded
+                try {
+                    BitmapFactory.decodeByteArray(raw, frame.jpegOffset, frame.jpegLength, opts)
+                } catch (_: IllegalArgumentException) {
+                    BitmapFactory.decodeByteArray(
+                        raw,
+                        frame.jpegOffset,
+                        frame.jpegLength,
+                        BitmapFactory.Options().apply {
+                            inMutable = true
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    )
                 }
-            } else {
-                delay(8)
+            }
+            if (decoded != null) {
+                pool[slot] = decoded
+                slot = 1 - slot
+                activeBitmap = decoded
             }
         }
     }
@@ -332,6 +361,8 @@ fun RemoteDesktopScreen(
             val latestRenderZoom by rememberUpdatedState(renderZoom)
             val latestRenderPanX by rememberUpdatedState(renderPanX)
             val latestRenderPanY by rememberUpdatedState(renderPanY)
+            val latestMonitors by rememberUpdatedState(monitors)
+            val latestSens by rememberUpdatedState(tpConfig.mouseSens)
 
             Box(
                 modifier = Modifier
@@ -353,6 +384,10 @@ fun RemoteDesktopScreen(
                             var multiStartCentroid = Offset.Zero
                             var dragDownSent = false
                             var longPressSent = false
+                            var lastAbsSendMs = 0L
+                            var lastRelSendMs = 0L
+                            var pendingRelDx = 0f
+                            var pendingRelDy = 0f
                             val isDoubleTapCandidate = (startTs - lastTapTime) < 260L
 
                             while (true) {
@@ -397,6 +432,11 @@ fun RemoteDesktopScreen(
                                 if (active.isEmpty()) {
                                     event.changes.forEach { it.consume() }
                                     isDraggingVisual = false
+                                    if (abs(pendingRelDx) > 0.05f || abs(pendingRelDy) > 0.05f) {
+                                        client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
+                                        pendingRelDx = 0f
+                                        pendingRelDy = 0f
+                                    }
                                     val elapsed = System.currentTimeMillis() - startTs
                                     if (dragDownSent) {
                                         if (latestTouchMode) {
@@ -621,7 +661,11 @@ fun RemoteDesktopScreen(
                                         )
                                         cursorX = nx
                                         cursorY = ny
-                                        client.sendMouseAbs(nx, ny, "move", latestMonitor)
+                                        val nowMs = System.currentTimeMillis()
+                                        if (nowMs - lastAbsSendMs >= 16L) {
+                                            lastAbsSendMs = nowMs
+                                            client.sendMouseAbs(nx, ny, "move", latestMonitor)
+                                        }
                                     }
                                     ScreenGestureState.SINGLE_MOVE,
                                     ScreenGestureState.DOUBLE_TAP_DRAG -> {
@@ -629,7 +673,24 @@ fun RemoteDesktopScreen(
                                             val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
                                                 dx, dy, latestDensity, zoom
                                             )
-                                            client.sendMouseMoveFast(sdx, sdy)
+                                            pendingRelDx += sdx
+                                            pendingRelDy += sdy
+
+                                            val mon = latestMonitors.firstOrNull { it.index == latestMonitor }
+                                            val monW = (mon?.width ?: 1920).toFloat().coerceAtLeast(1f)
+                                            val monH = (mon?.height ?: 1080).toFloat().coerceAtLeast(1f)
+                                            val sens = latestSens.coerceIn(0.4f, 3.0f)
+                                            cursorX = (cursorX + (sdx * sens) / monW).coerceIn(0f, 1f)
+                                            cursorY = (cursorY + (sdy * sens) / monH).coerceIn(0f, 1f)
+                                            lastLocalCursorMoveMs = System.currentTimeMillis()
+
+                                            val nowMs = lastLocalCursorMoveMs
+                                            if (nowMs - lastRelSendMs >= 8L) {
+                                                lastRelSendMs = nowMs
+                                                client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
+                                                pendingRelDx = 0f
+                                                pendingRelDy = 0f
+                                            }
                                         }
                                         if (zoom > 1.05f && latestFollowZoomMode == FollowZoomMode.OFF) {
                                             val (cx, cy) = ScreenMath.normalizedToScreen(
@@ -666,42 +727,18 @@ fun RemoteDesktopScreen(
                         }
                 )
 
-                // Vector Windows cursor overlay + drag halo + touch ripple
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val (cx, cy) = ScreenMath.normalizedToScreen(cursorX, cursorY, viewport, renderZoom, renderPanX, renderPanY)
-                    val cPos = Offset(cx, cy)
-                    if (isDraggingVisual || dragLocked) {
-                        drawCircle(
-                            color = VeloColors.Amber.copy(alpha = 0.35f),
-                            radius = 16.dp.toPx(),
-                            center = cPos,
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-                    }
-                    val s = 18.dp.toPx()
-                    val arrow = Path().apply {
-                        moveTo(cPos.x, cPos.y)
-                        lineTo(cPos.x, cPos.y + s)
-                        lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
-                        lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
-                        lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
-                        lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
-                        lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
-                        close()
-                    }
-                    drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
-                    drawPath(arrow, color = Color.White)
-
-                    val rPos = ripplePos
-                    if (rPos != null && rippleAlpha > 0f) {
-                        drawCircle(
-                            color = rippleColor.copy(alpha = rippleAlpha),
-                            radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
-                            center = rPos,
-                            style = Stroke(width = 2.5.dp.toPx())
-                        )
-                    }
-                }
+                CursorOverlayCanvas(
+                    cursorXProvider = { cursorX },
+                    cursorYProvider = { cursorY },
+                    viewport = viewport,
+                    renderZoom = renderZoom,
+                    renderPanX = renderPanX,
+                    renderPanY = renderPanY,
+                    showHalo = isDraggingVisual || dragLocked,
+                    ripplePos = ripplePos,
+                    rippleColor = rippleColor,
+                    rippleAlpha = rippleAlpha
+                )
             }
         }
 
@@ -1113,6 +1150,62 @@ private fun HoldMouseButton(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = if (pressed) VeloColors.Cyan else VeloColors.TextPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun CursorOverlayCanvas(
+    cursorXProvider: () -> Float,
+    cursorYProvider: () -> Float,
+    viewport: ViewportMetrics,
+    renderZoom: Float,
+    renderPanX: Float,
+    renderPanY: Float,
+    showHalo: Boolean,
+    ripplePos: Offset?,
+    rippleColor: Color,
+    rippleAlpha: Float
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val (cx, cy) = ScreenMath.normalizedToScreen(
+            cursorXProvider(),
+            cursorYProvider(),
+            viewport,
+            renderZoom,
+            renderPanX,
+            renderPanY
+        )
+        val cPos = Offset(cx, cy)
+        if (showHalo) {
+            drawCircle(
+                color = VeloColors.Amber.copy(alpha = 0.35f),
+                radius = 16.dp.toPx(),
+                center = cPos,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+        val s = 18.dp.toPx()
+        val arrow = Path().apply {
+            moveTo(cPos.x, cPos.y)
+            lineTo(cPos.x, cPos.y + s)
+            lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
+            lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
+            lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
+            lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
+            lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
+            close()
+        }
+        drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
+        drawPath(arrow, color = Color.White)
+
+        if (ripplePos != null && rippleAlpha > 0f) {
+            drawCircle(
+                color = rippleColor.copy(alpha = rippleAlpha),
+                radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
+                center = ripplePos,
+                style = Stroke(width = 2.5.dp.toPx())
             )
         }
     }

@@ -17,12 +17,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -38,6 +42,8 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.input.KeyboardType
+import com.velodeck.app.core.DEFAULT_PEDAL_STEPS
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -250,6 +256,15 @@ fun RaceSettingsSheet(
                         showImportDialog = true
                     }
                 )
+                ActionPillButton(
+                    label = "Varsayılan",
+                    icon = Icons.Rounded.RestartAlt,
+                    accent = VeloColors.Amber,
+                    onClick = {
+                        val def = RacePresets.all.first().profile
+                        onProfileChange(def)
+                    }
+                )
             }
 
             SteeringCurveEditor(
@@ -331,6 +346,15 @@ fun RaceSettingsSheet(
                             }
                         }
                     }
+                }
+                if (profile.pedalMode == PedalMode.STEPPED_3) {
+                    Spacer(Modifier.height(4.dp))
+                    PedalStepsEditor(
+                        steps = profile.pedalSteps,
+                        onStepsChange = { nextSteps ->
+                            onProfileChange(profile.copy(presetId = "custom", pedalSteps = nextSteps))
+                        }
+                    )
                 }
             }
 
@@ -914,6 +938,143 @@ private fun SettingSlider(
                 activeTrackColor = VeloColors.Cyan
             )
         )
+    }
+}
+
+@Composable
+fun PedalStepsEditor(
+    steps: List<Int>,
+    onStepsChange: (List<Int>) -> Unit
+) {
+    val clean = SteeringMath.sanitizePedalSteps(steps)
+    var inputVal by remember { mutableStateOf("") }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = VeloColors.Canvas,
+        border = BorderStroke(1.dp, VeloColors.BorderStrong),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Kademe Yüzdeleri (${clean.size}/6)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = VeloColors.TextPrimary
+                )
+                Text(
+                    text = clean.joinToString(" / ") { "%$it" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VeloColors.Cyan,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                clean.forEach { stepPct ->
+                    Surface(
+                        onClick = {
+                            if (clean.size > 2) {
+                                onStepsChange(SteeringMath.sanitizePedalSteps(clean.filterNot { it == stepPct }))
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.CyanMuted,
+                        border = BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "%$stepPct",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = VeloColors.Cyan
+                            )
+                            if (clean.size > 2) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "%$stepPct kaldır",
+                                    tint = VeloColors.TextPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = inputVal,
+                    onValueChange = { raw -> inputVal = raw.filter { it.isDigit() }.take(3) },
+                    label = { Text("Yüzde (5–100)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    onClick = {
+                        val parsed = inputVal.toIntOrNull()
+                        if (parsed != null && parsed in 5..100) {
+                            onStepsChange(SteeringMath.sanitizePedalSteps(clean + parsed))
+                            inputVal = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = VeloColors.EmeraldMuted,
+                    border = BorderStroke(1.dp, VeloColors.Emerald),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = VeloColors.Emerald, modifier = Modifier.size(16.dp))
+                        Text("Ekle", style = MaterialTheme.typography.labelLarge, color = VeloColors.Emerald)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "25/50/100" to DEFAULT_PEDAL_STEPS,
+                    "20/40/60/80/100" to listOf(20, 40, 60, 80, 100),
+                    "30/60/100" to listOf(30, 60, 100),
+                    "15/35/70/100" to listOf(15, 35, 70, 100)
+                ).forEach { (label, presetList) ->
+                    SmallModeChip(
+                        label = label,
+                        selected = clean == presetList,
+                        onClick = { onStepsChange(presetList) }
+                    )
+                }
+            }
+        }
     }
 }
 

@@ -23,6 +23,9 @@
     if (targetTab.id === "tab-phone-files" && phoneConnected && !phoneFsLoadedForConn) {
       loadPhoneFiles(phoneFsPath || "");
     }
+    if (targetTab.id === "tab-touchpad") {
+      loadAudioMixer();
+    }
   }
 
   for (const tab of tabs) {
@@ -65,6 +68,8 @@
     btnAdbApk: document.getElementById("btn-adb-apk"),
     pairedDeviceList: document.getElementById("paired-device-list"),
     btnRevokeAll: document.getElementById("btn-revoke-all"),
+    toggleAutostart: document.getElementById("toggle-autostart"),
+    autostartFeedback: document.getElementById("autostart-feedback"),
     vigemBadge: document.getElementById("vigem-badge"),
     vigemNote: document.getElementById("vigem-note"),
     labelPedalBrake: document.getElementById("label-pedal-brake"),
@@ -127,6 +132,15 @@
     curveGhostHandles: document.getElementById("curve-ghost-handles"),
     curveHandles: [0, 1, 2, 3].map((i) => document.getElementById(`curve-handle-${i}`)),
     pedalModeBtns: Array.from(document.querySelectorAll("[data-pedal-mode]")),
+    pedalStepsBlock: document.getElementById("pedal-steps-block"),
+    pedalStepsChips: document.getElementById("pedal-steps-chips"),
+    inputPedalStep: document.getElementById("input-pedal-step"),
+    btnPedalStepAdd: document.getElementById("btn-pedal-step-add"),
+    pedalPresetBtns: Array.from(document.querySelectorAll("[data-pedal-preset]")),
+    mixerStatusBadge: document.getElementById("mixer-status-badge"),
+    btnMixerRefresh: document.getElementById("btn-mixer-refresh"),
+    mixerList: document.getElementById("mixer-list"),
+    tabTouchpad: document.getElementById("tab-touchpad"),
     raceLayoutBtns: Array.from(document.querySelectorAll("[data-race-layout]")),
     sliderRaceSens: document.getElementById("slider-race-sens"),
     labelRaceSens: document.getElementById("label-race-sens"),
@@ -172,6 +186,7 @@
     files: "Dosyalar",
     macros: "Makro Deck",
     monitor: "Sistem Monitörü",
+    mixer: "Ses Karıştırıcısı",
   };
 
   const PRESET_LABELS = {
@@ -214,7 +229,10 @@
   let currentMaxAngle = 55;
   let currentRacePreset = "forza_race";
   let currentPedalMode = "analog_up";
+  let currentPedalSteps = [25, 50, 100];
   let currentRaceLayout = "forza";
+  let mixerDraggingId = null;
+  let mixerTimer = null;
   let currentCustomCurveEnabled = false;
   let currentCustomCurve = [...DEFAULT_CUSTOM_CURVE];
   let customRacePresets = [];
@@ -225,6 +243,43 @@
   let vjoyConfigureBusy = false;
   let bindHelperErrorText = "";
   let pendingPcUpdateUrl = "";
+
+  function sanitizePedalSteps(raw) {
+    if (!Array.isArray(raw)) return [25, 50, 100];
+    const set = new Set();
+    for (const item of raw) {
+      const n = Math.round(Number(item));
+      if (Number.isFinite(n) && n >= 5 && n <= 100) {
+        set.add(n);
+      }
+    }
+    const sorted = Array.from(set).sort((a, b) => a - b).slice(0, 6);
+    return sorted.length >= 2 ? sorted : [25, 50, 100];
+  }
+
+  function renderPedalStepsUi() {
+    if (!els.pedalStepsBlock || !els.pedalStepsChips) return;
+    els.pedalStepsBlock.hidden = currentPedalMode !== "stepped_3";
+    els.pedalStepsChips.replaceChildren();
+    for (const step of currentPedalSteps) {
+      const chip = document.createElement("span");
+      chip.className = "step-chip tabular";
+      chip.textContent = `%${step}`;
+      if (currentPedalSteps.length > 2) {
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.setAttribute("aria-label", `%${step} kademesini kaldır`);
+        rm.textContent = "×";
+        rm.addEventListener("click", () => {
+          currentPedalSteps = sanitizePedalSteps(currentPedalSteps.filter((s) => s !== step));
+          renderPedalStepsUi();
+          pushRaceSettings(true);
+        });
+        chip.appendChild(rm);
+      }
+      els.pedalStepsChips.appendChild(chip);
+    }
+  }
 
   function sanitizeCustomCurve(raw) {
     if (!Array.isArray(raw) || raw.length !== 4) return [...DEFAULT_CUSTOM_CURVE];
@@ -458,6 +513,10 @@
         btn.setAttribute("aria-pressed", String(btn.dataset.pedalMode === rs.pedal_mode));
       }
     }
+    if (Array.isArray(rs.pedal_steps)) {
+      currentPedalSteps = sanitizePedalSteps(rs.pedal_steps);
+    }
+    renderPedalStepsUi();
     if (typeof rs.layout === "string") {
       currentRaceLayout = rs.layout;
       for (const btn of els.raceLayoutBtns) {
@@ -551,6 +610,14 @@
     lastPin = data.pin;
     els.btnAdbApk.hidden = !data.apk_ready;
     renderPairedDevices(data.paired_devices);
+
+    const autoStart = data.autostart || {};
+    if (els.toggleAutostart) {
+      els.toggleAutostart.disabled = autoStart.supported === false;
+      if (document.activeElement !== els.toggleAutostart && typeof autoStart.enabled === "boolean") {
+        els.toggleAutostart.checked = autoStart.enabled;
+      }
+    }
 
     const wasPhoneConnected = phoneConnected;
     phoneConnected = Boolean(data.connected);
@@ -854,6 +921,31 @@
     });
   }
 
+  if (els.toggleAutostart) {
+    els.toggleAutostart.addEventListener("change", async () => {
+      const desired = Boolean(els.toggleAutostart.checked);
+      els.toggleAutostart.disabled = true;
+      try {
+        const res = await postJson("/api/autostart", { enabled: desired });
+        if (typeof res.enabled === "boolean") {
+          els.toggleAutostart.checked = res.enabled;
+        }
+        if (els.autostartFeedback) {
+          els.autostartFeedback.textContent = res.message || "";
+          els.autostartFeedback.classList.toggle("err", !res.ok);
+        }
+      } catch {
+        els.toggleAutostart.checked = !desired;
+        if (els.autostartFeedback) {
+          els.autostartFeedback.textContent = "Başlangıç ayarı güncellenemedi.";
+          els.autostartFeedback.classList.add("err");
+        }
+      } finally {
+        els.toggleAutostart.disabled = false;
+      }
+    });
+  }
+
   const btnCopyPin = document.getElementById("btn-copy-pin");
   if (btnCopyPin) {
     btnCopyPin.addEventListener("click", async () => {
@@ -987,6 +1079,7 @@
       smoothing: Number(els.sliderRaceSmoothing.value) / 100,
       invert: Boolean(els.toggleRaceInvert.checked),
       pedal_mode: currentPedalMode,
+      pedal_steps: sanitizePedalSteps(currentPedalSteps),
       layout: currentRaceLayout,
       custom_curve_enabled: Boolean(currentCustomCurveEnabled),
       custom_curve: sanitizeCustomCurve(currentCustomCurve),
@@ -1315,6 +1408,33 @@
     });
   }
 
+  if (els.btnPedalStepAdd && els.inputPedalStep) {
+    const addStep = () => {
+      const val = Math.round(Number(els.inputPedalStep.value));
+      if (!Number.isFinite(val) || val < 5 || val > 100) return;
+      currentPedalSteps = sanitizePedalSteps([...currentPedalSteps, val]);
+      els.inputPedalStep.value = "";
+      renderPedalStepsUi();
+      pushRaceSettings(true);
+    };
+    els.btnPedalStepAdd.addEventListener("click", addStep);
+    els.inputPedalStep.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        addStep();
+      }
+    });
+  }
+
+  for (const btn of els.pedalPresetBtns) {
+    btn.addEventListener("click", () => {
+      const parts = (btn.dataset.pedalPreset || "").split(",").map(Number);
+      currentPedalSteps = sanitizePedalSteps(parts);
+      renderPedalStepsUi();
+      pushRaceSettings(true);
+    });
+  }
+
   for (const btn of els.raceLayoutBtns) {
     btn.addEventListener("click", () => {
       currentRaceLayout = btn.dataset.raceLayout || "forza";
@@ -1638,6 +1758,119 @@
     };
     ws.onclose = () => setTimeout(connectDashboardWs, 1000);
   }
+
+  function renderAudioMixer(state) {
+    if (!els.mixerList || !els.mixerStatusBadge) return;
+    if (!state || !state.available) {
+      els.mixerStatusBadge.textContent = "Kullanılamıyor";
+      els.mixerStatusBadge.className = "badge badge-amber";
+      const msg = document.createElement("span");
+      msg.className = "muted";
+      msg.textContent = "Windows ses oturumlarına erişilemedi.";
+      els.mixerList.replaceChildren(msg);
+      return;
+    }
+
+    const sessions = Array.isArray(state.sessions) ? state.sessions : [];
+    els.mixerStatusBadge.textContent = `${sessions.length} Uygulama`;
+    els.mixerStatusBadge.className = "badge badge-ok";
+
+    const rows = [];
+    const buildRow = (id, name, vol, muted, active, isMaster) => {
+      const row = document.createElement("div");
+      row.className = isMaster ? "mixer-row is-master" : "mixer-row";
+
+      const meta = document.createElement("div");
+      meta.className = "mixer-app-meta";
+      const dot = document.createElement("span");
+      dot.className = active || isMaster ? "mixer-dot active" : "mixer-dot";
+      const title = document.createElement("span");
+      title.className = "mixer-app-name";
+      title.textContent = name;
+      meta.append(dot, title);
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "100";
+      slider.step = "1";
+      slider.value = String(Math.round((vol || 0) * 100));
+      slider.setAttribute("aria-label", `${name} ses seviyesi`);
+
+      const pct = document.createElement("span");
+      pct.className = "mixer-pct tabular";
+      pct.textContent = muted ? "SESSİZ" : `%${slider.value}`;
+
+      const muteBtn = document.createElement("button");
+      muteBtn.type = "button";
+      muteBtn.className = muted ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
+      muteBtn.textContent = muted ? "Aç" : "Sustur";
+
+      let sendDebounce = null;
+      slider.addEventListener("pointerdown", () => { mixerDraggingId = id; });
+      slider.addEventListener("input", () => {
+        pct.textContent = `%${slider.value}`;
+        clearTimeout(sendDebounce);
+        sendDebounce = setTimeout(() => {
+          const url = isMaster ? "/api/audio/master" : "/api/audio/app";
+          const payload = isMaster
+            ? { volume: Number(slider.value) / 100 }
+            : { id, volume: Number(slider.value) / 100 };
+          postJson(url, payload).catch(() => {});
+        }, 60);
+      });
+      const finishSlider = () => {
+        mixerDraggingId = null;
+        clearTimeout(sendDebounce);
+        const url = isMaster ? "/api/audio/master" : "/api/audio/app";
+        const payload = isMaster
+          ? { volume: Number(slider.value) / 100 }
+          : { id, volume: Number(slider.value) / 100 };
+        postJson(url, payload).then(renderAudioMixer).catch(() => {});
+      };
+      slider.addEventListener("change", finishSlider);
+      slider.addEventListener("pointerup", () => { mixerDraggingId = null; });
+
+      muteBtn.addEventListener("click", () => {
+        const url = isMaster ? "/api/audio/master" : "/api/audio/app";
+        const payload = isMaster ? { muted: !muted } : { id, muted: !muted };
+        postJson(url, payload).then(renderAudioMixer).catch(() => {});
+      });
+
+      row.append(meta, slider, pct, muteBtn);
+      return row;
+    };
+
+    const m = state.master || { volume: 1, muted: false };
+    rows.push(buildRow("master", "Ana Ses (PC)", m.volume, Boolean(m.muted), true, true));
+    for (const s of sessions) {
+      rows.push(buildRow(s.id, s.name, s.volume, Boolean(s.muted), Boolean(s.active), false));
+    }
+    els.mixerList.replaceChildren(...rows);
+  }
+
+  async function loadAudioMixer() {
+    if (mixerDraggingId) return;
+    try {
+      const res = await fetch("/api/audio/sessions");
+      const data = await res.json();
+      if (!mixerDraggingId) {
+        renderAudioMixer(data);
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+
+  if (els.btnMixerRefresh) {
+    els.btnMixerRefresh.addEventListener("click", loadAudioMixer);
+  }
+
+  mixerTimer = setInterval(() => {
+    if (els.tabTouchpad && els.tabTouchpad.getAttribute("aria-selected") === "true" && !mixerDraggingId) {
+      loadAudioMixer();
+    }
+  }, 3000);
 
   fetch("/api/status")
     .then((r) => r.json())

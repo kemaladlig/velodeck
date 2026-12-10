@@ -133,6 +133,7 @@ fun VeloGlassCard(
             interactionSource = interactionSource,
             shape = shape,
             color = Color.Transparent,
+            contentColor = VeloColors.TextPrimary,
             border = border,
             modifier = modifier.graphicsLayer {
                 scaleX = scale
@@ -145,6 +146,7 @@ fun VeloGlassCard(
         Surface(
             shape = shape,
             color = Color.Transparent,
+            contentColor = VeloColors.TextPrimary,
             border = border,
             modifier = modifier
         ) {

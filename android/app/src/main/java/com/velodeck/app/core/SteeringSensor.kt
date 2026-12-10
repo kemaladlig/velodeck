@@ -18,7 +18,7 @@ import kotlin.math.roundToInt
 enum class PedalMode(val wireName: String, val shortLabel: String) {
     ANALOG_UP("analog_up", "Yukarı Analog"),
     ANALOG_DOWN("analog_down", "Aşağı Analog"),
-    STEPPED_3("stepped_3", "Kademeli 25/50/100"),
+    STEPPED_3("stepped_3", "Kademeli"),
     DIGITAL("digital", "Arcade %100");
 
     companion object {
@@ -26,6 +26,8 @@ enum class PedalMode(val wireName: String, val shortLabel: String) {
             entries.firstOrNull { it.wireName == value } ?: ANALOG_UP
     }
 }
+
+val DEFAULT_PEDAL_STEPS: List<Int> = listOf(25, 50, 100)
 
 enum class RaceLayout(val wireName: String, val shortLabel: String) {
     FORZA("forza", "Forza (X/B Vites)"),
@@ -69,6 +71,7 @@ data class RaceProfile(
     val presetId: String = "forza_race",
     val steering: SteeringConfig = SteeringConfig(),
     val pedalMode: PedalMode = PedalMode.ANALOG_UP,
+    val pedalSteps: List<Int> = DEFAULT_PEDAL_STEPS,
     val layout: RaceLayout = RaceLayout.FORZA
 )
 
@@ -303,16 +306,31 @@ object SteeringMath {
         return if (abs(next) < 0.002f && target == 0f) 0f else next.coerceIn(-1f, 1f)
     }
 
-    fun mapPedalTouch(touchY: Float, height: Float, mode: PedalMode): Float {
+    fun sanitizePedalSteps(steps: List<Int>): List<Int> {
+        val cleaned = steps
+            .asSequence()
+            .filter { it in 5..100 }
+            .distinct()
+            .sorted()
+            .take(6)
+            .toList()
+        return if (cleaned.size < 2) DEFAULT_PEDAL_STEPS else cleaned
+    }
+
+    fun mapPedalTouch(
+        touchY: Float,
+        height: Float,
+        mode: PedalMode,
+        steps: List<Int> = DEFAULT_PEDAL_STEPS
+    ): Float {
         if (mode == PedalMode.DIGITAL) return 1f
         val h = height.coerceAtLeast(1f)
         val rawFrac = (touchY / h).coerceIn(0f, 1f)
         if (mode == PedalMode.STEPPED_3) {
-            return when {
-                rawFrac < 1f / 3f -> 1f
-                rawFrac < 2f / 3f -> 0.50f
-                else -> 0.25f
-            }
+            val clean = sanitizePedalSteps(steps)
+            val n = clean.size
+            val idxFromTop = (rawFrac * n).toInt().coerceIn(0, n - 1)
+            return clean[n - 1 - idxFromTop] / 100f
         }
         val lin = when (mode) {
             PedalMode.ANALOG_UP -> ((1f - rawFrac) / 0.82f).coerceIn(0f, 1f)

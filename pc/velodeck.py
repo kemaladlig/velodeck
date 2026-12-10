@@ -13,7 +13,7 @@ from pathlib import Path
 import uvicorn
 from PIL import Image, ImageDraw
 
-from server import adb_bridge
+from server import adb_bridge, autostart
 from server.app import VeloDeckRuntime, create_app
 from server.config import DEFAULT_PORT
 from server.input_engine import enable_dpi_awareness
@@ -71,6 +71,15 @@ def main() -> int:
         raise
 
 
+def _is_server_running(port: int) -> bool:
+    """Return True if VeloDeck server is already listening on localhost:port."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=1.0) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 def _focus_existing_instance(port: int) -> bool:
     """If VeloDeck is already running on localhost:port, raise its window and return True."""
     try:
@@ -85,10 +94,13 @@ def _run_main() -> int:
     enable_dpi_awareness()
     parser = argparse.ArgumentParser(description="VeloDeck PC")
     parser.add_argument("--headless", action="store_true", help="Run server without desktop window")
+    parser.add_argument("--minimized", action="store_true", help="Start hidden in the system tray")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
 
-    if not args.headless and _focus_existing_instance(args.port):
+    if args.minimized and _is_server_running(args.port):
+        return 0
+    if not args.headless and not args.minimized and _focus_existing_instance(args.port):
         return 0
 
     runtime = VeloDeckRuntime()
@@ -141,6 +153,10 @@ def _run_main() -> int:
     def connect_usb(_icon=None, _item=None) -> None:
         adb_bridge.connect_usb_reverse(args.port)
 
+    def toggle_autostart(_icon=None, _item=None) -> None:
+        cur = bool(autostart.get_autostart_status().get("enabled", False))
+        autostart.set_autostart(not cur, minimized=True)
+
     def quit_app(icon=None, _item=None) -> None:
         quitting.set()
         if icon is not None:
@@ -163,6 +179,11 @@ def _run_main() -> int:
         menu=pystray.Menu(
             pystray.MenuItem("VeloDeck'i Göster", show_window, default=True),
             pystray.MenuItem("USB (ADB) Bağla", connect_usb),
+            pystray.MenuItem(
+                "Windows ile Başlat",
+                toggle_autostart,
+                checked=lambda _item: bool(autostart.get_autostart_status().get("enabled", False)),
+            ),
             pystray.MenuItem("Çıkış", quit_app),
         ),
     )
@@ -177,6 +198,7 @@ def _run_main() -> int:
         width=1020,
         height=700,
         min_size=(840, 580),
+        hidden=args.minimized,
         background_color="#0B0D12",
     )
     window_holder.append(window)

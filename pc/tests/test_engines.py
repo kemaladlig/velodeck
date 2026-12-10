@@ -1485,3 +1485,239 @@ def test_shutdown_timer_allowlist_and_telemetry_endpoint() -> None:
         assert lan_client.get("/api/update/check").status_code == 403
     finally:
         rt.shutdown()
+
+
+def test_audio_mixer_grouping_friendly_names_and_endpoints() -> None:
+    from server.audio_mixer import friendly_app_name, group_audio_sessions
+
+    assert friendly_app_name("chrome.exe") == "Chrome"
+    assert friendly_app_name("discord.exe") == "Discord"
+    assert friendly_app_name("", is_system=True) == "Sistem Sesleri"
+
+    grouped = group_audio_sessions([
+        {"pid": 0, "state": 0, "is_system": True, "exe": "", "volume": 0.9, "muted": False},
+        {"pid": 100, "state": 2, "is_system": False, "exe": "old.exe", "volume": 0.5, "muted": False},
+        {"pid": 101, "state": 0, "is_system": False, "exe": "chrome.exe", "volume": 0.3, "muted": True},
+        {"pid": 102, "state": 1, "is_system": False, "exe": "chrome.exe", "volume": 0.75, "muted": False},
+        {"pid": 200, "state": 1, "is_system": False, "exe": "Discord.exe", "volume": 0.8, "muted": False},
+    ])
+    ids = [s["id"] for s in grouped]
+    assert "app:old.exe" not in ids
+    assert ids == ["app:chrome.exe", "app:discord.exe", "system"]
+    chrome = grouped[0]
+    assert chrome["active"] is True
+    assert chrome["volume"] == 0.75
+    assert chrome["muted"] is False
+    assert chrome["pids"] == [101, 102]
+
+    class _StubMixer:
+        def __init__(self) -> None:
+            self.master_vol = 0.8
+            self.master_muted = False
+            self.app_vol = 0.6
+            self.app_muted = False
+
+        def get_state(self):
+            return {
+                "available": True,
+                "master": {"volume": self.master_vol, "muted": self.master_muted},
+                "sessions": [
+                    {
+                        "id": "app:discord.exe",
+                        "name": "Discord",
+                        "exe": "Discord.exe",
+                        "volume": self.app_vol,
+                        "muted": self.app_muted,
+                        "active": True,
+                        "is_system": False,
+                    }
+                ],
+            }
+
+        def set_master(self, volume=None, muted=None):
+            if volume is not None:
+                self.master_vol = float(volume)
+            if muted is not None:
+                self.master_muted = bool(muted)
+            return self.get_state()
+
+        def set_app(self, session_id, volume=None, muted=None):
+            if session_id == "app:discord.exe":
+                if volume is not None:
+                    self.app_vol = float(volume)
+                if muted is not None:
+                    self.app_muted = bool(muted)
+            return self.get_state()
+
+    rt = VeloDeckRuntime(SessionState(pin="223344", token="tok-mix"))
+    rt.gamepad = _StubGamepadEngine()
+    rt.audio_mixer = _StubMixer()
+    app = create_app(rt)
+    client = TestClient(app)
+    lan_client = TestClient(app, client=("192.168.1.99", 54321))
+    try:
+        assert lan_client.get("/api/audio/sessions").status_code == 403
+        res = client.get("/api/audio/sessions")
+        assert res.status_code == 200
+        assert res.json()["master"]["volume"] == 0.8
+
+        m_res = client.post("/api/audio/master", json={"volume": 0.45, "muted": True})
+        assert m_res.status_code == 200
+        assert m_res.json()["master"] == {"volume": 0.45, "muted": True}
+
+        with client.websocket_connect("/ws/control") as ctrl:
+            ctrl.send_json({"type": "auth", "pin": "223344", "device": "Phone", "transport": "wifi"})
+            ctrl.receive_json()
+            ctrl.send_json({"type": "audio_set_app", "id": "app:discord.exe", "volume": 0.25, "muted": True})
+            msg = ctrl.receive_json()
+            assert msg["type"] == "audio_mixer"
+            assert msg["data"]["sessions"][0]["volume"] == 0.25
+            assert msg["data"]["sessions"][0]["muted"] is True
+    finally:
+        rt.shutdown()
+
+
+def test_pedal_steps_sanitization_and_race_settings_sync() -> None:
+    from server.custom_presets import DEFAULT_PEDAL_STEPS, sanitize_pedal_steps, sanitize_race_profile_fields
+
+    assert sanitize_pedal_steps([120, 80, 3, 20, 80, 40]) == [20, 40, 80]
+    assert sanitize_pedal_steps([50]) == DEFAULT_PEDAL_STEPS
+    prof = sanitize_race_profile_fields({"pedal_mode": "stepped_3", "pedal_steps": [10, 35, 70, 100]})
+    assert prof["pedal_steps"] == [10, 35, 70, 100]
+
+    rt = VeloDeckRuntime(SessionState(pin="445566", token="tok-ps"))
+    rt.gamepad = _StubGamepadEngine()
+    app = create_app(rt)
+    client = TestClient(app)
+    try:
+        res = client.post("/api/race-settings", json={"pedal_mode": "stepped_3", "pedal_steps": [15, 45, 75, 100]})
+        assert res.status_code == 200
+        assert res.json()["pedal_steps"] == [15, 45, 75, 100]
+    finally:
+        rt.shutdown()
+
+
+def test_screen_engine_caches_monitors_in_session(monkeypatch) -> None:
+    from PIL import Image
+    from server import screen_engine as se_mod
+
+    class _FakeGrab:
+        def __init__(self, w: int, h: int) -> None:
+            self.size = (w, h)
+            self.bgra = bytes(w * h * 4)
+
+    class _FakeSct:
+        def __init__(self) -> None:
+            self.monitor_reads = 0
+
+        @property
+        def monitors(self):
+            self.monitor_reads += 1
+            return [
+                {"left": 0, "top": 0, "width": 1920, "height": 1080},
+                {"left": 0, "top": 0, "width": 1920, "height": 1080},
+            ]
+
+        def grab(self, mon):
+            return _FakeGrab(mon["width"], mon["height"])
+
+        def close(self) -> None:
+            pass
+
+    fake_sct = _FakeSct()
+    monkeypatch.setattr(se_mod, "_open_mss", lambda: fake_sct)
+    eng = se_mod.ScreenEngine()
+    with eng.open_session() as sess:
+        initial_reads = fake_sct.monitor_reads
+        for _ in range(5):
+            frame = sess.capture_framed_jpeg(1280, 720, 70, 1)
+            assert frame is not None and frame[:2] == b"VS"
+        # Each frame grabs sct.monitors[idx] once, without re-running _extract_monitors 5 extra times
+        assert fake_sct.monitor_reads == initial_reads + 5
+
+
+def test_autostart_command_registry_and_endpoints(tmp_path, monkeypatch) -> None:
+    from server import autostart as auto_mod
+
+    scripts_dir = tmp_path / ".venv" / "Scripts"
+    scripts_dir.mkdir(parents=True)
+    pyw = scripts_dir / "pythonw.exe"
+    pyw.write_bytes(b"")
+    cmd = auto_mod.build_autostart_command(minimized=True, pc_dir=tmp_path)
+    assert cmd == f'"{pyw.resolve()}" "{(tmp_path / "velodeck.py").resolve()}" --minimized'
+
+    fake_store: dict[str, str] = {}
+
+    class _FakeKey:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+    class _FakeWinreg:
+        HKEY_CURRENT_USER = 1
+        KEY_READ = 1
+        KEY_SET_VALUE = 2
+        REG_SZ = 1
+
+        @staticmethod
+        def OpenKey(root, path, reserved, access):
+            if not fake_store and access == 1:
+                raise FileNotFoundError(path)
+            return _FakeKey(path)
+
+        @staticmethod
+        def CreateKeyEx(root, path, reserved, access):
+            return _FakeKey(path)
+
+        @staticmethod
+        def QueryValueEx(key, name):
+            if name not in fake_store:
+                raise FileNotFoundError(name)
+            return fake_store[name], 1
+
+        @staticmethod
+        def SetValueEx(key, name, reserved, typ, val):
+            fake_store[name] = val
+
+        @staticmethod
+        def DeleteValue(key, name):
+            if name not in fake_store:
+                raise FileNotFoundError(name)
+            del fake_store[name]
+
+    monkeypatch.setattr(auto_mod, "winreg", _FakeWinreg)
+    monkeypatch.setattr(auto_mod, "IS_WINDOWS", True)
+
+    assert auto_mod.get_autostart_status() == {"supported": True, "enabled": False, "command": ""}
+
+    rt = VeloDeckRuntime(SessionState(pin="778899", token="tok-auto"))
+    rt.gamepad = _StubGamepadEngine()
+    app = create_app(rt)
+    client = TestClient(app)
+    lan_client = TestClient(app, client=("192.168.1.99", 54321))
+    try:
+        assert lan_client.get("/api/autostart").status_code == 403
+        assert lan_client.post("/api/autostart", json={"enabled": True}).status_code == 403
+
+        on_res = client.post("/api/autostart", json={"enabled": True})
+        assert on_res.status_code == 200
+        assert on_res.json()["ok"] is True
+        assert on_res.json()["enabled"] is True
+        assert "--minimized" in on_res.json()["command"]
+        assert auto_mod.get_autostart_status()["enabled"] is True
+
+        status_res = client.get("/api/status")
+        assert status_res.status_code == 200
+        assert status_res.json()["autostart"]["enabled"] is True
+
+        off_res = client.post("/api/autostart", json={"enabled": False})
+        assert off_res.status_code == 200
+        assert off_res.json()["enabled"] is False
+        assert auto_mod.get_autostart_status()["enabled"] is False
+    finally:
+        rt.shutdown()
