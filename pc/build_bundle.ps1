@@ -33,11 +33,9 @@ if (-not $apkSource) {
 $stageDir = Join-Path $OutputDir $BundleName
 $zipPath = Join-Path $OutputDir "$BundleName.zip"
 $verZipPath = Join-Path $OutputDir "VeloDeck-v$appVersion-Paket.zip"
-$pcDeltaStage = Join-Path $OutputDir "_pc_delta_stage"
-$pcDeltaZip = Join-Path $OutputDir "VeloDeck-PC-Update-v$appVersion.zip"
 $outApkPath = Join-Path $OutputDir "VeloDeck-v$appVersion.apk"
 
-foreach ($p in @($stageDir, $zipPath, $verZipPath, $pcDeltaStage, $pcDeltaZip, $outApkPath)) {
+foreach ($p in @($stageDir, $zipPath, $verZipPath, $outApkPath)) {
     if (Test-Path -LiteralPath $p) {
         Remove-Item -LiteralPath $p -Recurse -Force
     }
@@ -48,11 +46,6 @@ $stageServer = Join-Path $stagePc "server"
 $stageUi = Join-Path $stagePc "ui"
 New-Item -ItemType Directory -Path $stageServer -Force | Out-Null
 New-Item -ItemType Directory -Path $stageUi -Force | Out-Null
-
-$deltaServer = Join-Path $pcDeltaStage "server"
-$deltaUi = Join-Path $pcDeltaStage "ui"
-New-Item -ItemType Directory -Path $deltaServer -Force | Out-Null
-New-Item -ItemType Directory -Path $deltaUi -Force | Out-Null
 
 $pcFiles = @(
     "velodeck.py",
@@ -69,17 +62,14 @@ foreach ($f in $pcFiles) {
         exit 1
     }
     Copy-Item -LiteralPath $src -Destination (Join-Path $stagePc $f) -Force
-    Copy-Item -LiteralPath $src -Destination (Join-Path $pcDeltaStage $f) -Force
 }
 
 Get-ChildItem -Path (Join-Path $pcDir "server") -Filter "*.py" -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stageServer $_.Name) -Force
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $deltaServer $_.Name) -Force
 }
 
 Get-ChildItem -Path (Join-Path $pcDir "ui") -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stageUi $_.Name) -Force
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $deltaUi $_.Name) -Force
 }
 
 Copy-Item -LiteralPath $apkSource -Destination (Join-Path $stageDir "VeloDeck.apk") -Force
@@ -136,12 +126,8 @@ Notlar:
 
 Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 Copy-Item -LiteralPath $zipPath -Destination $verZipPath -Force
-Compress-Archive -Path (Join-Path $pcDeltaStage "*") -DestinationPath $pcDeltaZip -CompressionLevel Optimal -Force
-Remove-Item -LiteralPath $pcDeltaStage -Recurse -Force
 
 $zipInfo = Get-Item -LiteralPath $zipPath
 $sizeMb = [Math]::Round($zipInfo.Length / 1MB, 2)
-$deltaKb = [Math]::Round((Get-Item -LiteralPath $pcDeltaZip).Length / 1KB, 1)
 Write-Host "[OK] Paylasilabilir paket hazir: $verZipPath ($sizeMb MB)" -ForegroundColor Green
-Write-Host "[OK] PC Delta guncelleme paketi: $pcDeltaZip ($deltaKb KB)" -ForegroundColor Green
 Write-Host "[OK] Tekil APK: $outApkPath" -ForegroundColor Green

@@ -1349,6 +1349,116 @@ def test_updater_semver_and_zip_traversal_guard(tmp_path) -> None:
     assert (tmp_path / "server" / "version.py").read_text(encoding="utf-8").startswith("APP_VERSION")
     assert (tmp_path / "ui" / "index.html").read_text(encoding="utf-8") == "<html></html>"
 
+    # Full Paket.zip extracts pc/* while skipping root APK/launcher files and rejecting evil paths
+    paket_dir = tmp_path / "paket_target"
+    paket_buf = io.BytesIO()
+    with zipfile.ZipFile(paket_buf, "w") as zf:
+        zf.writestr("VeloDeck.apk", "APK-BINARY")
+        zf.writestr("VeloDeck_Kur.bat", "@echo off")
+        zf.writestr("VeloDeck_Baslat.bat", "@echo off")
+        zf.writestr("OKU_BENI.txt", "readme")
+        zf.writestr("pc/server/version.py", 'APP_VERSION = "1.3.0"\n')
+        zf.writestr("pc/ui/app.js", "console.log('ok');")
+        zf.writestr("pc/start_velodeck.bat", "@echo off")
+    ok_paket, _ = apply_pc_update_archive(paket_buf.getvalue(), paket_dir)
+    assert ok_paket is True
+    assert (paket_dir / "server" / "version.py").read_text(encoding="utf-8") == 'APP_VERSION = "1.3.0"\n'
+    assert (paket_dir / "ui" / "app.js").read_text(encoding="utf-8") == "console.log('ok');"
+    assert not (paket_dir / "VeloDeck.apk").exists()
+
+    # Unknown nested executable inside pc/ is still rejected
+    bad_nested_buf = io.BytesIO()
+    with zipfile.ZipFile(bad_nested_buf, "w") as zf:
+        zf.writestr("pc/evil.exe", "MZ")
+    ok_bad_nested, _ = apply_pc_update_archive(bad_nested_buf.getvalue(), paket_dir)
+    assert ok_bad_nested is False
+
+
+def test_camera_engine_lazy_preview_and_dropped_frame_counter(monkeypatch) -> None:
+    import io
+    import threading
+    import time
+    import types
+    from PIL import Image
+    from server import camera_engine as cam_mod
+
+    sent_shapes: list[tuple[int, int]] = []
+    block_send = threading.Event()
+    in_send = threading.Event()
+
+    class _FakeCam:
+        def __init__(self, width, height, fps, fmt=None, backend=None):
+            self.width = width
+            self.height = height
+
+        def send(self, frame):
+            sent_shapes.append(frame.shape[:2])
+            if not in_send.is_set():
+                in_send.set()
+                block_send.wait(timeout=1.5)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        cam_mod,
+        "pyvirtualcam",
+        types.SimpleNamespace(Camera=_FakeCam, PixelFormat=types.SimpleNamespace(RGB="RGB")),
+    )
+    buf = io.BytesIO()
+    Image.new("RGB", (960, 540), color=(40, 120, 200)).save(buf, format="JPEG", quality=85)
+    raw_jpg = buf.getvalue()
+
+    eng = cam_mod.CameraEngine()
+    try:
+        eng.push_jpeg(raw_jpg)
+        assert in_send.wait(timeout=1.5)
+        # While worker is blocked inside send(), pushing twice overwrites _latest_jpeg once
+        eng.push_jpeg(raw_jpg)
+        eng.push_jpeg(raw_jpg)
+        assert eng.get_stats()["dropped_frames"] >= 1
+        block_send.set()
+        assert sent_shapes
+        preview = eng.get_preview_jpeg()
+        assert preview is not None
+        preview_img = Image.open(io.BytesIO(preview))
+        assert preview_img.width <= 480
+    finally:
+        block_send.set()
+        eng.stop()
+
+
+def test_stepped_3_pedal_mode_and_custom_pad_mode() -> None:
+    from server.custom_presets import VALID_PEDAL_MODES, sanitize_race_profile_fields
+    from server.protocol import VALID_MODES
+
+    assert "stepped_3" in VALID_PEDAL_MODES
+    assert "custom_pad" in VALID_MODES
+    prof = sanitize_race_profile_fields({"pedal_mode": "stepped_3", "sensitivity": 1.1})
+    assert prof["pedal_mode"] == "stepped_3"
+
+    rt = VeloDeckRuntime(SessionState(pin="556677", token="tok-cp"))
+    stub = _StubGamepadEngine()
+    rt.gamepad = stub
+    app = create_app(rt)
+    client = TestClient(app)
+    try:
+        with client.websocket_connect("/ws/control") as ctrl:
+            ctrl.send_json({"type": "auth", "pin": "556677", "device": "Phone", "transport": "wifi"})
+            ctrl.receive_json()
+            ctrl.send_json({"type": "mode", "mode": "custom_pad"})
+            ctrl.send_json({"type": "ping", "ts": 10})
+            ctrl.receive_json()
+            assert rt.state.active_mode == "custom_pad"
+            resets_before = stub.reset_count
+            ctrl.send_json({"type": "mode", "mode": "home"})
+            ctrl.send_json({"type": "ping", "ts": 11})
+            ctrl.receive_json()
+            assert rt.state.active_mode == "home"
+            assert stub.reset_count > resets_before
+    finally:
+        rt.shutdown()
+
 
 def test_shutdown_timer_allowlist_and_telemetry_endpoint() -> None:
     from server.input_engine import schedule_shutdown_timer

@@ -165,6 +165,7 @@
     home: "Ana Ekran",
     race: "Direksiyon",
     gamepad: "Gamepad",
+    custom_pad: "Özel Kontrolcü",
     touchpad: "Touchpad",
     camera: "Sanal Kamera",
     screen: "Uzak Ekran",

@@ -82,6 +82,7 @@ class CameraStats:
     fps: float = 0.0
     target_fps: int = 30
     frames_pushed: int = 0
+    dropped_frames: int = 0
     kbps: float = 0.0
     backend_available: bool = pyvirtualcam is not None
     error: str = ""
@@ -94,7 +95,9 @@ class CameraEngine:
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._latest_jpeg: bytes | None = None
+        self._latest_rgb: np.ndarray | None = None
         self._latest_preview_jpeg: bytes | None = None
+        self._last_preview_ts: float = 0.0
         self._running = False
         self._worker: threading.Thread | None = None
         self._cam = None
@@ -105,6 +108,8 @@ class CameraEngine:
         self._fps_window_start = time.monotonic()
         self._fps_window_frames = 0
         self._fps_window_bytes = 0
+        self._stats.dropped_frames = 0
+        self._last_preview_ts = 0.0
 
     def _start_locked(self, width: int = 1280, height: int = 720, fps: int = 30) -> None:
         self._stats.target_fps = max(15, min(60, int(fps)))
@@ -118,6 +123,8 @@ class CameraEngine:
         self._fps_window_start = time.monotonic()
         self._fps_window_frames = 0
         self._fps_window_bytes = 0
+        self._stats.dropped_frames = 0
+        self._last_preview_ts = 0.0
         self._worker = threading.Thread(target=self._run_loop, name="VeloDeckCam", daemon=True)
         self._worker.start()
 
@@ -129,6 +136,9 @@ class CameraEngine:
         with self._lock:
             self._running = False
             self._latest_jpeg = None
+            self._latest_rgb = None
+            self._latest_preview_jpeg = None
+            self._last_preview_ts = 0.0
             self._stats.active = False
             self._stats.fps = 0.0
             self._stats.kbps = 0.0
@@ -146,6 +156,8 @@ class CameraEngine:
         with self._lock:
             if not self._running:
                 self._start_locked()
+            if self._latest_jpeg is not None:
+                self._stats.dropped_frames += 1
             self._latest_jpeg = jpeg_bytes
             self._fps_window_bytes += len(jpeg_bytes)
             self._cond.notify()
@@ -207,7 +219,9 @@ class CameraEngine:
 
                 try:
                     rot_q, mirror, crop169, jpeg_body = unpack_camera_frame(jpeg)
-                    img = Image.open(io.BytesIO(jpeg_body)).convert("RGB")
+                    img = Image.open(io.BytesIO(jpeg_body))
+                    if img.mode != "RGB":
+                        img = img.convert("RGB")
                     frame = transform_camera_frame(
                         np.asarray(img, dtype=np.uint8),
                         rot_q,
@@ -215,14 +229,10 @@ class CameraEngine:
                         crop_16_9=crop169,
                     )
                     height, width = frame.shape[:2]
-                    if rot_q or mirror or crop169:
-                        pbuf = io.BytesIO()
-                        Image.fromarray(frame).save(pbuf, format="JPEG", quality=75)
-                        preview_bytes = pbuf.getvalue()
-                    else:
-                        preview_bytes = jpeg_body
                     with self._lock:
-                        self._latest_preview_jpeg = preview_bytes
+                        self._latest_rgb = frame
+                        if not (rot_q or mirror or crop169):
+                            self._latest_preview_jpeg = jpeg_body
                 except Exception:
                     continue
 
@@ -256,8 +266,30 @@ class CameraEngine:
                 self._close_cam()
 
     def get_preview_jpeg(self) -> bytes | None:
+        now = time.monotonic()
         with self._lock:
-            return self._latest_preview_jpeg
+            rgb = self._latest_rgb
+            cached = self._latest_preview_jpeg
+            if rgb is None:
+                return cached
+            if cached is not None and (now - self._last_preview_ts) < 0.18:
+                return cached
+
+        # Encode downscaled preview lazily outside lock only when PC UI requests it
+        try:
+            img = Image.fromarray(rgb)
+            if img.width > 480:
+                img.thumbnail((480, 270), Image.Resampling.BILINEAR)
+            pbuf = io.BytesIO()
+            img.save(pbuf, format="JPEG", quality=70)
+            preview_bytes = pbuf.getvalue()
+        except Exception:
+            return cached
+
+        with self._lock:
+            self._latest_preview_jpeg = preview_bytes
+            self._last_preview_ts = now
+            return preview_bytes
 
     def get_stats(self) -> dict[str, object]:
         with self._lock:
@@ -268,6 +300,7 @@ class CameraEngine:
                 "fps": self._stats.fps,
                 "target_fps": self._stats.target_fps,
                 "frames_pushed": self._stats.frames_pushed,
+                "dropped_frames": self._stats.dropped_frames,
                 "kbps": self._stats.kbps,
                 "backend_available": self._stats.backend_available,
                 "error": self._stats.error,

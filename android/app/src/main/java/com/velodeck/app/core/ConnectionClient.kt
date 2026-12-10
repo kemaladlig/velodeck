@@ -362,6 +362,21 @@ class ConnectionClient(context: Context) {
         persistSavedHosts(list)
     }
 
+    fun loadCustomControllerLayoutsJson(): String? =
+        prefs.getString("custom_pad_layouts_json", null)
+
+    fun saveCustomControllerLayoutsJson(rawJson: String) {
+        prefs.edit().putString("custom_pad_layouts_json", rawJson).apply()
+    }
+
+    fun loadActiveCustomLayoutId(): String =
+        prefs.getString("custom_pad_active_id", CustomControllerPresets.forzaSliderWheel.id)
+            ?: CustomControllerPresets.forzaSliderWheel.id
+
+    fun saveActiveCustomLayoutId(id: String) {
+        prefs.edit().putString("custom_pad_active_id", id).apply()
+    }
+
     fun loadTouchpadConfig(): TouchpadConfig = TouchpadConfig(
         mouseSens = prefs.getFloat("tp_mouse_sens", 1.1f).coerceIn(0.4f, 3.0f),
         scrollSens = prefs.getFloat("tp_scroll_sens", 1.0f).coerceIn(0.3f, 3.0f),
@@ -1532,13 +1547,22 @@ class ConnectionClient(context: Context) {
         cameraWs.set(ws)
     }
 
-    fun sendCameraFrame(jpegBytes: ByteArray): Boolean {
+    fun cameraQueueSizeBytes(): Long = cameraWs.get()?.queueSize() ?: 0L
+
+    fun sendCameraFrame(
+        buffer: ByteArray,
+        length: Int,
+        maxQueueBytes: Long = 280L * 1024L
+    ): Boolean {
         val ws = cameraWs.get() ?: return false
-        if (ws.queueSize() > 512 * 1024) {
+        if (ws.queueSize() > maxQueueBytes) {
             return false // Backpressure guard so latency never accumulates
         }
-        return ws.send(ByteString.of(*jpegBytes))
+        return ws.send(buffer.toByteString(0, length))
     }
+
+    fun sendCameraFrame(jpegBytes: ByteArray): Boolean =
+        sendCameraFrame(jpegBytes, jpegBytes.size)
 
     fun stopCameraStream() {
         cameraWs.getAndSet(null)?.close(1000, "Camera stopped")

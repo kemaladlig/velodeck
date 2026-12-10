@@ -28,7 +28,14 @@ ALLOWED_TOP_FILES = frozenset({
     "requirements.txt",
 })
 
-MAX_UPDATE_BYTES = 25 * 1024 * 1024
+BUNDLE_IGNORED_FILES = frozenset({
+    "velodeck.apk",
+    "velodeck_kur.bat",
+    "velodeck_baslat.bat",
+    "oku_beni.txt",
+})
+
+MAX_UPDATE_BYTES = 60 * 1024 * 1024
 
 
 def parse_semver(tag: str) -> tuple[int, int, int]:
@@ -92,7 +99,8 @@ def check_latest_release(
 
     tag = str(data.get("tag_name") or current_version).lstrip("vV")
     assets = data.get("assets") if isinstance(data.get("assets"), list) else []
-    pc_url = ""
+    paket_url = ""
+    delta_url = ""
     apk_url = ""
     for asset in assets:
         if not isinstance(asset, dict):
@@ -100,10 +108,14 @@ def check_latest_release(
         name = str(asset.get("name") or "")
         url = str(asset.get("browser_download_url") or "")
         low = name.lower()
-        if low.startswith("velodeck-pc-update-") and low.endswith(".zip") and _is_allowed_https_url(url):
-            pc_url = url
+        if ((low.startswith("velodeck-") and low.endswith("-paket.zip")) or low == "velodeck-paket.zip") and _is_allowed_https_url(url):
+            paket_url = url
+        elif low.startswith("velodeck-pc-update-") and low.endswith(".zip") and _is_allowed_https_url(url):
+            delta_url = url
         elif low.endswith(".apk") and _is_allowed_https_url(url):
             apk_url = url
+
+    pc_url = paket_url or delta_url
 
     return {
         "ok": True,
@@ -150,6 +162,12 @@ def apply_pc_update_archive(archive_bytes: bytes, pc_dir: Path) -> tuple[bool, s
     with zf:
         for info in zf.infolist():
             if info.is_dir():
+                continue
+            raw_norm = info.filename.replace("\\", "/")
+            raw_posix = PurePosixPath(raw_norm)
+            if raw_norm.startswith("/") or ":" in raw_norm or ".." in raw_posix.parts:
+                return False, f"Güvensiz veya izin verilmeyen arşiv yolu: {info.filename}"
+            if len(raw_posix.parts) == 1 and raw_norm.lower() in BUNDLE_IGNORED_FILES:
                 continue
             rel = _safe_rel_member(info.filename)
             if rel is None:

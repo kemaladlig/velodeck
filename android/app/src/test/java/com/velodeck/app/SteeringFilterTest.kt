@@ -112,6 +112,12 @@ class SteeringFilterTest {
         val botDown = SteeringMath.mapPedalTouch(300f, h, PedalMode.ANALOG_DOWN)
         assertTrue(topDown in 0.06f..0.15f)
         assertEquals(1f, botDown, 1e-5f)
+
+        // STEPPED_3: locked bands 25% / 50% / 100%
+        assertEquals(PedalMode.STEPPED_3, PedalMode.fromWire("stepped_3"))
+        assertEquals(1.00f, SteeringMath.mapPedalTouch(50f, h, PedalMode.STEPPED_3), 1e-5f)
+        assertEquals(0.50f, SteeringMath.mapPedalTouch(200f, h, PedalMode.STEPPED_3), 1e-5f)
+        assertEquals(0.25f, SteeringMath.mapPedalTouch(350f, h, PedalMode.STEPPED_3), 1e-5f)
     }
 
     @Test

@@ -596,6 +596,7 @@ private fun AutoLaunchModeCard(
         DeckMode.HOME to "Ana Ekran",
         DeckMode.RACE to "Direksiyon",
         DeckMode.GAMEPAD to "Gamepad",
+        DeckMode.CUSTOM_PAD to "Özel Kontrolcü",
         DeckMode.TOUCHPAD to "Touchpad"
     )
     VeloGlassCard(cornerRadius = 14.dp) {

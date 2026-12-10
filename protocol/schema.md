@@ -81,8 +81,8 @@ Client -> Server: `{"type": "ping", "ts": 1733610000123}`
 Server -> Client: `{"type": "pong", "ts": 1733610000123}`
 
 ### Mode Switching
-- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "touchpad" | "camera" | "screen" | "files" | "macros" | "monitor"}`
-- Switching away from `race` or `gamepad` immediately resets virtual Xbox 360 / vJoy axes/buttons to neutral.
+- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "custom_pad" | "touchpad" | "camera" | "screen" | "files" | "macros" | "monitor"}`
+- Switching away from `race`, `gamepad`, or `custom_pad` immediately resets virtual Xbox 360 / vJoy axes/buttons to neutral.
 
 ### Compact Binary Packets (Little-Endian, 100 Hz Zero-GC Streaming)
 
@@ -133,7 +133,7 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Mouse Click: `{"type":"mouse_click","button":"left"|"right"|"middle","action":"click"|"down"|"up"}`
 - Mouse Scroll: `{"type":"mouse_scroll","dx":0.0,"dy":-1.5}`
 - Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false}`
-- Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up","layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
+- Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up"|"analog_down"|"stepped_3"|"digital","layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
 - Custom Race Presets Sync (bidirectional Client <-> Server): `{"type":"custom_race_presets","mode":"replace"|"merge","presets":[{"id":"user_a1b2c3d4","name":"Forza GT3",...}]}`
 - Keyboard Unicode Text: `{"type":"key_text","text":"merhaba"}`
 - Keyboard Key Action: `{"type":"key_action","key":"up"|"down"|"left"|"right"|"tab"|"delete"|"enter"|"backspace"|"escape"|"home"|"end"|"f5"|"f11"|"ctrl"|"alt"|"shift"|"win","action":"tap"|"down"|"up"}`

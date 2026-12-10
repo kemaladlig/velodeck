@@ -887,6 +887,7 @@ private fun AnalogPedalStrip(
                 awaitEachGesture {
                     var wasMax = false
                     var firedInitial = false
+                    var lastSteppedVal = -1f
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
@@ -902,11 +903,18 @@ private fun AnalogPedalStrip(
                         }
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val normalized = SteeringMath.mapPedalTouch(ptr.position.y, h, pedalMode)
-                        if (normalized >= 0.99f && !wasMax) {
-                            wasMax = true
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        } else if (normalized < 0.94f) {
-                            wasMax = false
+                        if (pedalMode == PedalMode.STEPPED_3) {
+                            if (lastSteppedVal >= 0f && normalized != lastSteppedVal) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            lastSteppedVal = normalized
+                        } else {
+                            if (normalized >= 0.99f && !wasMax) {
+                                wasMax = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (normalized < 0.94f) {
+                                wasMax = false
+                            }
                         }
                         valueState.floatValue = normalized
                     }
@@ -918,7 +926,7 @@ private fun AnalogPedalStrip(
             val fillHeight = size.height * v
             if (fillHeight > 1f) {
                 when (pedalMode) {
-                    PedalMode.ANALOG_UP -> {
+                    PedalMode.ANALOG_UP, PedalMode.STEPPED_3 -> {
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(accent.copy(alpha = 0.78f), accent.copy(alpha = 0.28f))
@@ -939,7 +947,22 @@ private fun AnalogPedalStrip(
                 }
             }
 
-            if (pedalMode == PedalMode.ANALOG_UP) {
+            if (pedalMode == PedalMode.STEPPED_3) {
+                val topBandY = size.height / 3f
+                val midBandY = size.height * 2f / 3f
+                drawLine(
+                    color = Color(0x45FFFFFF),
+                    start = Offset(10.dp.toPx(), topBandY),
+                    end = Offset(size.width - 10.dp.toPx(), topBandY),
+                    strokeWidth = 1.4.dp.toPx()
+                )
+                drawLine(
+                    color = Color(0x45FFFFFF),
+                    start = Offset(10.dp.toPx(), midBandY),
+                    end = Offset(size.width - 10.dp.toPx(), midBandY),
+                    strokeWidth = 1.4.dp.toPx()
+                )
+            } else if (pedalMode == PedalMode.ANALOG_UP) {
                 val fullY = size.height * 0.18f
                 val halfY = size.height * 0.59f
                 drawLine(
@@ -971,6 +994,28 @@ private fun AnalogPedalStrip(
             )
         }
 
+        if (pedalMode == PedalMode.STEPPED_3) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                listOf(100, 50, 25).forEach { bandPct ->
+                    val bandActive = pct == bandPct
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        Text(
+                            text = "%$bandPct",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (bandActive) VeloColors.TextPrimary else VeloColors.TextSecondary.copy(alpha = 0.65f)
+                        )
+                    }
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -990,6 +1035,7 @@ private fun AnalogPedalStrip(
             Text(
                 text = when (pedalMode) {
                     PedalMode.DIGITAL -> "TAM"
+                    PedalMode.STEPPED_3 -> "KADEMELİ"
                     PedalMode.ANALOG_UP -> "▲ $subLabel"
                     PedalMode.ANALOG_DOWN -> "▼ $subLabel"
                 },

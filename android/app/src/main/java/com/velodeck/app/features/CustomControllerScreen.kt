@@ -1,0 +1,1800 @@
+package com.velodeck.app.features
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.ControllerOutputMode
+import com.velodeck.app.core.CustomControllerLayout
+import com.velodeck.app.core.CustomControllerMath
+import com.velodeck.app.core.CustomControllerPresets
+import com.velodeck.app.core.CustomWidget
+import com.velodeck.app.core.CustomWidgetType
+import com.velodeck.app.core.PedalMode
+import com.velodeck.app.core.Protocol
+import com.velodeck.app.core.SliderBehavior
+import com.velodeck.app.core.SteeringMath
+import com.velodeck.app.core.WidgetAccent
+import com.velodeck.app.core.WidgetBinding
+import com.velodeck.app.core.WidgetOutput
+import com.velodeck.app.core.WidgetShape
+import com.velodeck.app.core.XInputButtons
+import com.velodeck.app.core.ZoneMode
+import com.velodeck.app.ui.components.VeloActionToast
+import com.velodeck.app.ui.theme.VeloColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private fun accentColor(accent: WidgetAccent): Color = when (accent) {
+    WidgetAccent.CYAN -> VeloColors.Cyan
+    WidgetAccent.EMERALD -> VeloColors.Emerald
+    WidgetAccent.AMBER -> VeloColors.Amber
+    WidgetAccent.CRIMSON -> VeloColors.Crimson
+    WidgetAccent.VIOLET -> VeloColors.Violet
+    WidgetAccent.NEUTRAL -> VeloColors.TextSecondary
+}
+
+private fun composeShape(shape: WidgetShape): Shape = when (shape) {
+    WidgetShape.ROUND -> CircleShape
+    WidgetShape.PILL -> RoundedCornerShape(999.dp)
+    WidgetShape.RECT -> RoundedCornerShape(16.dp)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomControllerScreen(
+    client: ConnectionClient,
+    onBack: () -> Unit
+) {
+    val pingMs by client.pingMs.collectAsStateWithLifecycle()
+    val haptic = LocalHapticFeedback.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+
+    var layouts by remember {
+        mutableStateOf(CustomControllerMath.decodeLayouts(client.loadCustomControllerLayoutsJson()))
+    }
+    var activeLayoutId by remember { mutableStateOf(client.loadActiveCustomLayoutId()) }
+    val activeLayout = layouts.firstOrNull { it.id == activeLayoutId } ?: layouts.first()
+
+    LaunchedEffect(activeLayout.id) {
+        if (activeLayoutId != activeLayout.id) {
+            activeLayoutId = activeLayout.id
+            client.saveActiveCustomLayoutId(activeLayout.id)
+        }
+    }
+
+    var editMode by remember { mutableStateOf(false) }
+    var selectedWidgetId by remember { mutableStateOf<String?>(null) }
+    var showAddPalette by remember { mutableStateOf(false) }
+    var showLayoutManager by remember { mutableStateOf(false) }
+    var showInspector by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
+    var importText by remember { mutableStateOf("") }
+    var toastMsg by remember { mutableStateOf<String?>(null) }
+    var backPressTs by remember { mutableLongStateOf(0L) }
+    var backGuardVisible by remember { mutableStateOf(false) }
+    var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
+
+    val outputs = remember { mutableStateMapOf<String, WidgetOutput>() }
+
+    fun persistLayouts(updated: List<CustomControllerLayout>, selectId: String? = null) {
+        val clean = updated.map { CustomControllerMath.sanitizeLayout(it) }
+            .ifEmpty { CustomControllerPresets.all }
+        layouts = clean
+        client.saveCustomControllerLayoutsJson(CustomControllerMath.encodeLayouts(clean))
+        if (selectId != null) {
+            activeLayoutId = selectId
+            client.saveActiveCustomLayoutId(selectId)
+        }
+    }
+
+    fun updateActiveLayout(transform: (CustomControllerLayout) -> CustomControllerLayout) {
+        val nextLayout = CustomControllerMath.sanitizeLayout(transform(activeLayout))
+        val replaced = layouts.map { if (it.id == activeLayout.id) nextLayout else it }
+        persistLayouts(replaced, nextLayout.id)
+    }
+
+    fun clearAllOutputsAndNeutral() {
+        outputs.clear()
+        client.sendBinaryControl(Protocol.packRace(0f, 0f, 0f, 0))
+        client.sendBinaryControl(Protocol.packGamepad(0f, 0f, 0f, 0f, 0f, 0f, 0))
+    }
+
+    LaunchedEffect(toastMsg) {
+        if (toastMsg != null) {
+            delay(1700)
+            toastMsg = null
+        }
+    }
+
+    BackHandler {
+        if (showInspector) {
+            showInspector = false
+            return@BackHandler
+        }
+        if (editMode) {
+            editMode = false
+            selectedWidgetId = null
+            return@BackHandler
+        }
+        val now = System.currentTimeMillis()
+        if (now - backPressTs < 1500L) {
+            clearAllOutputsAndNeutral()
+            onBack()
+        } else {
+            backPressTs = now
+            backGuardVisible = true
+        }
+    }
+
+    LaunchedEffect(backPressTs) {
+        if (backPressTs > 0L) {
+            delay(1500L)
+            backGuardVisible = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            clearAllOutputsAndNeutral()
+        }
+    }
+
+    // Reset outputs cleanly when entering or leaving Edit Mode or switching layouts
+    LaunchedEffect(editMode, activeLayout.id, activeLayout.outputMode) {
+        clearAllOutputsAndNeutral()
+        if (!editMode) {
+            selectedWidgetId = null
+            showInspector = false
+        }
+    }
+
+    // 60 Hz continuous binary control transmission during Play Mode
+    val latestLayoutState = rememberUpdatedState(activeLayout)
+    LaunchedEffect(editMode, activeLayout.id, activeLayout.outputMode) {
+        if (editMode) return@LaunchedEffect
+        val raceBuf = ByteArray(9)
+        val padBuf = ByteArray(15)
+        while (isActive) {
+            val cur = latestLayoutState.value
+            if (cur.outputMode == ControllerOutputMode.RACE) {
+                val frame = CustomControllerMath.aggregateRace(cur.widgets, outputs)
+                Protocol.packRace(frame.steer, frame.throttle, frame.brake, frame.buttons, raceBuf)
+                client.sendBinaryControl(raceBuf, 9)
+            } else {
+                val frame = CustomControllerMath.aggregateGamepad(cur.widgets, outputs)
+                Protocol.packGamepad(
+                    lx = frame.lx,
+                    ly = frame.ly,
+                    rx = frame.rx,
+                    ry = frame.ry,
+                    lt = frame.lt,
+                    rt = frame.rt,
+                    buttons = frame.buttons,
+                    out = padBuf
+                )
+                client.sendBinaryControl(padBuf, 15)
+            }
+            delay(16)
+        }
+    }
+
+    val selectedWidget = activeLayout.widgets.firstOrNull { it.id == selectedWidgetId }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VeloColors.Canvas)
+    ) {
+        // Compact Studio / HUD Top Bar
+        Surface(
+            color = VeloColors.Surface,
+            border = BorderStroke(1.dp, VeloColors.BorderStrong),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            clearAllOutputsAndNeutral()
+                            onBack()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Geri",
+                            tint = VeloColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = { showLayoutManager = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.Elevated,
+                        border = BorderStroke(1.dp, VeloColors.BorderStrong)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = VeloColors.Violet,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = activeLayout.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (activeLayout.outputMode == ControllerOutputMode.RACE) "WHEEL" else "XBOX",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (activeLayout.outputMode == ControllerOutputMode.RACE) VeloColors.Cyan else VeloColors.Emerald
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (editMode) {
+                        Surface(
+                            onClick = { showAddPalette = true },
+                            shape = RoundedCornerShape(999.dp),
+                            color = VeloColors.EmeraldMuted,
+                            border = BorderStroke(1.dp, VeloColors.Emerald)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = VeloColors.Emerald, modifier = Modifier.size(15.dp))
+                                Text("Ekle", style = MaterialTheme.typography.labelLarge, color = VeloColors.Emerald)
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                updateActiveLayout { it.copy(gridSnap = !it.gridSnap) }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (activeLayout.gridSnap) VeloColors.CyanMuted else VeloColors.Elevated,
+                            border = BorderStroke(1.dp, if (activeLayout.gridSnap) VeloColors.Cyan else VeloColors.BorderStrong)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.GridOn,
+                                    contentDescription = "Izgara",
+                                    tint = if (activeLayout.gridSnap) VeloColors.Cyan else VeloColors.TextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    "Izgara",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (activeLayout.gridSnap) VeloColors.Cyan else VeloColors.TextSecondary
+                                )
+                            }
+                        }
+
+                        if (selectedWidget != null) {
+                            Surface(
+                                onClick = { showInspector = true },
+                                shape = RoundedCornerShape(999.dp),
+                                color = VeloColors.AmberMuted,
+                                border = BorderStroke(1.dp, VeloColors.Amber)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Settings, contentDescription = null, tint = VeloColors.Amber, modifier = Modifier.size(14.dp))
+                                    Text("Özellikler", style = MaterialTheme.typography.bodySmall, color = VeloColors.Amber, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    val copyId = "w_${System.currentTimeMillis()}"
+                                    val copyWidget = CustomControllerMath.clampWidget(
+                                        selectedWidget.copy(
+                                            id = copyId,
+                                            x = (selectedWidget.x + 0.04f).coerceAtMost(0.92f),
+                                            y = (selectedWidget.y + 0.04f).coerceAtMost(0.92f)
+                                        ),
+                                        gridSnap = activeLayout.gridSnap
+                                    )
+                                    updateActiveLayout { it.copy(widgets = it.widgets + copyWidget) }
+                                    selectedWidgetId = copyId
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopyala", tint = VeloColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    val delId = selectedWidget.id
+                                    updateActiveLayout { l -> l.copy(widgets = l.widgets.filterNot { it.id == delId }) }
+                                    selectedWidgetId = null
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = VeloColors.Crimson, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "$pingMs ms",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.Emerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Surface(
+                        onClick = {
+                            editMode = !editMode
+                            if (editMode && selectedWidgetId == null && activeLayout.widgets.isNotEmpty()) {
+                                selectedWidgetId = activeLayout.widgets.first().id
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (editMode) VeloColors.Emerald else VeloColors.VioletMuted,
+                        border = BorderStroke(1.dp, if (editMode) VeloColors.Emerald else VeloColors.Violet)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (editMode) Icons.Rounded.PlayArrow else Icons.Rounded.Edit,
+                                contentDescription = null,
+                                tint = if (editMode) VeloColors.Canvas else VeloColors.Violet,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (editMode) "Oyna" else "Düzenle",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (editMode) VeloColors.Canvas else VeloColors.Violet
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main Interactive Controller / Studio Canvas
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(editMode) {
+                    if (editMode) {
+                        detectTapGestures { selectedWidgetId = null }
+                    }
+                }
+        ) {
+            if (editMode && activeLayout.gridSnap) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stepX = size.width / 10f
+                    val stepY = size.height / 10f
+                    for (i in 1..9) {
+                        val color = if (i == 5) Color(0x2838BDF8) else Color(0x14FFFFFF)
+                        val stroke = if (i == 5) 1.3.dp.toPx() else 0.8.dp.toPx()
+                        drawLine(color, Offset(stepX * i, 0f), Offset(stepX * i, size.height), stroke)
+                        drawLine(color, Offset(0f, stepY * i), Offset(size.width, stepY * i), stroke)
+                    }
+                }
+            }
+
+            if (activeLayout.widgets.isEmpty()) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Tuval boş", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Üstten 'Düzenle' -> '+ Ekle' ile buton, kaydırak, alan veya pedal ekle.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.TextSecondary
+                    )
+                }
+            }
+
+            val density = LocalDensity.current
+            val cw = canvasSize.width.toFloat().coerceAtLeast(1f)
+            val ch = canvasSize.height.toFloat().coerceAtLeast(1f)
+
+            activeLayout.widgets.forEach { widget ->
+                key(widget.id) {
+                    val curWidget by rememberUpdatedState(widget)
+                    val curGridSnap by rememberUpdatedState(activeLayout.gridSnap)
+                    val isSelected = editMode && selectedWidgetId == widget.id
+
+                    val pxX = (widget.x * cw).roundToInt()
+                    val pxY = (widget.y * ch).roundToInt()
+                    val wDp = with(density) { (widget.w * cw).toDp() }
+                    val hDp = with(density) { (widget.h * ch).toDp() }
+
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(pxX, pxY) }
+                            .size(wDp, hDp)
+                            .then(
+                                if (editMode) {
+                                    Modifier
+                                        .pointerInput(widget.id, "tap_edit") {
+                                            detectTapGestures(
+                                                onTap = { selectedWidgetId = widget.id },
+                                                onDoubleTap = {
+                                                    selectedWidgetId = widget.id
+                                                    showInspector = true
+                                                }
+                                            )
+                                        }
+                                        .pointerInput(widget.id, "drag_edit", canvasSize) {
+                                            detectDragGestures(
+                                                onDragStart = { selectedWidgetId = widget.id },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    val w = curWidget
+                                                    val dx = dragAmount.x / cw
+                                                    val dy = dragAmount.y / ch
+                                                    val moved = CustomControllerMath.clampWidget(
+                                                        w.copy(x = w.x + dx, y = w.y + dy),
+                                                        gridSnap = false
+                                                    )
+                                                    updateActiveLayout { l ->
+                                                        l.copy(widgets = l.widgets.map { if (it.id == moved.id) moved else it })
+                                                    }
+                                                },
+                                                onDragEnd = {
+                                                    if (curGridSnap) {
+                                                        val w = curWidget
+                                                        val snapped = CustomControllerMath.clampWidget(w, gridSnap = true)
+                                                        updateActiveLayout { l ->
+                                                            l.copy(widgets = l.widgets.map { if (it.id == snapped.id) snapped else it })
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    ) {
+                        RenderCustomWidget(
+                            widget = widget,
+                            editMode = editMode,
+                            selected = isSelected,
+                            output = outputs[widget.id] ?: WidgetOutput(),
+                            onOutputChange = { next -> outputs[widget.id] = next },
+                            onHaptic = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        )
+
+                        if (isSelected) {
+                            // Drag handle in bottom-right corner to resize freely
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(topStart = 10.dp, bottomEnd = 10.dp))
+                                    .background(VeloColors.Cyan.copy(alpha = 0.92f))
+                                    .pointerInput(widget.id, "resize_edit", canvasSize) {
+                                        detectDragGestures(
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val w = curWidget
+                                                val dw = dragAmount.x / cw
+                                                val dh = dragAmount.y / ch
+                                                val resized = CustomControllerMath.clampWidget(
+                                                    w.copy(w = w.w + dw, h = w.h + dh),
+                                                    gridSnap = false
+                                                )
+                                                updateActiveLayout { l ->
+                                                    l.copy(widgets = l.widgets.map { if (it.id == resized.id) resized else it })
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                if (curGridSnap) {
+                                                    val w = curWidget
+                                                    val snapped = CustomControllerMath.clampWidget(w, gridSnap = true)
+                                                    updateActiveLayout { l ->
+                                                        l.copy(widgets = l.widgets.map { if (it.id == snapped.id) snapped else it })
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.size(14.dp)) {
+                                    drawLine(VeloColors.Canvas, Offset(size.width * 0.2f, size.height * 0.85f), Offset(size.width * 0.85f, size.height * 0.2f), 2.dp.toPx())
+                                    drawLine(VeloColors.Canvas, Offset(size.width * 0.55f, size.height * 0.85f), Offset(size.width * 0.85f, size.height * 0.55f), 2.dp.toPx())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (editMode && selectedWidget == null && activeLayout.widgets.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = VeloColors.Surface.copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                ) {
+                    Text(
+                        text = "Sürükle: Taşı • Dokun: Seç & Boyutlandır • Çift Dokun: Özellikler",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            VeloActionToast(
+                message = toastMsg,
+                accent = VeloColors.Cyan,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+            )
+
+            if (backGuardVisible) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = VeloColors.Canvas.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, VeloColors.Amber),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Text(
+                        text = "Çıkmak için tekrar geri yap",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.Amber
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddPalette) {
+        AlertDialog(
+            onDismissRequest = { showAddPalette = false },
+            containerColor = VeloColors.SurfaceTop,
+            title = { Text("Kontrol Elemanı Ekle", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CustomWidgetType.entries.forEach { wType ->
+                        Surface(
+                            onClick = {
+                                val newId = "w_${System.currentTimeMillis()}"
+                                val defaultBinding = WidgetBinding.allowedFor(wType).first()
+                                val created = when (wType) {
+                                    CustomWidgetType.BUTTON -> CustomWidget(
+                                        id = newId, type = wType, binding = defaultBinding,
+                                        label = defaultBinding.label, x = 0.42f, y = 0.38f, w = 0.14f, h = 0.22f,
+                                        shape = WidgetShape.RECT, accent = WidgetAccent.CYAN
+                                    )
+                                    CustomWidgetType.SLIDER -> CustomWidget(
+                                        id = newId, type = wType, binding = WidgetBinding.STEER,
+                                        label = "KAYDIRAK", x = 0.25f, y = 0.36f, w = 0.42f, h = 0.26f,
+                                        shape = WidgetShape.PILL, accent = WidgetAccent.CYAN, horizontal = true
+                                    )
+                                    CustomWidgetType.TOUCH_ZONE -> CustomWidget(
+                                        id = newId, type = wType, binding = WidgetBinding.STEER,
+                                        label = "DOKUNMATİK ALAN", x = 0.24f, y = 0.20f, w = 0.36f, h = 0.56f,
+                                        shape = WidgetShape.RECT, accent = WidgetAccent.VIOLET
+                                    )
+                                    CustomWidgetType.PEDAL -> CustomWidget(
+                                        id = newId, type = wType, binding = WidgetBinding.THROTTLE,
+                                        label = "GAZ", x = 0.44f, y = 0.12f, w = 0.13f, h = 0.72f,
+                                        shape = WidgetShape.RECT, accent = WidgetAccent.EMERALD,
+                                        pedalMode = PedalMode.STEPPED_3.wireName
+                                    )
+                                    CustomWidgetType.THUMBSTICK -> CustomWidget(
+                                        id = newId, type = wType, binding = WidgetBinding.LEFT_STICK,
+                                        label = "L", x = 0.36f, y = 0.26f, w = 0.22f, h = 0.48f,
+                                        shape = WidgetShape.ROUND, accent = WidgetAccent.CYAN
+                                    )
+                                    CustomWidgetType.DPAD -> CustomWidget(
+                                        id = newId, type = wType, binding = WidgetBinding.DPAD_CLUSTER,
+                                        label = "D-PAD", x = 0.38f, y = 0.28f, w = 0.18f, h = 0.42f,
+                                        shape = WidgetShape.RECT, accent = WidgetAccent.NEUTRAL
+                                    )
+                                }
+                                val clamped = CustomControllerMath.clampWidget(created, gridSnap = activeLayout.gridSnap)
+                                updateActiveLayout { it.copy(widgets = it.widgets + clamped) }
+                                selectedWidgetId = clamped.id
+                                showAddPalette = false
+                                showInspector = true
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = VeloColors.Elevated,
+                            border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(wType.label, style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
+                                Text(wType.description, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddPalette = false }) {
+                    Text("Kapat", color = VeloColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showInspector && selectedWidget != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val cur = selectedWidget
+        fun patchWidget(newWidget: CustomWidget) {
+            val clamped = CustomControllerMath.clampWidget(newWidget, gridSnap = activeLayout.gridSnap)
+            updateActiveLayout { l -> l.copy(widgets = l.widgets.map { if (it.id == clamped.id) clamped else it }) }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showInspector = false },
+            sheetState = sheetState,
+            containerColor = VeloColors.SurfaceTop
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${cur.type.label} Özellikleri", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { showInspector = false }) {
+                        Text("Tamam", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = cur.label,
+                    onValueChange = { patchWidget(cur.copy(label = it.take(24))) },
+                    label = { Text("Etiket") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Bağlı Çıkış (Tuş / Eksen)", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WidgetBinding.allowedFor(cur.type).forEach { b ->
+                        val active = cur.binding == b
+                        Surface(
+                            onClick = {
+                                val nextLabel = if (cur.label == cur.binding.label) b.label else cur.label
+                                patchWidget(cur.copy(binding = b, label = nextLabel))
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                            border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                        ) {
+                            Text(
+                                text = b.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Type-specific options
+                when (cur.type) {
+                    CustomWidgetType.BUTTON -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Kilitlemeli Mod (Toggle)", style = MaterialTheme.typography.bodyMedium)
+                                Text("Açıkken basılınca kilitli kalır, tekrar basınca bırakır", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                            }
+                            Switch(checked = cur.toggleMode, onCheckedChange = { patchWidget(cur.copy(toggleMode = it)) })
+                        }
+                    }
+                    CustomWidgetType.SLIDER -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Yatay Kaydırak", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = cur.horizontal, onCheckedChange = { patchWidget(cur.copy(horizontal = it)) })
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Bırakınca Merkezle / Sıfırla", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = cur.sliderBehavior == SliderBehavior.AUTO_CENTER,
+                                onCheckedChange = {
+                                    patchWidget(cur.copy(sliderBehavior = if (it) SliderBehavior.AUTO_CENTER else SliderBehavior.STICKY))
+                                }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Kademeli Kilitle (%25 / %50 / %100)", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = cur.stepped, onCheckedChange = { patchWidget(cur.copy(stepped = it)) })
+                        }
+                    }
+                    CustomWidgetType.TOUCH_ZONE -> {
+                        Text("Alan Davranışı", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            ZoneMode.entries.forEach { zm ->
+                                val active = cur.zoneMode == zm
+                                Surface(
+                                    onClick = { patchWidget(cur.copy(zoneMode = zm)) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                    border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                                ) {
+                                    Text(
+                                        text = zm.label,
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    CustomWidgetType.PEDAL -> {
+                        Text("Pedal Modu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PedalMode.entries.chunked(2).forEach { pair ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    pair.forEach { pm ->
+                                        val active = cur.pedalMode == pm.wireName
+                                        Surface(
+                                            onClick = { patchWidget(cur.copy(pedalMode = pm.wireName)) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                            border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                                        ) {
+                                            Text(
+                                                text = pm.shortLabel,
+                                                textAlign = TextAlign.Center,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                                modifier = Modifier.padding(vertical = 8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+
+                if (cur.type == CustomWidgetType.SLIDER || cur.type == CustomWidgetType.TOUCH_ZONE) {
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Hassasiyet", style = MaterialTheme.typography.bodySmall)
+                            Text(String.format(Locale.US, "%.2fx", cur.sensitivity), style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
+                        }
+                        Slider(
+                            value = cur.sensitivity,
+                            onValueChange = { patchWidget(cur.copy(sensitivity = it)) },
+                            valueRange = 0.5f..2.2f,
+                            colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
+                        )
+                    }
+                    Column {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Merkez Ölü Bölge", style = MaterialTheme.typography.bodySmall)
+                            Text("%${(cur.deadzone * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
+                        }
+                        Slider(
+                            value = cur.deadzone,
+                            onValueChange = { patchWidget(cur.copy(deadzone = it)) },
+                            valueRange = 0f..0.20f,
+                            colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
+                        )
+                    }
+                }
+
+                // Shape & Color
+                Text("Şekil ve Renk", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    WidgetShape.entries.forEach { sh ->
+                        val active = cur.shape == sh
+                        Surface(
+                            onClick = { patchWidget(cur.copy(shape = sh)) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                            border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                        ) {
+                            Text(
+                                text = sh.label,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                modifier = Modifier.padding(vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WidgetAccent.entries.forEach { ac ->
+                        val c = accentColor(ac)
+                        val active = cur.accent == ac
+                        Surface(
+                            onClick = { patchWidget(cur.copy(accent = ac)) },
+                            shape = CircleShape,
+                            color = c.copy(alpha = 0.30f),
+                            border = BorderStroke(if (active) 2.5.dp else 1.dp, if (active) Color.White else c),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            if (active) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Check, contentDescription = ac.label, tint = Color.White, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Exact Width & Height sliders
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Genişlik: %${(cur.w * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = cur.w,
+                            onValueChange = { patchWidget(cur.copy(w = it)) },
+                            valueRange = 0.06f..0.85f
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Yükseklik: %${(cur.h * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        Slider(
+                            value = cur.h,
+                            onValueChange = { patchWidget(cur.copy(h = it)) },
+                            valueRange = 0.08f..0.90f
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showLayoutManager) {
+        AlertDialog(
+            onDismissRequest = { showLayoutManager = false },
+            containerColor = VeloColors.SurfaceTop,
+            title = { Text("Kontrolcü Düzenleri", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Aktif Çıkış Modu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        ControllerOutputMode.entries.forEach { om ->
+                            val active = activeLayout.outputMode == om
+                            Surface(
+                                onClick = { updateActiveLayout { it.copy(outputMode = om) } },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                            ) {
+                                Text(
+                                    text = om.label,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            onClick = {
+                                renameText = activeLayout.name
+                                showRenameDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = VeloColors.Elevated,
+                            border = BorderStroke(1.dp, VeloColors.BorderStrong)
+                        ) {
+                            Text("Adlandır", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                        }
+                        Surface(
+                            onClick = {
+                                val clone = activeLayout.copy(
+                                    id = "usr_${System.currentTimeMillis()}",
+                                    name = "${activeLayout.name} Kopya".take(28)
+                                )
+                                persistLayouts(layouts + clone, clone.id)
+                                toastMsg = "Düzen kopyalandı"
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = VeloColors.Elevated,
+                            border = BorderStroke(1.dp, VeloColors.BorderStrong)
+                        ) {
+                            Text("Kopyala", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                        }
+                        Surface(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(CustomControllerMath.encodeSingleLayout(activeLayout)))
+                                toastMsg = "Düzen JSON panoya kopyalandı"
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = VeloColors.Elevated,
+                            border = BorderStroke(1.dp, VeloColors.BorderStrong)
+                        ) {
+                            Text("Paylaş", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                        }
+                        Surface(
+                            onClick = {
+                                importText = ""
+                                showImportDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = VeloColors.Elevated,
+                            border = BorderStroke(1.dp, VeloColors.BorderStrong)
+                        ) {
+                            Text("İçe Aktar", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                        }
+                    }
+
+                    Text("Kayıtlı Düzenler", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    layouts.forEach { item ->
+                        val active = item.id == activeLayout.id
+                        Surface(
+                            onClick = {
+                                activeLayoutId = item.id
+                                client.saveActiveCustomLayoutId(item.id)
+                                selectedWidgetId = null
+                                showLayoutManager = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                            border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name, style = MaterialTheme.typography.labelLarge, color = if (active) VeloColors.Cyan else VeloColors.TextPrimary)
+                                    Text(
+                                        "${item.outputMode.label} • ${item.widgets.size} eleman",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = VeloColors.TextSecondary
+                                    )
+                                }
+                                if (layouts.size > 1) {
+                                    IconButton(
+                                        onClick = {
+                                            val remaining = layouts.filterNot { it.id == item.id }
+                                            persistLayouts(remaining, remaining.first().id)
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = VeloColors.Crimson, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Hazır Şablondan Yeni Oluştur", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    CustomControllerPresets.all.forEach { tpl ->
+                        Surface(
+                            onClick = {
+                                val created = tpl.copy(id = "usr_${System.currentTimeMillis()}")
+                                persistLayouts(layouts + created, created.id)
+                                selectedWidgetId = null
+                                showLayoutManager = false
+                                toastMsg = "Eklendi: ${created.name}"
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = VeloColors.Surface,
+                            border = BorderStroke(1.dp, VeloColors.Border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "+ ${tpl.name}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VeloColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLayoutManager = false }) {
+                    Text("Kapat", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            containerColor = VeloColors.SurfaceTop,
+            title = { Text("Düzen Adını Değiştir", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it.take(32) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameText.isNotBlank()) {
+                        updateActiveLayout { it.copy(name = renameText.trim()) }
+                    }
+                    showRenameDialog = false
+                }) {
+                    Text("Kaydet", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("İptal", color = VeloColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportDialog = false },
+            containerColor = VeloColors.SurfaceTop,
+            title = { Text("JSON Düzen İçe Aktar", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = importText,
+                        onValueChange = { importText = it },
+                        label = { Text("Paylaşılan JSON metni") },
+                        minLines = 3,
+                        maxLines = 5,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        onClick = {
+                            importText = clipboard.getText()?.text.orEmpty()
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = VeloColors.Elevated
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = VeloColors.Cyan, modifier = Modifier.size(15.dp))
+                            Text("Panodan Yapıştır", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val decoded = CustomControllerMath.decodeSingleLayout(importText)
+                    if (decoded != null) {
+                        val imported = decoded.copy(id = "usr_${System.currentTimeMillis()}")
+                        persistLayouts(layouts + imported, imported.id)
+                        showImportDialog = false
+                        showLayoutManager = false
+                        toastMsg = "İçe aktarıldı: ${imported.name}"
+                    } else {
+                        toastMsg = "Geçersiz düzen JSON verisi"
+                    }
+                }) {
+                    Text("Yükle", color = VeloColors.Emerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportDialog = false }) {
+                    Text("İptal", color = VeloColors.TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RenderCustomWidget(
+    widget: CustomWidget,
+    editMode: Boolean,
+    selected: Boolean,
+    output: WidgetOutput,
+    onOutputChange: (WidgetOutput) -> Unit,
+    onHaptic: () -> Unit
+) {
+    val accent = accentColor(widget.accent)
+    val shape = composeShape(widget.shape)
+    val curWidget by rememberUpdatedState(widget)
+
+    when (widget.type) {
+        CustomWidgetType.BUTTON -> {
+            val active = output.buttonMask != 0
+            Surface(
+                shape = shape,
+                color = when {
+                    active -> accent.copy(alpha = 0.28f)
+                    else -> VeloColors.Surface
+                },
+                border = BorderStroke(
+                    width = if (selected) 2.2.dp else if (active) 2.dp else 1.2.dp,
+                    color = if (selected) VeloColors.Cyan else if (active) accent else VeloColors.BorderStrong
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(widget.id, widget.binding, widget.toggleMode) {
+                                awaitEachGesture {
+                                    var wasDown = false
+                                    var toggled = output.buttonMask != 0
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val down = ev.changes.any { it.pressed }
+                                        ev.changes.forEach { it.consume() }
+                                        val bit = curWidget.binding.buttonBit
+                                        if (curWidget.toggleMode) {
+                                            if (down && !wasDown) {
+                                                wasDown = true
+                                                toggled = !toggled
+                                                onHaptic()
+                                                onOutputChange(WidgetOutput(buttonMask = if (toggled) bit else 0))
+                                            } else if (!down) {
+                                                break
+                                            }
+                                        } else {
+                                            if (down) {
+                                                if (!wasDown) {
+                                                    wasDown = true
+                                                    onHaptic()
+                                                }
+                                                onOutputChange(WidgetOutput(buttonMask = bit))
+                                            } else {
+                                                onOutputChange(WidgetOutput(buttonMask = 0))
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = widget.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) accent else VeloColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (widget.toggleMode) {
+                        Text(
+                            text = if (active) "KİLİTLİ" else "KİLİT",
+                            fontSize = 9.sp,
+                            color = if (active) accent else VeloColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        CustomWidgetType.SLIDER -> {
+            val bidir = widget.binding.isBidirectional
+            val value = if (bidir) output.x else output.unit
+            val pct = (value * 100f).roundToInt()
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(VeloColors.Surface)
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(
+                                widget.id,
+                                widget.horizontal,
+                                widget.binding,
+                                widget.sliderBehavior,
+                                widget.stepped,
+                                widget.sensitivity,
+                                widget.deadzone
+                            ) {
+                                awaitEachGesture {
+                                    var fired = false
+                                    var lastSnap = Float.NaN
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ptr = ev.changes.firstOrNull { it.pressed }
+                                        if (ptr == null) {
+                                            if (curWidget.sliderBehavior == SliderBehavior.AUTO_CENTER) {
+                                                onOutputChange(WidgetOutput())
+                                            }
+                                            break
+                                        }
+                                        ptr.consume()
+                                        if (!fired) {
+                                            fired = true
+                                            onHaptic()
+                                        }
+                                        val span = if (curWidget.horizontal) size.width.toFloat() else size.height.toFloat()
+                                        val pos = if (curWidget.horizontal) ptr.position.x else ptr.position.y
+                                        val mapped = CustomControllerMath.mapSliderTouch(
+                                            localPos = pos,
+                                            span = span,
+                                            horizontal = curWidget.horizontal,
+                                            bidirectional = curWidget.binding.isBidirectional,
+                                            deadzone = curWidget.deadzone,
+                                            sensitivity = curWidget.sensitivity,
+                                            stepped = curWidget.stepped
+                                        )
+                                        if (curWidget.stepped && !lastSnap.isNaN() && mapped != lastSnap) {
+                                            onHaptic()
+                                        }
+                                        lastSnap = mapped
+                                        if (curWidget.binding.isBidirectional) {
+                                            onOutputChange(WidgetOutput(x = mapped))
+                                        } else {
+                                            onOutputChange(WidgetOutput(unit = mapped))
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val corner = if (widget.shape == WidgetShape.PILL) CornerRadius(size.minDimension / 2f) else CornerRadius(16.dp.toPx())
+                    if (widget.horizontal) {
+                        if (bidir) {
+                            val cx = size.width / 2f
+                            drawLine(Color(0x45FFFFFF), Offset(cx, 8.dp.toPx()), Offset(cx, size.height - 8.dp.toPx()), 1.5.dp.toPx())
+                            if (abs(value) > 0.01f) {
+                                val fillW = (size.width / 2f) * abs(value)
+                                val left = if (value >= 0f) cx else cx - fillW
+                                drawRect(accent.copy(alpha = 0.34f), Offset(left, 0f), Size(fillW, size.height))
+                            }
+                            val thumbX = ((value + 1f) * 0.5f).coerceIn(0.06f, 0.94f) * size.width
+                            drawCircle(accent, radius = (size.height * 0.24f).coerceIn(10.dp.toPx(), 24.dp.toPx()), center = Offset(thumbX, size.height / 2f))
+                        } else {
+                            val fillW = size.width * value.coerceIn(0f, 1f)
+                            if (fillW > 1f) {
+                                drawRect(accent.copy(alpha = 0.34f), Offset(0f, 0f), Size(fillW, size.height))
+                            }
+                            val thumbX = value.coerceIn(0.06f, 0.94f) * size.width
+                            drawCircle(accent, radius = (size.height * 0.24f).coerceIn(10.dp.toPx(), 24.dp.toPx()), center = Offset(thumbX, size.height / 2f))
+                        }
+                    } else {
+                        if (bidir) {
+                            val cy = size.height / 2f
+                            drawLine(Color(0x45FFFFFF), Offset(8.dp.toPx(), cy), Offset(size.width - 8.dp.toPx(), cy), 1.5.dp.toPx())
+                            if (abs(value) > 0.01f) {
+                                val fillH = (size.height / 2f) * abs(value)
+                                val top = if (value >= 0f) cy - fillH else cy
+                                drawRect(accent.copy(alpha = 0.34f), Offset(0f, top), Size(size.width, fillH))
+                            }
+                            val thumbY = (1f - (value + 1f) * 0.5f).coerceIn(0.06f, 0.94f) * size.height
+                            drawCircle(accent, radius = (size.width * 0.24f).coerceIn(10.dp.toPx(), 24.dp.toPx()), center = Offset(size.width / 2f, thumbY))
+                        } else {
+                            val fillH = size.height * value.coerceIn(0f, 1f)
+                            if (fillH > 1f) {
+                                drawRect(accent.copy(alpha = 0.34f), Offset(0f, size.height - fillH), Size(size.width, fillH))
+                            }
+                            val thumbY = (1f - value).coerceIn(0.06f, 0.94f) * size.height
+                            drawCircle(accent, radius = (size.width * 0.24f).coerceIn(10.dp.toPx(), 24.dp.toPx()), center = Offset(size.width / 2f, thumbY))
+                        }
+                    }
+                    drawRoundRect(
+                        color = if (selected) VeloColors.Cyan else if (abs(value) > 0.02f) accent else VeloColors.BorderStrong,
+                        style = Stroke(width = if (selected) 2.2.dp.toPx() else 1.8.dp.toPx()),
+                        cornerRadius = corner
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 6.dp, start = 10.dp, end = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(widget.label, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary, fontWeight = FontWeight.Bold)
+                    Text(if (pct > 0 && bidir) "+%$pct" else "%$pct", style = MaterialTheme.typography.labelLarge, color = accent, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        CustomWidgetType.TOUCH_ZONE -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(VeloColors.Surface)
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(widget.id, widget.zoneMode, widget.sensitivity, widget.deadzone) {
+                                awaitEachGesture {
+                                    var anchorX = 0f
+                                    var anchorY = 0f
+                                    var anchored = false
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ptr = ev.changes.firstOrNull { it.pressed }
+                                        if (ptr == null) {
+                                            onOutputChange(WidgetOutput())
+                                            break
+                                        }
+                                        ptr.consume()
+                                        if (!anchored) {
+                                            anchored = true
+                                            anchorX = ptr.position.x
+                                            anchorY = ptr.position.y
+                                            onHaptic()
+                                        }
+                                        val (nx, ny) = CustomControllerMath.mapTouchZone(
+                                            posX = ptr.position.x,
+                                            posY = ptr.position.y,
+                                            width = size.width.toFloat(),
+                                            height = size.height.toFloat(),
+                                            anchorX = anchorX,
+                                            anchorY = anchorY,
+                                            mode = curWidget.zoneMode,
+                                            deadzone = curWidget.deadzone,
+                                            sensitivity = curWidget.sensitivity
+                                        )
+                                        onOutputChange(WidgetOutput(x = nx, y = if (curWidget.binding.is2DStick) ny else 0f))
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    drawLine(Color(0x28FFFFFF), Offset(cx, 12.dp.toPx()), Offset(cx, size.height - 12.dp.toPx()), 1.dp.toPx())
+                    if (widget.binding.is2DStick) {
+                        drawLine(Color(0x28FFFFFF), Offset(12.dp.toPx(), cy), Offset(size.width - 12.dp.toPx(), cy), 1.dp.toPx())
+                    }
+                    val dotX = cx + output.x * (size.width * 0.42f)
+                    val dotY = cy - (if (widget.binding.is2DStick) output.y else 0f) * (size.height * 0.42f)
+                    drawCircle(accent.copy(alpha = 0.28f), radius = 24.dp.toPx(), center = Offset(dotX, dotY))
+                    drawCircle(accent, radius = 9.dp.toPx(), center = Offset(dotX, dotY))
+                    drawRoundRect(
+                        color = if (selected) VeloColors.Cyan else if (abs(output.x) > 0.02f || abs(output.y) > 0.02f) accent else VeloColors.BorderStrong,
+                        style = Stroke(width = if (selected) 2.2.dp.toPx() else 1.8.dp.toPx()),
+                        cornerRadius = CornerRadius(18.dp.toPx())
+                    )
+                }
+                Text(
+                    text = "${widget.label} (${(output.x * 100f).roundToInt()}%)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = VeloColors.TextSecondary,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                )
+            }
+        }
+
+        CustomWidgetType.PEDAL -> {
+            val pMode = PedalMode.fromWire(widget.pedalMode)
+            val pct = (output.unit * 100f).roundToInt()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(VeloColors.Surface)
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(widget.id, pMode) {
+                                awaitEachGesture {
+                                    var firedInitial = false
+                                    var lastStepped = -1f
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ptr = ev.changes.firstOrNull { it.pressed }
+                                        if (ptr == null) {
+                                            onOutputChange(WidgetOutput())
+                                            break
+                                        }
+                                        ptr.consume()
+                                        if (!firedInitial) {
+                                            firedInitial = true
+                                            onHaptic()
+                                        }
+                                        val v = SteeringMath.mapPedalTouch(ptr.position.y, size.height.toFloat(), pMode)
+                                        if (pMode == PedalMode.STEPPED_3) {
+                                            if (lastStepped >= 0f && v != lastStepped) onHaptic()
+                                            lastStepped = v
+                                        }
+                                        onOutputChange(WidgetOutput(unit = v))
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fillH = size.height * output.unit.coerceIn(0f, 1f)
+                    if (fillH > 1f) {
+                        if (pMode == PedalMode.ANALOG_DOWN || pMode == PedalMode.DIGITAL) {
+                            drawRect(
+                                brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.78f))),
+                                topLeft = Offset(0f, 0f),
+                                size = Size(size.width, fillH)
+                            )
+                        } else {
+                            drawRect(
+                                brush = Brush.verticalGradient(listOf(accent.copy(alpha = 0.78f), accent.copy(alpha = 0.28f))),
+                                topLeft = Offset(0f, size.height - fillH),
+                                size = Size(size.width, fillH)
+                            )
+                        }
+                    }
+                    if (pMode == PedalMode.STEPPED_3) {
+                        drawLine(Color(0x45FFFFFF), Offset(8.dp.toPx(), size.height / 3f), Offset(size.width - 8.dp.toPx(), size.height / 3f), 1.3.dp.toPx())
+                        drawLine(Color(0x45FFFFFF), Offset(8.dp.toPx(), size.height * 2f / 3f), Offset(size.width - 8.dp.toPx(), size.height * 2f / 3f), 1.3.dp.toPx())
+                    }
+                    drawRoundRect(
+                        color = if (selected) VeloColors.Cyan else if (output.unit > 0f) accent else VeloColors.BorderStrong,
+                        style = Stroke(width = if (selected) 2.2.dp.toPx() else 1.8.dp.toPx()),
+                        cornerRadius = CornerRadius(18.dp.toPx())
+                    )
+                }
+                if (pMode == PedalMode.STEPPED_3) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        listOf(100, 50, 25).forEach { bandPct ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                Text(
+                                    text = "%$bandPct",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (pct == bandPct) Color.White else VeloColors.TextSecondary.copy(alpha = 0.65f)
+                                )
+                            }
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(widget.label, style = MaterialTheme.typography.labelLarge, color = accent, fontWeight = FontWeight.Bold)
+                        Text("%$pct", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = if (pMode == PedalMode.STEPPED_3) "25/50/100" else pMode.shortLabel,
+                        fontSize = 10.sp,
+                        color = VeloColors.TextSecondary
+                    )
+                }
+            }
+        }
+
+        CustomWidgetType.THUMBSTICK -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(widget.id) {
+                                awaitEachGesture {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ptr = ev.changes.firstOrNull { it.pressed }
+                                        if (ptr == null) {
+                                            onOutputChange(WidgetOutput())
+                                            break
+                                        }
+                                        ptr.consume()
+                                        val maxR = (minOf(size.width, size.height) / 2f) * 0.72f
+                                        val (nx, ny) = CustomControllerMath.mapThumbstick(
+                                            dx = ptr.position.x - size.width / 2f,
+                                            dy = ptr.position.y - size.height / 2f,
+                                            maxRadius = maxR
+                                        )
+                                        onOutputChange(WidgetOutput(x = nx, y = ny))
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = size.minDimension / 2f - 4.dp.toPx()
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    drawCircle(VeloColors.Surface, radius = radius, center = center)
+                    drawCircle(
+                        color = if (selected) VeloColors.Cyan else VeloColors.BorderStrong,
+                        radius = radius,
+                        center = center,
+                        style = Stroke(width = if (selected) 2.2.dp.toPx() else 1.8.dp.toPx())
+                    )
+                    val travel = radius * 0.62f
+                    val knob = Offset(center.x + output.x * travel, center.y - output.y * travel)
+                    drawCircle(accent.copy(alpha = 0.25f), radius = radius * 0.42f, center = knob)
+                    drawCircle(accent, radius = radius * 0.34f, center = knob)
+                }
+                Text(widget.label, style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+            }
+        }
+
+        CustomWidgetType.DPAD -> {
+            val mask = output.buttonMask
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = VeloColors.Surface,
+                border = BorderStroke(if (selected) 2.2.dp else 1.4.dp, if (selected) VeloColors.Cyan else VeloColors.BorderStrong),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(widget.id) {
+                                awaitEachGesture {
+                                    var prevMask = 0
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val ptr = ev.changes.firstOrNull { it.pressed }
+                                        if (ptr == null) {
+                                            onOutputChange(WidgetOutput())
+                                            break
+                                        }
+                                        ptr.consume()
+                                        val m = CustomControllerMath.mapDpadTouch(
+                                            ptr.position.x,
+                                            ptr.position.y,
+                                            size.width.toFloat(),
+                                            size.height.toFloat()
+                                        )
+                                        if (m != prevMask && m != 0) onHaptic()
+                                        prevMask = m
+                                        onOutputChange(WidgetOutput(buttonMask = m))
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                    Text(
+                        "▲",
+                        color = if ((mask and XInputButtons.DPAD_UP) != 0) accent else VeloColors.TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                    Text(
+                        "▼",
+                        color = if ((mask and XInputButtons.DPAD_DOWN) != 0) accent else VeloColors.TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                    Text(
+                        "◀",
+                        color = if ((mask and XInputButtons.DPAD_LEFT) != 0) accent else VeloColors.TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
+                    Text(
+                        "▶",
+                        color = if ((mask and XInputButtons.DPAD_RIGHT) != 0) accent else VeloColors.TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+                    Text(
+                        widget.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.TextSecondary,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+            }
+        }
+    }
+}

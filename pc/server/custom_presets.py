@@ -15,7 +15,7 @@ DEFAULT_CUSTOM_CURVE: list[float] = [0.25, 0.50, 0.75, 1.00]
 MAX_CUSTOM_PRESETS = 16
 
 VALID_RACE_PRESETS = frozenset({"forza_race", "forza_drift", "forza_highway", "arcade", "ets2", "custom"})
-VALID_PEDAL_MODES = frozenset({"analog_up", "analog_down", "digital"})
+VALID_PEDAL_MODES = frozenset({"analog_up", "analog_down", "stepped_3", "digital"})
 VALID_RACE_LAYOUTS = frozenset({"forza", "classic"})
 
 CUSTOM_PRESET_ID_RE = re.compile(r"^user_[A-Za-z0-9_-]{1,24}$")

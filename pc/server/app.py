@@ -892,7 +892,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
             async def _telemetry_forwarder() -> None:
                 while rt.active_control_ws is websocket:
-                    if rt.state.active_mode == "race":
+                    if rt.state.active_mode in ("race", "custom_pad"):
                         latest = rt.telemetry.get_latest()
                         if latest is not None and latest.get("is_race_on"):
                             await websocket.send_text(json.dumps({"type": "telemetry", **latest}))
@@ -946,7 +946,9 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 elif mtype == "mode":
                     mode = str(data.get("mode", "home"))
                     if mode in VALID_MODES:
-                        if mode not in ("race", "gamepad"):
+                        if mode not in ("race", "gamepad", "custom_pad"):
+                            rt.gamepad.reset_neutral()
+                        elif mode == "custom_pad":
                             rt.gamepad.reset_neutral()
                         elif mode == "race":
                             rt.gamepad.reset_neutral()

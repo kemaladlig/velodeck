@@ -118,6 +118,7 @@ enum class DeckMode(val wireName: String) {
     HOME("home"),
     RACE("race"),
     GAMEPAD("gamepad"),
+    CUSTOM_PAD("custom_pad"),
     TOUCHPAD("touchpad"),
     CAMERA("camera"),
     SCREEN("screen"),

@@ -48,6 +48,7 @@ import com.velodeck.app.core.ConnectionStatus
 import com.velodeck.app.core.DeckMode
 import com.velodeck.app.features.CameraStreamScreen
 import com.velodeck.app.features.ConnectScreen
+import com.velodeck.app.features.CustomControllerScreen
 import com.velodeck.app.features.FileTransferScreen
 import com.velodeck.app.features.GamepadScreen
 import com.velodeck.app.features.HomeScreen
@@ -162,6 +163,16 @@ fun VeloDeckApp() {
         composable("gamepad") {
             ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, immersive = true, keepScreenOn = true)
             GamepadScreen(
+                client = client,
+                onBack = {
+                    client.setMode(DeckMode.HOME)
+                    navController.popBackStack()
+                }
+            )
+        }
+        composable("custom_pad") {
+            ScreenModeEffect(orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, immersive = true, keepScreenOn = true)
+            CustomControllerScreen(
                 client = client,
                 onBack = {
                     client.setMode(DeckMode.HOME)

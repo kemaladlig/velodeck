@@ -14,9 +14,9 @@ Local-only, ad-free Android + Windows 11 PC companion suite (Steering Wheel, Xbo
   - `pc/ui/` — Obsidian Cockpit WebView2 UI (`index.html`, `styles.css`, `app.js`).
   - `pc/tests/` — Pytest suite (`test_protocol.py`, `test_engines.py`).
 - `android/` — Native Kotlin + Jetpack Compose Android app (minSdk 26, targetSdk 35).
-  - `android/app/src/main/java/com/velodeck/app/core/` — `Protocol.kt`, `ConnectionClient.kt`, `SteeringSensor.kt`, `ScreenMath.kt`, `PhoneFileProvider.kt`.
+  - `android/app/src/main/java/com/velodeck/app/core/` — `Protocol.kt`, `ConnectionClient.kt`, `SteeringSensor.kt`, `CustomControllerModel.kt`, `ScreenMath.kt`, `PhoneFileProvider.kt`.
   - `android/app/src/main/java/com/velodeck/app/ui/theme/` — Obsidian Cockpit tokens (`Color.kt`, `Theme.kt`).
-  - `android/app/src/main/java/com/velodeck/app/features/` — `ConnectScreen.kt`, `HomeScreen.kt`, `RaceWheelScreen.kt`, `RaceSettingsSheet.kt`, `GamepadScreen.kt`, `TouchpadScreen.kt`, `CameraStreamScreen.kt`, `SystemMonitorScreen.kt`.
+  - `android/app/src/main/java/com/velodeck/app/features/` — `ConnectScreen.kt`, `HomeScreen.kt`, `RaceWheelScreen.kt`, `RaceSettingsSheet.kt`, `GamepadScreen.kt`, `CustomControllerScreen.kt`, `TouchpadScreen.kt`, `CameraStreamScreen.kt`, `SystemMonitorScreen.kt`.
 
 ## Commands
 

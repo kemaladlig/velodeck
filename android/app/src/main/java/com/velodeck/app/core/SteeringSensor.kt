@@ -18,6 +18,7 @@ import kotlin.math.roundToInt
 enum class PedalMode(val wireName: String, val shortLabel: String) {
     ANALOG_UP("analog_up", "Yukarı Analog"),
     ANALOG_DOWN("analog_down", "Aşağı Analog"),
+    STEPPED_3("stepped_3", "Kademeli 25/50/100"),
     DIGITAL("digital", "Arcade %100");
 
     companion object {
@@ -306,10 +307,17 @@ object SteeringMath {
         if (mode == PedalMode.DIGITAL) return 1f
         val h = height.coerceAtLeast(1f)
         val rawFrac = (touchY / h).coerceIn(0f, 1f)
+        if (mode == PedalMode.STEPPED_3) {
+            return when {
+                rawFrac < 1f / 3f -> 1f
+                rawFrac < 2f / 3f -> 0.50f
+                else -> 0.25f
+            }
+        }
         val lin = when (mode) {
             PedalMode.ANALOG_UP -> ((1f - rawFrac) / 0.82f).coerceIn(0f, 1f)
             PedalMode.ANALOG_DOWN -> (rawFrac / 0.72f).coerceIn(0f, 1f)
-            PedalMode.DIGITAL -> 1f
+            PedalMode.STEPPED_3, PedalMode.DIGITAL -> 1f
         }
         if (lin >= 0.98f) return 1f
         return (0.06f + 0.94f * lin.pow(1.15f)).coerceIn(0.06f, 1f)

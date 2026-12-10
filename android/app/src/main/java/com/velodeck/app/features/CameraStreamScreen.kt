@@ -78,7 +78,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.ConnectionStatus
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
@@ -106,6 +108,8 @@ fun CameraStreamScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val connStatus by client.status.collectAsStateWithLifecycle()
+    val isUsbTransport = (connStatus as? ConnectionStatus.Connected)?.transport == "usb"
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -129,6 +133,9 @@ fun CameraStreamScreen(
     var torchOn by remember { mutableStateOf(false) }
     var streaming by remember { mutableStateOf(false) }
     var liveFps by remember { mutableIntStateOf(0) }
+    var liveMbps by remember { mutableFloatStateOf(0f) }
+    var liveQuality by remember { mutableIntStateOf(preset.quality) }
+    var droppedPerSec by remember { mutableIntStateOf(0) }
 
     val executor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember { PreviewView(context) }
@@ -166,9 +173,12 @@ fun CameraStreamScreen(
     LaunchedEffect(streaming, preset) {
         if (streaming) {
             client.startCameraStream(preset.width, preset.height, preset.fps)
+            liveQuality = preset.quality
         } else {
             client.stopCameraStream()
             liveFps = 0
+            liveMbps = 0f
+            droppedPerSec = 0
         }
     }
 
@@ -200,39 +210,64 @@ fun CameraStreamScreen(
 
             Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
                 CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                Range(preset.fps, preset.fps)
+                Range(minOf(30, preset.fps), preset.fps)
             )
 
             val analysis = analysisBuilder.build()
             var windowStart = System.currentTimeMillis()
             var windowFrames = 0
-            val baos = ByteArrayOutputStream(160 * 1024)
-            var nv21Scratch: ByteArray? = null
+            var windowBytes = 0L
+            var windowDrops = 0
+            var adaptiveQuality = preset.quality
+            val baos = ExposedByteArrayOutputStream(180 * 1024)
+            val nv21Scratch = Nv21Scratch()
 
             analysis.setAnalyzer(executor) { image ->
                 try {
                     if (streaming) {
-                        val nv21 = yuv420ToNv21(image, nv21Scratch)
-                        nv21Scratch = nv21
+                        val queueBytes = client.cameraQueueSizeBytes()
+                        if (queueBytes > 280_000L) {
+                            windowDrops++
+                            adaptiveQuality = (adaptiveQuality - 6).coerceAtLeast(56)
+                        } else {
+                            if (queueBytes > 130_000L) {
+                                adaptiveQuality = (adaptiveQuality - 4).coerceAtLeast(56)
+                            } else if (queueBytes < 32_000L && adaptiveQuality < preset.quality) {
+                                adaptiveQuality = (adaptiveQuality + 2).coerceAtMost(preset.quality)
+                            }
 
-                        val rotQuarters = ((image.imageInfo.rotationDegrees / 90) and 0x03)
-                        val flags = (if (mirrorHorizontal) 1 else 0) or (if (crop169) 2 else 0)
+                            val nv21 = yuv420ToNv21(image, nv21Scratch)
+                            val rotQuarters = ((image.imageInfo.rotationDegrees / 90) and 0x03)
+                            val cropRect = computeCameraCropRect(image.width, image.height, rotQuarters, crop169)
+                            val flags = if (mirrorHorizontal) 1 else 0
 
-                        baos.reset()
-                        baos.write('V'.code)
-                        baos.write('D'.code)
-                        baos.write(rotQuarters)
-                        baos.write(flags)
+                            baos.reset()
+                            baos.write('V'.code)
+                            baos.write('D'.code)
+                            baos.write(rotQuarters)
+                            baos.write(flags)
 
-                        val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
-                        yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), preset.quality, baos)
+                            val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+                            yuvImage.compressToJpeg(cropRect, adaptiveQuality, baos)
 
-                        client.sendCameraFrame(baos.toByteArray())
-                        windowFrames++
+                            val ok = client.sendCameraFrame(baos.internalBuffer(), baos.size(), 280_000L)
+                            if (ok) {
+                                windowFrames++
+                                windowBytes += baos.size().toLong()
+                            } else {
+                                windowDrops++
+                            }
+                        }
                         val now = System.currentTimeMillis()
-                        if (now - windowStart >= 1000L) {
+                        val elapsed = now - windowStart
+                        if (elapsed >= 1000L) {
                             liveFps = windowFrames
+                            liveMbps = (windowBytes * 8f) / (elapsed * 1000f)
+                            liveQuality = adaptiveQuality
+                            droppedPerSec = windowDrops
                             windowFrames = 0
+                            windowBytes = 0L
+                            windowDrops = 0
                             windowStart = now
                         }
                     }
@@ -327,13 +362,30 @@ fun CameraStreamScreen(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = VeloColors.Canvas.copy(alpha = 0.78f),
-                border = BorderStroke(1.dp, if (streaming) VeloColors.Emerald else VeloColors.BorderStrong)
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        !streaming -> VeloColors.BorderStrong
+                        droppedPerSec >= 3 -> VeloColors.Amber
+                        else -> VeloColors.Emerald
+                    }
+                )
             ) {
+                val hudText = if (streaming) {
+                    val mbpsTxt = String.format(java.util.Locale.US, "%.1f", liveMbps)
+                    "YAYIN • $liveFps FPS • ${mbpsTxt} Mbps • Q$liveQuality"
+                } else {
+                    "HAZIR"
+                }
                 Text(
-                    text = if (streaming) "YAYIN • $liveFps FPS" else "HAZIR",
+                    text = hudText,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (streaming) VeloColors.Emerald else VeloColors.TextPrimary
+                    color = when {
+                        !streaming -> VeloColors.TextPrimary
+                        droppedPerSec >= 3 -> VeloColors.Amber
+                        else -> VeloColors.Emerald
+                    }
                 )
             }
 
@@ -442,6 +494,14 @@ fun CameraStreamScreen(
                     }
                 }
 
+                if (streaming && droppedPerSec >= 3 && !isUsbTransport) {
+                    Text(
+                        text = "Wi-Fi yoğun — 1080p60 akıcı yayın için USB (ADB) önerilir",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.Amber
+                    )
+                }
+
                 Button(
                     onClick = { streaming = !streaming },
                     enabled = hasCameraPerm,
@@ -517,12 +577,56 @@ private fun PresetPill(
     }
 }
 
-private fun yuv420ToNv21(image: ImageProxy, reuse: ByteArray?): ByteArray {
+private class ExposedByteArrayOutputStream(size: Int) : ByteArrayOutputStream(size) {
+    fun internalBuffer(): ByteArray = buf
+}
+
+private class Nv21Scratch {
+    var nv21: ByteArray = ByteArray(0)
+    var vRow: ByteArray = ByteArray(0)
+    var uRow: ByteArray = ByteArray(0)
+}
+
+private fun computeCameraCropRect(
+    width: Int,
+    height: Int,
+    rotQuarters: Int,
+    crop169: Boolean
+): Rect {
+    val evenW = width and 1.inv()
+    val evenH = height and 1.inv()
+    if (!crop169 || evenW < 4 || evenH < 4) {
+        return Rect(0, 0, evenW.coerceAtLeast(width), evenH.coerceAtLeast(height))
+    }
+    // After rotating by 90/270 degrees on PC, sensor width & height swap
+    val targetSensorRatio = if ((rotQuarters and 1) == 1) 9.0 / 16.0 else 16.0 / 9.0
+    val curRatio = evenW.toDouble() / evenH.toDouble()
+    if (kotlin.math.abs(curRatio - targetSensorRatio) < 0.02) {
+        return Rect(0, 0, evenW, evenH)
+    }
+    val cropW: Int
+    val cropH: Int
+    if (curRatio > targetSensorRatio) {
+        cropH = evenH
+        cropW = kotlin.math.round(evenH * targetSensorRatio).toInt().coerceIn(2, evenW) and 1.inv()
+    } else {
+        cropW = evenW
+        cropH = kotlin.math.round(evenW / targetSensorRatio).toInt().coerceIn(2, evenH) and 1.inv()
+    }
+    val left = ((evenW - cropW) / 2) and 1.inv()
+    val top = ((evenH - cropH) / 2) and 1.inv()
+    return Rect(left, top, left + cropW, top + cropH)
+}
+
+private fun yuv420ToNv21(image: ImageProxy, scratch: Nv21Scratch): ByteArray {
     val width = image.width
     val height = image.height
     val ySize = width * height
     val totalSize = ySize + ySize / 2
-    val out = if (reuse != null && reuse.size == totalSize) reuse else ByteArray(totalSize)
+    if (scratch.nv21.size != totalSize) {
+        scratch.nv21 = ByteArray(totalSize)
+    }
+    val out = scratch.nv21
 
     val yPlane = image.planes[0]
     val uPlane = image.planes[1]
@@ -562,12 +666,30 @@ private fun yuv420ToNv21(image: ImageProxy, reuse: ByteArray?): ByteArray {
     val vPixelStride = vPlane.pixelStride
     val uPixelStride = uPlane.pixelStride
 
+    val vNeeded = (chromaWidth - 1) * vPixelStride + 1
+    val uNeeded = (chromaWidth - 1) * uPixelStride + 1
+    if (scratch.vRow.size < vNeeded) scratch.vRow = ByteArray(vNeeded)
+    if (scratch.uRow.size < uNeeded) scratch.uRow = ByteArray(uNeeded)
+    val vRow = scratch.vRow
+    val uRow = scratch.uRow
+
     for (row in 0 until chromaHeight) {
-        val vRowStart = row * vRowStride
-        val uRowStart = row * uRowStride
-        for (col in 0 until chromaWidth) {
-            out[pos++] = vBuf.get(vRowStart + col * vPixelStride)
-            out[pos++] = uBuf.get(uRowStart + col * uPixelStride)
+        vBuf.position(row * vRowStride)
+        vBuf.get(vRow, 0, vNeeded)
+        uBuf.position(row * uRowStride)
+        uBuf.get(uRow, 0, uNeeded)
+        if (vPixelStride == 2 && uPixelStride == 2) {
+            var src = 0
+            for (col in 0 until chromaWidth) {
+                out[pos++] = vRow[src]
+                out[pos++] = uRow[src]
+                src += 2
+            }
+        } else {
+            for (col in 0 until chromaWidth) {
+                out[pos++] = vRow[col * vPixelStride]
+                out[pos++] = uRow[col * uPixelStride]
+            }
         }
     }
     return out

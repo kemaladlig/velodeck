@@ -315,17 +315,21 @@ fun RaceSettingsSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Pedal Modu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PedalMode.entries.forEach { mode ->
-                        PresetChip(
-                            label = mode.shortLabel,
-                            selected = profile.pedalMode == mode,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onProfileChange(profile.copy(presetId = "custom", pedalMode = mode)) }
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PedalMode.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { mode ->
+                                PresetChip(
+                                    label = mode.shortLabel,
+                                    selected = profile.pedalMode == mode,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onProfileChange(profile.copy(presetId = "custom", pedalMode = mode)) }
+                                )
+                            }
+                        }
                     }
                 }
             }

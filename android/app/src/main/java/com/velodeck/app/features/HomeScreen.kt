@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -293,13 +294,23 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ModuleCard(
+                            title = "Özel Kontrolcü",
+                            subtitle = "Kendi Tuş & Kaydırağın",
+                            icon = Icons.Rounded.Tune,
+                            accent = VeloColors.Violet,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(126.dp),
+                            onClick = { onOpenMode(DeckMode.CUSTOM_PAD) }
+                        )
+                        ModuleCard(
                             title = "Sistem Monitörü",
                             subtitle = "CPU • RAM • GPU",
                             icon = Icons.Rounded.MonitorHeart,
                             accent = VeloColors.Emerald,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(100.dp),
+                                .weight(1f)
+                                .height(126.dp),
                             onClick = { onOpenMode(DeckMode.MONITOR) }
                         )
                     }
