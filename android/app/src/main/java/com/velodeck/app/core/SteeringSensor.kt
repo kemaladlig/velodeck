@@ -16,9 +16,9 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 enum class PedalMode(val wireName: String, val shortLabel: String) {
-    ANALOG_UP("analog_up", "Yukarı Analog"),
-    ANALOG_DOWN("analog_down", "Aşağı Analog"),
-    STEPPED_3("stepped_3", "Kademeli"),
+    ANALOG_UP("analog_up", "Analog Up"),
+    ANALOG_DOWN("analog_down", "Analog Down"),
+    STEPPED_3("stepped_3", "Stepped"),
     DIGITAL("digital", "Arcade %100");
 
     companion object {
@@ -30,8 +30,8 @@ enum class PedalMode(val wireName: String, val shortLabel: String) {
 val DEFAULT_PEDAL_STEPS: List<Int> = listOf(25, 50, 100)
 
 enum class RaceLayout(val wireName: String, val shortLabel: String) {
-    FORZA("forza", "Forza (X/B Vites)"),
-    CLASSIC("classic", "Klasik (LB/RB)");
+    FORZA("forza", "Forza (X/B Shift)"),
+    CLASSIC("classic", "Classic (LB/RB)");
 
     companion object {
         fun fromWire(value: String?): RaceLayout =
@@ -49,10 +49,10 @@ data class CurveTemplate(
 
 object CurveTemplates {
     val all: List<CurveTemplate> = listOf(
-        CurveTemplate("linear", "Lineer (1:1)", listOf(0.25f, 0.50f, 0.75f, 1.00f)),
-        CurveTemplate("precision", "Hassas Merkez", listOf(0.12f, 0.34f, 0.68f, 1.00f)),
-        CurveTemplate("drift", "Hızlı Drift", listOf(0.38f, 0.68f, 0.88f, 1.00f)),
-        CurveTemplate("highway", "Otoban", listOf(0.08f, 0.24f, 0.56f, 0.92f))
+        CurveTemplate("linear", "Linear (1:1)", listOf(0.25f, 0.50f, 0.75f, 1.00f)),
+        CurveTemplate("precision", "Precision Center", listOf(0.12f, 0.34f, 0.68f, 1.00f)),
+        CurveTemplate("drift", "Fast Drift", listOf(0.38f, 0.68f, 0.88f, 1.00f)),
+        CurveTemplate("highway", "Highway", listOf(0.08f, 0.24f, 0.56f, 0.92f))
     )
 }
 
@@ -87,8 +87,8 @@ object RacePresets {
     val all: List<RacePreset> = listOf(
         RacePreset(
             id = "forza_race",
-            label = "Forza Yarış",
-            subtitle = "Dengeli viraj ve yüksek hassasiyet",
+            label = "Forza Race",
+            subtitle = "Balanced cornering, high precision",
             profile = RaceProfile(
                 presetId = "forza_race",
                 steering = SteeringConfig(
@@ -105,7 +105,7 @@ object RacePresets {
         RacePreset(
             id = "forza_drift",
             label = "Forza Drift",
-            subtitle = "Hızlı kontra ve ani tepki",
+            subtitle = "Fast counter-steer, sharp response",
             profile = RaceProfile(
                 presetId = "forza_drift",
                 steering = SteeringConfig(
@@ -121,8 +121,8 @@ object RacePresets {
         ),
         RacePreset(
             id = "forza_highway",
-            label = "Forza Hız",
-            subtitle = "350+ km/s otoban stabilitesi",
+            label = "Forza Speed",
+            subtitle = "Highway stability at 350+ km/h",
             profile = RaceProfile(
                 presetId = "forza_highway",
                 steering = SteeringConfig(
@@ -139,7 +139,7 @@ object RacePresets {
         RacePreset(
             id = "arcade",
             label = "Arcade / Crew",
-            subtitle = "Kısa açı ve tek dokunuş tam pedal",
+            subtitle = "Short range, full pedal in one touch",
             profile = RaceProfile(
                 presetId = "arcade",
                 steering = SteeringConfig(
@@ -156,7 +156,7 @@ object RacePresets {
         RacePreset(
             id = "ets2",
             label = "Sim / ETS 2",
-            subtitle = "Geniş tur ve yumuşak merkez",
+            subtitle = "Wide wheel, soft center",
             profile = RaceProfile(
                 presetId = "ets2",
                 steering = SteeringConfig(
@@ -177,7 +177,7 @@ object RacePresets {
     fun labelFor(id: String, customPresets: List<RacePreset> = emptyList()): String =
         customPresets.firstOrNull { it.id == id }?.label
             ?: byId(id)?.label
-            ?: "Özel Ayar"
+            ?: "Custom"
 }
 
 /** Pure mathematical steering, adaptive smoothing, and pedal curve transforms — shared with unit tests. */

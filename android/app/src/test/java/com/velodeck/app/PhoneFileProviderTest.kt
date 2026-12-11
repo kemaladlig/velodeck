@@ -17,7 +17,7 @@ class PhoneFileProviderTest {
     @Test
     fun sanitizePhoneFilenameStripsTraversalAndIllegalChars() {
         assertEquals("secret_.txt", PhoneFileProvider.sanitizePhoneFilename("../../evil/secret?.txt"))
-        assertEquals("dosya.bin", PhoneFileProvider.sanitizePhoneFilename(".."))
+        assertEquals("file.bin", PhoneFileProvider.sanitizePhoneFilename(".."))
         assertEquals("photo_1.jpg", PhoneFileProvider.sanitizePhoneFilename("Download\\photo:1.jpg"))
     }
 
@@ -33,8 +33,8 @@ class PhoneFileProviderTest {
         val listing = PhoneFileProvider.listDirectory(root, null)
         assertEquals(root.canonicalPath, listing.path)
         assertEquals("", listing.parent)
-        assertTrue(listing.roots.any { it.label == "İndirilenler" })
-        assertTrue(listing.roots.any { it.label == "Kamera (DCIM)" })
+        assertTrue(listing.roots.any { it.label == "Downloads" })
+        assertTrue(listing.roots.any { it.label == "Camera (DCIM)" })
 
         // First 3 items are directories sorted alphabetically, then files sorted alphabetically
         assertTrue(listing.entries[0].isDir)

@@ -78,7 +78,7 @@ def check_latest_release(
                     "latest_version": current_version,
                     "update_available": False,
                     "release_url": f"https://github.com/{repo}/releases",
-                    "notes": "Henüz yayınlanmış sürüm yok.",
+                    "notes": "No release published yet.",
                     "pc_update_url": "",
                     "apk_url": "",
                 }
@@ -90,7 +90,7 @@ def check_latest_release(
             "current_version": current_version,
             "latest_version": current_version,
             "update_available": False,
-            "error": f"Güncelleme kontrolü başarısız: {exc}",
+            "error": f"Update check failed: {exc}",
             "release_url": f"https://github.com/{repo}/releases",
             "notes": "",
             "pc_update_url": "",
@@ -150,12 +150,12 @@ def _safe_rel_member(name: str) -> Path | None:
 def apply_pc_update_archive(archive_bytes: bytes, pc_dir: Path) -> tuple[bool, str]:
     """Validate and extract a PC delta update ZIP into pc_dir without touching .venv or settings."""
     if len(archive_bytes) > MAX_UPDATE_BYTES:
-        return False, "Güncelleme paketi izin verilen boyut sınırını aşıyor."
+        return False, "Update package exceeds the allowed size limit."
 
     try:
         zf = zipfile.ZipFile(io.BytesIO(archive_bytes))
     except zipfile.BadZipFile:
-        return False, "Güncelleme arşivi bozuk veya geçersiz."
+        return False, "Update archive is corrupt or invalid."
 
     root_resolved = pc_dir.resolve()
     plan: list[tuple[zipfile.ZipInfo, Path]] = []
@@ -166,19 +166,19 @@ def apply_pc_update_archive(archive_bytes: bytes, pc_dir: Path) -> tuple[bool, s
             raw_norm = info.filename.replace("\\", "/")
             raw_posix = PurePosixPath(raw_norm)
             if raw_norm.startswith("/") or ":" in raw_norm or ".." in raw_posix.parts:
-                return False, f"Güvensiz veya izin verilmeyen arşiv yolu: {info.filename}"
+                return False, f"Unsafe or disallowed archive path: {info.filename}"
             if len(raw_posix.parts) == 1 and raw_norm.lower() in BUNDLE_IGNORED_FILES:
                 continue
             rel = _safe_rel_member(info.filename)
             if rel is None:
-                return False, f"Güvensiz veya izin verilmeyen arşiv yolu: {info.filename}"
+                return False, f"Unsafe or disallowed archive path: {info.filename}"
             dest = (root_resolved / rel).resolve()
             if not dest.is_relative_to(root_resolved):
-                return False, f"Hedef yol sınırı ihlali: {info.filename}"
+                return False, f"Destination path limit violation: {info.filename}"
             plan.append((info, dest))
 
         if not plan:
-            return False, "Güncelleme paketinde geçerli dosya bulunamadı."
+            return False, "No valid files found in the update package."
 
         for info, dest in plan:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -186,13 +186,13 @@ def apply_pc_update_archive(archive_bytes: bytes, pc_dir: Path) -> tuple[bool, s
             tmp.write_bytes(zf.read(info.filename))
             tmp.replace(dest)
 
-    return True, "Güncelleme indirildi. Uygulamak için VeloDeck'i yeniden başlatın."
+    return True, "Update downloaded. Restart VeloDeck to apply it."
 
 
 def apply_pc_update(download_url: str, pc_dir: Path | None = None) -> tuple[bool, str]:
     """Download a verified GitHub Release PC update ZIP and extract safely into pc_dir."""
     if not _is_allowed_https_url(download_url):
-        return False, "Yalnızca GitHub Releases HTTPS bağlantıları kabul edilir."
+        return False, "Only GitHub Releases HTTPS URLs are accepted."
 
     target_dir = pc_dir or Path(__file__).resolve().parents[1]
     try:
@@ -200,9 +200,9 @@ def apply_pc_update(download_url: str, pc_dir: Path | None = None) -> tuple[bool
             resp = client.get(download_url, headers={"User-Agent": f"VeloDeck/{APP_VERSION}"})
             resp.raise_for_status()
             if not _is_allowed_https_url(str(resp.url)):
-                return False, "Yönlendirme adresi güvenilir GitHub alan adına ait değil."
+                return False, "Redirect target is not a trusted GitHub domain."
             data = resp.content
     except Exception as exc:
-        return False, f"Güncelleme indirilemedi: {exc}"
+        return False, f"Could not download update: {exc}"
 
     return apply_pc_update_archive(data, target_dir)

@@ -177,14 +177,14 @@ def _run_main() -> int:
         create_tray_icon_image(),
         "VeloDeck",
         menu=pystray.Menu(
-            pystray.MenuItem("VeloDeck'i Göster", show_window, default=True),
-            pystray.MenuItem("USB (ADB) Bağla", connect_usb),
+            pystray.MenuItem("Show VeloDeck", show_window, default=True),
+            pystray.MenuItem("Connect USB (ADB)", connect_usb),
             pystray.MenuItem(
-                "Windows ile Başlat",
+                "Start with Windows",
                 toggle_autostart,
                 checked=lambda _item: bool(autostart.get_autostart_status().get("enabled", False)),
             ),
-            pystray.MenuItem("Çıkış", quit_app),
+            pystray.MenuItem("Quit", quit_app),
         ),
     )
 

@@ -109,9 +109,9 @@ private enum class ScreenGestureState {
 }
 
 private enum class OrientationLock(val label: String, val androidVal: Int) {
-    AUTO("Oto", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR),
-    LANDSCAPE("Yatay", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE),
-    PORTRAIT("Dikey", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+    AUTO("Auto", ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR),
+    LANDSCAPE("Landscape", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE),
+    PORTRAIT("Portrait", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 }
 
 private enum class StreamPreset(
@@ -127,7 +127,7 @@ private enum class StreamPreset(
 }
 
 private enum class FollowZoomMode(val label: String, val zoom: Float) {
-    OFF("Takip", 1f),
+    OFF("Follow", 1f),
     MEDIUM("2.2x", 2.2f),
     CLOSE("3.2x", 3.2f)
 }
@@ -338,7 +338,7 @@ fun RemoteDesktopScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 CircularProgressIndicator(color = VeloColors.Cyan)
-                Text("PC ekranı yükleniyor...", style = MaterialTheme.typography.bodyMedium)
+                Text("Loading PC screen...", style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             val viewport = ScreenMath.computeViewport(boxW, boxH, bmp.width, bmp.height)
@@ -715,7 +715,7 @@ fun RemoteDesktopScreen(
             ) {
                 Image(
                     bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PC Ekranı",
+                    contentDescription = "PC Screen",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -759,7 +759,7 @@ fun RemoteDesktopScreen(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri", tint = VeloColors.TextPrimary)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = VeloColors.TextPrimary)
                     }
                     Surface(
                         onClick = {
@@ -776,9 +776,9 @@ fun RemoteDesktopScreen(
                             }
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             toastMessage = if (touchMode) {
-                                "Dokun: Direkt tıkla ve sürükle"
+                                "Touch: tap and drag directly"
                             } else {
-                                "Fare: İmleci kaydır, dokun = tık"
+                                "Mouse: drag the cursor, tap = click"
                             }
                         },
                         shape = RoundedCornerShape(999.dp),
@@ -796,7 +796,7 @@ fun RemoteDesktopScreen(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (touchMode) "Dokun" else "Fare",
+                                text = if (touchMode) "Touch" else "Mouse",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = VeloColors.Cyan
                             )
@@ -819,12 +819,12 @@ fun RemoteDesktopScreen(
                                 val (px, py) = ScreenMath.panToCenterCursor(cursorX, cursorY, vpNow, next.zoom)
                                 panX = px
                                 panY = py
-                                toastMessage = "İmleç Zoom ${next.label} — Kaydır, dokun = sol tık"
+                                toastMessage = "Cursor Zoom ${next.label} — drag, tap = left click"
                             } else {
                                 zoom = 1f
                                 panX = 0f
                                 panY = 0f
-                                toastMessage = "Tam ekran görünüm"
+                                toastMessage = "Fullscreen view"
                             }
                         },
                         shape = RoundedCornerShape(999.dp),
@@ -838,7 +838,7 @@ fun RemoteDesktopScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.MyLocation,
-                                contentDescription = "İmleç Zoom",
+                                contentDescription = "Cursor Zoom",
                                 tint = if (followZoomMode != FollowZoomMode.OFF) VeloColors.Amber else VeloColors.TextSecondary,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -853,7 +853,7 @@ fun RemoteDesktopScreen(
                         onClick = {
                             val entries = StreamPreset.entries
                             streamPreset = entries[(streamPreset.ordinal + 1) % entries.size]
-                            toastMessage = "Akış: ${streamPreset.label}"
+                            toastMessage = "Stream: ${streamPreset.label}"
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = VeloColors.Surface
@@ -892,24 +892,24 @@ fun RemoteDesktopScreen(
                             },
                             modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = "1x Sıfırla", tint = VeloColors.Cyan, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = "1x Reset", tint = VeloColors.Cyan, modifier = Modifier.size(17.dp))
                         }
                     }
                     IconButton(onClick = { showQuickBar = !showQuickBar }, modifier = Modifier.size(34.dp)) {
                         Icon(
                             Icons.Rounded.Bolt,
-                            contentDescription = "Hızlı Kontroller",
+                            contentDescription = "Quick Controls",
                             tint = if (showQuickBar) VeloColors.Cyan else VeloColors.TextPrimary,
                             modifier = Modifier.size(17.dp)
                         )
                     }
                     IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "Ayarlar", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.Tune, contentDescription = "Settings", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
                     }
                     IconButton(onClick = { showKeyboard = !showKeyboard }, modifier = Modifier.size(34.dp)) {
                         Icon(
                             Icons.Rounded.Keyboard,
-                            contentDescription = "Klavye",
+                            contentDescription = "Keyboard",
                             tint = if (showKeyboard) VeloColors.Cyan else VeloColors.TextPrimary,
                             modifier = Modifier.size(17.dp)
                         )
@@ -921,7 +921,7 @@ fun RemoteDesktopScreen(
                         modifier = Modifier.padding(horizontal = 3.dp)
                     )
                     IconButton(onClick = { showHud = false }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Gizle", tint = VeloColors.TextSecondary, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide", tint = VeloColors.TextSecondary, modifier = Modifier.size(17.dp))
                     }
                 }
             }
@@ -936,7 +936,7 @@ fun RemoteDesktopScreen(
                     .align(Alignment.TopEnd)
             ) {
                 IconButton(onClick = { showHud = true }, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.Rounded.Visibility, contentDescription = "Menüyü Göster", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Visibility, contentDescription = "Show Menu", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -957,33 +957,33 @@ fun RemoteDesktopScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = { client.sendKeyCombo("vol_down") }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = "Ses Azalt", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.VolumeDown, contentDescription = "Volume Down", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { client.sendKeyCombo("vol_mute") }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = "Sessiz", tint = VeloColors.Amber, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = "Mute", tint = VeloColors.Amber, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { client.sendKeyCombo("vol_up") }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Ses Artır", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "Volume Up", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { client.sendKeyCombo("media_play") }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Oynat/Duraklat", tint = VeloColors.Emerald, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play/Pause", tint = VeloColors.Emerald, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { client.sendKeyCombo("alt_tab") }, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.SwapHoriz, contentDescription = "Alt+Tab", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = { client.sendKeyCombo("task_manager") }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Memory, contentDescription = "Görev Yöneticisi", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Memory, contentDescription = "Task Manager", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
                     }
                     if (monitors.size > 1) {
                         IconButton(
                             onClick = { activeMonitor = (activeMonitor % monitors.size) + 1 },
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.Rounded.Monitor, contentDescription = "Monitör Değiştir", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Monitor, contentDescription = "Switch Monitor", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
                         }
                     }
                     IconButton(onClick = { client.sendSystemAction("lock_pc") }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Lock, contentDescription = "PC Kilitle", tint = VeloColors.Crimson, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Lock, contentDescription = "Lock PC", tint = VeloColors.Crimson, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1005,14 +1005,14 @@ fun RemoteDesktopScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    HoldMouseButton(label = "Sol", client = client)
+                    HoldMouseButton(label = "Left", client = client)
                     Surface(
                         onClick = {
                             val next = !dragLocked
                             dragLocked = next
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendMouseClick("left", if (next) "down" else "up")
-                            toastMessage = if (next) "Sürükleme kilidi açık" else "Sürükleme bırakıldı"
+                            toastMessage = if (next) "Drag lock on" else "Drag released"
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = if (dragLocked) VeloColors.AmberMuted else VeloColors.Surface,
@@ -1026,12 +1026,12 @@ fun RemoteDesktopScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.OpenWith,
-                                contentDescription = "Sürükle",
+                                contentDescription = "Drag",
                                 tint = if (dragLocked) VeloColors.Amber else VeloColors.TextPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Sürükle",
+                                text = "Drag",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (dragLocked) VeloColors.Amber else VeloColors.TextPrimary
                             )
@@ -1051,7 +1051,7 @@ fun RemoteDesktopScreen(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier.padding(horizontal = 10.dp)
                         ) {
-                            Text("Sağ", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary)
+                            Text("Right", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextPrimary)
                         }
                     }
                 }
@@ -1078,7 +1078,7 @@ fun RemoteDesktopScreen(
                     .align(Alignment.BottomCenter)
             ) {
                 Text(
-                    text = "Çıkmak için tekrar geri yap",
+                    text = "Press back again to exit",
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = VeloColors.Amber

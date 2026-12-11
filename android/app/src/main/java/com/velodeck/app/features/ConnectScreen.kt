@@ -163,7 +163,7 @@ fun ConnectScreen(
                         style = MaterialTheme.typography.headlineLarge
                     )
                     Text(
-                        text = "Yerel PC Kontrol Merkezi",
+                        text = "Local PC Control Hub",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -184,10 +184,10 @@ fun ConnectScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = VeloColors.Cyan)
-                            Text("PC ile bağlantı kuruluyor...", style = MaterialTheme.typography.bodyMedium)
+                            Text("Connecting to PC...", style = MaterialTheme.typography.bodyMedium)
                         }
                         TextButton(onClick = { client.cancelConnect() }) {
-                            Text("İptal", color = VeloColors.Amber, fontWeight = FontWeight.SemiBold)
+                            Text("Cancel", color = VeloColors.Amber, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -208,7 +208,7 @@ fun ConnectScreen(
             }
 
             if (savedHosts.isNotEmpty()) {
-                VeloSectionLabel("Kayıtlı Bilgisayarlar")
+                VeloSectionLabel("Saved PCs")
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     savedHosts.forEach { saved ->
                         SavedHostCard(
@@ -257,7 +257,7 @@ fun ConnectScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val tabs = listOf(
-                        "QR Tara" to Icons.Rounded.QrCodeScanner,
+                        "Scan QR" to Icons.Rounded.QrCodeScanner,
                         "USB" to Icons.Rounded.Usb,
                         "Wi-Fi" to Icons.Rounded.Wifi
                     )
@@ -324,7 +324,7 @@ fun ConnectScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("USB Kablo Köprüsü", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("USB Cable Bridge", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Surface(
                                 shape = CircleShape,
                                 color = VeloColors.EmeraldMuted,
@@ -340,9 +340,9 @@ fun ConnectScreen(
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            UsbStepRow("1", "Telefonu USB ile PC'ye bağla (USB Hata Ayıklama açık).")
-                            UsbStepRow("2", "PC'deki VeloDeck panelinde 'USB (ADB) Bağla'ya bas.")
-                            UsbStepRow("3", "PC ekranındaki 6 haneli oturum PIN'ini gir.")
+                            UsbStepRow("1", "Connect the phone to the PC via USB (USB debugging on).")
+                            UsbStepRow("2", "Press 'Connect USB (ADB)' in the VeloDeck panel on the PC.")
+                            UsbStepRow("3", "Enter the 6-digit session PIN shown on the PC.")
                         }
                         PinField(pin = pin, onPinChange = { pin = it })
                         Button(
@@ -357,7 +357,7 @@ fun ConnectScreen(
                                 contentColor = VeloColors.Canvas
                             )
                         ) {
-                            Text("USB (Tek Tık) Bağlan", fontWeight = FontWeight.Bold)
+                            Text("Connect USB (One Tap)", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -367,12 +367,12 @@ fun ConnectScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Manuel Wi-Fi Bağlantısı", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Manual Wi-Fi Connection", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 value = host,
                                 onValueChange = { host = it },
-                                label = { Text("PC IP Adresi") },
+                                label = { Text("PC IP Address") },
                                 placeholder = { Text("192.168.1.100") },
                                 singleLine = true,
                                 modifier = Modifier.weight(2f),
@@ -408,7 +408,7 @@ fun ConnectScreen(
                                 contentColor = VeloColors.Canvas
                             )
                         ) {
-                            Text("Wi-Fi ile Bağlan", fontWeight = FontWeight.Bold)
+                            Text("Connect via Wi-Fi", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -437,7 +437,7 @@ fun ConnectScreen(
                     }
                 ) {
                     Text(
-                        text = if (checkingUpdate) "Kontrol ediliyor..." else "Güncelleme Kontrol",
+                        text = if (checkingUpdate) "Checking..." else "Check for Updates",
                         color = VeloColors.Cyan,
                         style = MaterialTheme.typography.labelLarge
                     )
@@ -459,9 +459,9 @@ fun ConnectScreen(
                     ) {
                         Text(
                             text = when {
-                                !upd.ok -> "Güncelleme kontrol edilemedi (${upd.error})"
-                                upd.updateAvailable -> "Yeni sürüm mevcut: v${upd.latestVersion}"
-                                else -> "Uygulama güncel (v${upd.currentVersion})"
+                                !upd.ok -> "Could not check for updates (${upd.error})"
+                                upd.updateAvailable -> "New version available: v${upd.latestVersion}"
+                                else -> "App is up to date (v${upd.currentVersion})"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = VeloColors.TextPrimary,
@@ -474,7 +474,7 @@ fun ConnectScreen(
                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
                                 }
                             }) {
-                                Text("İndir", color = VeloColors.Emerald, fontWeight = FontWeight.Bold)
+                                Text("Download", color = VeloColors.Emerald, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -532,7 +532,7 @@ private fun SavedHostCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val trustSuffix = if (saved.deviceKey.isNotBlank()) " • Güvenilir" else ""
+                    val trustSuffix = if (saved.deviceKey.isNotBlank()) " • Trusted" else ""
                     Text(
                         text = "${saved.host}:${saved.port} • ${saved.transport.uppercase()}$trustSuffix",
                         style = MaterialTheme.typography.bodySmall,
@@ -546,7 +546,7 @@ private fun SavedHostCard(
                     color = VeloColors.Cyan
                 ) {
                     Text(
-                        text = "Bağlan",
+                        text = "Connect",
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                         style = MaterialTheme.typography.labelLarge,
                         color = VeloColors.Canvas,
@@ -559,7 +559,7 @@ private fun SavedHostCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Kayıtlı bilgisayarı kaldır",
+                        contentDescription = "Remove saved PC",
                         tint = VeloColors.TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -574,7 +574,7 @@ private fun SavedHostCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Açılışta otomatik bağlan",
+                    text = "Auto-connect on launch",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (autoConnect) VeloColors.Emerald else VeloColors.TextSecondary
                 )
@@ -593,10 +593,10 @@ private fun AutoLaunchModeCard(
     onSelect: (DeckMode) -> Unit
 ) {
     val options = listOf(
-        DeckMode.HOME to "Ana Ekran",
-        DeckMode.RACE to "Direksiyon",
+        DeckMode.HOME to "Home",
+        DeckMode.RACE to "Wheel",
         DeckMode.GAMEPAD to "Gamepad",
-        DeckMode.CUSTOM_PAD to "Özel Kontrolcü",
+        DeckMode.CUSTOM_PAD to "Custom Controller",
         DeckMode.TOUCHPAD to "Touchpad"
     )
     VeloGlassCard(cornerRadius = 14.dp) {
@@ -607,7 +607,7 @@ private fun AutoLaunchModeCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Otomatik bağlanınca direkt aç",
+                text = "Open last mode after auto-connect",
                 style = MaterialTheme.typography.labelLarge,
                 color = VeloColors.TextSecondary
             )
@@ -672,7 +672,7 @@ private fun PinField(pin: String, onPinChange: (String) -> Unit) {
     OutlinedTextField(
         value = pin,
         onValueChange = { onPinChange(it.filter(Char::isDigit).take(6)) },
-        label = { Text("6 Haneli PIN") },
+        label = { Text("6-digit PIN") },
         placeholder = { Text("••••••") },
         singleLine = true,
         textStyle = MaterialTheme.typography.titleLarge.copy(
@@ -760,19 +760,19 @@ private fun QrScannerCard(
                     }
                 }
                 Text(
-                    text = "QR Okutmak İçin Dokun",
+                    text = "Tap to Scan QR",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Kamera yalnızca sen dokunduğunda açılır; üstteki kayıtlı bilgisayarlardan da tek dokunuşla bağlanabilirsin.",
+                    text = "The camera opens only when you tap; you can also connect to a saved PC above with one tap.",
                     style = MaterialTheme.typography.bodySmall,
                     color = VeloColors.TextSecondary,
                     textAlign = TextAlign.Center
                 )
                 if (permissionDeniedNote) {
                     Text(
-                        text = "Kamera izni verilmedi. İstersen USB veya Wi-Fi sekmesini de kullanabilirsin.",
+                        text = "Camera permission was not granted. You can still use the USB or Wi-Fi tab.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.Amber,
                         textAlign = TextAlign.Center
@@ -787,7 +787,7 @@ private fun QrScannerCard(
                     ),
                     modifier = Modifier.height(46.dp)
                 ) {
-                    Text("Kamerayı Aç ve Tara", fontWeight = FontWeight.Bold)
+                    Text("Open Camera & Scan", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -820,12 +820,12 @@ private fun QrScannerCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Kamerayı Kapat",
+                            contentDescription = "Close Camera",
                             tint = VeloColors.TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Kapat",
+                            text = "Close",
                             style = MaterialTheme.typography.labelLarge,
                             color = VeloColors.TextPrimary
                         )
@@ -840,7 +840,7 @@ private fun QrScannerCard(
                         .padding(bottom = 12.dp)
                 ) {
                     Text(
-                        text = "PC ekranındaki QR kodu çerçeveye hizala",
+                        text = "Align the QR code on the PC screen with the frame",
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.TextPrimary

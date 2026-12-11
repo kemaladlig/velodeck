@@ -38,7 +38,7 @@ object PhoneFileProvider {
         val base = rawName.replace('\\', '/').substringAfterLast('/').trim()
         val cleaned = invalidCharsRegex.replace(base, "_").trim('.', ' ')
         if (cleaned.isBlank() || cleaned == "." || cleaned == "..") {
-            return "dosya.bin"
+            return "file.bin"
         }
         return cleaned.take(180)
     }
@@ -53,7 +53,7 @@ object PhoneFileProvider {
         val candidate = if (rawPath.isNullOrBlank()) rootCanon else File(rawPath)
         val canon = candidate.canonicalFile
         if (canon != rootCanon && !canon.path.startsWith(rootPrefix)) {
-            throw SecurityException("İzin verilen depolama kökü dışına çıkılamaz.")
+            throw SecurityException("Cannot leave the allowed storage roots.")
         }
         return canon
     }
@@ -74,14 +74,14 @@ object PhoneFileProvider {
 
     fun buildRoots(rootDir: File): List<PhoneFileRoot> {
         val rootCanon = rootDir.canonicalFile
-        val roots = mutableListOf(PhoneFileRoot("Dahili Depolama", rootCanon.path))
+        val roots = mutableListOf(PhoneFileRoot("Internal Storage", rootCanon.path))
         val candidates = listOf(
-            "Download" to "İndirilenler",
-            "DCIM" to "Kamera (DCIM)",
-            "Pictures" to "Resimler",
-            "Documents" to "Belgeler",
-            "Music" to "Müzik",
-            "Movies" to "Videolar"
+            "Download" to "Downloads",
+            "DCIM" to "Camera (DCIM)",
+            "Pictures" to "Pictures",
+            "Documents" to "Documents",
+            "Music" to "Music",
+            "Movies" to "Movies"
         )
         for ((sub, label) in candidates) {
             val f = File(rootCanon, sub)
@@ -95,9 +95,9 @@ object PhoneFileProvider {
     fun listDirectory(rootDir: File, rawPath: String?): PhoneDirListing {
         val rootCanon = rootDir.canonicalFile
         val target = resolveSafeTarget(rootCanon, rawPath)
-        require(target.exists() && target.isDirectory) { "Klasör bulunamadı: ${target.path}" }
+        require(target.exists() && target.isDirectory) { "Folder not found: ${target.path}" }
 
-        val rawFiles = target.listFiles() ?: throw SecurityException("Klasör okunamadı: ${target.path}")
+        val rawFiles = target.listFiles() ?: throw SecurityException("Folder could not be read: ${target.path}")
         val entries = rawFiles
             .asSequence()
             .filter { runCatching { it.exists() }.getOrDefault(false) }

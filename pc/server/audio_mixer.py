@@ -44,7 +44,7 @@ _FRIENDLY_APP_NAMES: dict[str, str] = {
 def friendly_app_name(exe_name: str, is_system: bool = False) -> str:
     """Convert an executable filename into a clean display name."""
     if is_system or not exe_name:
-        return "Sistem Sesleri"
+        return "System Sounds"
     clean = exe_name.strip()
     low = clean.lower()
     if low in _FRIENDLY_APP_NAMES:
@@ -52,7 +52,7 @@ def friendly_app_name(exe_name: str, is_system: bool = False) -> str:
     stem = clean[:-4] if low.endswith(".exe") else clean
     stem = stem.replace("_", " ").replace("-", " ").strip()
     if not stem:
-        return "Uygulama"
+        return "Application"
     return stem[:1].upper() + stem[1:]
 
 

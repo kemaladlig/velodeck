@@ -9,19 +9,19 @@ import kotlin.math.roundToInt
 
 @Serializable
 enum class ControllerOutputMode(val label: String) {
-    RACE("Direksiyon / vJoy"),
-    GAMEPAD("Xbox 360 Kolu")
+    RACE("Wheel / vJoy"),
+    GAMEPAD("Xbox 360 Pad")
 }
 
 @Serializable
 enum class CustomWidgetType(val label: String, val description: String) {
-    BUTTON("Buton", "Dokunmatik basılı tut veya kilitle (Toggle) tuşu"),
-    SLIDER("Kaydırak", "Direksiyon veya gaz/fren için yatay/dikey kaydırak"),
-    TOUCH_ZONE("Dokunmatik Alan", "İmleçsiz serbest yönlendirme veya analog alan"),
-    PEDAL("Pedal", "Analog veya %25/%50/%100 kademeli dikey pedal"),
-    THUMBSTICK("Analog Çubuk", "Klasik 2D yön çubuğu"),
-    DPAD("D-Pad", "4 yönlü dijital kontrol kümesi"),
-    KEY_BUTTON("Klavye Tuşu", "PC klavyesindeki herhangi bir tuşu taklit eder (W, Boşluk, F5, Shift+W)")
+    BUTTON("Button", "Hold or toggle a button"),
+    SLIDER("Slider", "Horizontal/vertical slider for steering or pedals"),
+    TOUCH_ZONE("Touch Area", "Free-direction or analog touch area"),
+    PEDAL("Pedal", "Analog or stepped vertical pedal"),
+    THUMBSTICK("Analog Stick", "Classic 2D stick"),
+    DPAD("D-Pad", "4-way digital pad"),
+    KEY_BUTTON("Keyboard Key", "Mimics any PC key (W, Space, F5, Shift+W)")
 }
 
 @Serializable
@@ -33,17 +33,17 @@ enum class WidgetBinding(
     val is2DStick: Boolean = false,
     val isSteerButton: Boolean = false
 ) {
-    STEER("Direksiyon (X)", isBidirectional = true),
-    STEER_LEFT("Sola Dön ◀", isSteerButton = true),
-    STEER_RIGHT("Sağa Dön ▶", isSteerButton = true),
-    THROTTLE("Gaz (RT)", isUnitAxis = true),
-    BRAKE("Fren (LT)", isUnitAxis = true),
-    LEFT_STICK("Sol Analog (2D)", isBidirectional = true, is2DStick = true),
-    RIGHT_STICK("Sağ Analog (2D)", isBidirectional = true, is2DStick = true),
-    LEFT_STICK_X("Sol Analog X", isBidirectional = true),
-    RIGHT_STICK_X("Sağ Analog X", isBidirectional = true),
-    DPAD_CLUSTER("D-Pad (4 Yön)"),
-    KEYBOARD_KEY("Klavye Tuşu"),
+    STEER("Steering (X)", isBidirectional = true),
+    STEER_LEFT("Turn Left ◀", isSteerButton = true),
+    STEER_RIGHT("Turn Right ▶", isSteerButton = true),
+    THROTTLE("Throttle (RT)", isUnitAxis = true),
+    BRAKE("Brake (LT)", isUnitAxis = true),
+    LEFT_STICK("Left Stick (2D)", isBidirectional = true, is2DStick = true),
+    RIGHT_STICK("Right Stick (2D)", isBidirectional = true, is2DStick = true),
+    LEFT_STICK_X("Left Stick X", isBidirectional = true),
+    RIGHT_STICK_X("Right Stick X", isBidirectional = true),
+    DPAD_CLUSTER("D-Pad (4-way)"),
+    KEYBOARD_KEY("Keyboard Key"),
 
     BTN_A("A", buttonBit = XInputButtons.A),
     BTN_B("B", buttonBit = XInputButtons.B),
@@ -53,12 +53,12 @@ enum class WidgetBinding(
     BTN_RB("RB", buttonBit = XInputButtons.RB),
     BTN_BACK("BACK", buttonBit = XInputButtons.BACK),
     BTN_START("START", buttonBit = XInputButtons.START),
-    BTN_LS("LS (Sol Bas)", buttonBit = XInputButtons.LEFT_THUMB),
-    BTN_RS("RS (Sağ Bas)", buttonBit = XInputButtons.RIGHT_THUMB),
-    BTN_DPAD_UP("Yön ▲", buttonBit = XInputButtons.DPAD_UP),
-    BTN_DPAD_DOWN("Yön ▼", buttonBit = XInputButtons.DPAD_DOWN),
-    BTN_DPAD_LEFT("Yön ◀", buttonBit = XInputButtons.DPAD_LEFT),
-    BTN_DPAD_RIGHT("Yön ▶", buttonBit = XInputButtons.DPAD_RIGHT);
+    BTN_LS("LS (L3)", buttonBit = XInputButtons.LEFT_THUMB),
+    BTN_RS("RS (R3)", buttonBit = XInputButtons.RIGHT_THUMB),
+    BTN_DPAD_UP("D-Pad ▲", buttonBit = XInputButtons.DPAD_UP),
+    BTN_DPAD_DOWN("D-Pad ▼", buttonBit = XInputButtons.DPAD_DOWN),
+    BTN_DPAD_LEFT("D-Pad ◀", buttonBit = XInputButtons.DPAD_LEFT),
+    BTN_DPAD_RIGHT("D-Pad ▶", buttonBit = XInputButtons.DPAD_RIGHT);
 
     companion object {
         val allButtons: List<WidgetBinding> = entries.filter { it.buttonBit != 0 }
@@ -77,37 +77,37 @@ enum class WidgetBinding(
 
 @Serializable
 enum class WidgetShape(val label: String) {
-    RECT("Kare/Kutu"),
-    PILL("Kapsül"),
-    ROUND("Yuvarlak")
+    RECT("Box"),
+    PILL("Pill"),
+    ROUND("Round")
 }
 
 @Serializable
 enum class WidgetAccent(val label: String) {
-    CYAN("Camgöbeği"),
-    EMERALD("Zümrüt"),
-    AMBER("Kehribar"),
-    CRIMSON("Kırmızı"),
-    VIOLET("Mor"),
-    NEUTRAL("Nötr")
+    CYAN("Cyan"),
+    EMERALD("Emerald"),
+    AMBER("Amber"),
+    CRIMSON("Crimson"),
+    VIOLET("Violet"),
+    NEUTRAL("Neutral")
 }
 
 @Serializable
 enum class SliderBehavior(val label: String) {
-    AUTO_CENTER("Bırakınca Merkezle"),
-    STICKY("Son Konumda Kal")
+    AUTO_CENTER("Auto-center"),
+    STICKY("Sticky")
 }
 
 @Serializable
 enum class ZoneMode(val label: String) {
-    ABSOLUTE("Sabit Alan"),
-    RELATIVE("Göreli Sürükle")
+    ABSOLUTE("Absolute"),
+    RELATIVE("Relative Drag")
 }
 
 @Serializable
 enum class SteerButtonMode(val label: String, val description: String) {
-    ARCADE("Anlık (Arcade)", "Basılı tutunca seçilen güç anında uygulanır"),
-    PROGRESSIVE("Kademeli (Progressive)", "Güç kısa bir rampayla artar; hassas şerit geçişleri")
+    ARCADE("Instant (Arcade)", "Full power applies instantly while held"),
+    PROGRESSIVE("Ramped (Progressive)", "Power ramps up for smooth lane changes")
 }
 
 /**
@@ -132,7 +132,7 @@ object KeyboardKeyCatalog {
         for (c in 'a'..'z') add(KeyOption(c.toString(), c.uppercaseChar().toString()))
         for (d in 0..9) add(KeyOption(d.toString(), d.toString()))
         for (f in 1..12) add(KeyOption("f$f", "F$f"))
-        add(KeyOption("space", "Boşluk"))
+        add(KeyOption("space", "Space"))
         add(KeyOption("enter", "Enter"))
         add(KeyOption("escape", "Esc"))
         add(KeyOption("tab", "Tab"))
@@ -260,7 +260,7 @@ data class CombinedGamepadFrame(
 object CustomControllerPresets {
     val forzaSliderWheel = CustomControllerLayout(
         id = "tpl_forza_slider",
-        name = "Forza Kaydıraklı Direksiyon",
+        name = "Forza Slider Wheel",
         outputMode = ControllerOutputMode.RACE,
         gridSnap = true,
         widgets = listOf(
@@ -268,7 +268,7 @@ object CustomControllerPresets {
                 id = "w_steer_slider",
                 type = CustomWidgetType.SLIDER,
                 binding = WidgetBinding.STEER,
-                label = "DİREKSİYON",
+                label = "STEERING",
                 x = 0.03f, y = 0.44f, w = 0.44f, h = 0.34f,
                 shape = WidgetShape.PILL,
                 accent = WidgetAccent.CYAN,
@@ -281,7 +281,7 @@ object CustomControllerPresets {
                 id = "w_shift_down",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_X,
-                label = "VİTES - (X)",
+                label = "GEAR - (X)",
                 x = 0.03f, y = 0.08f, w = 0.14f, h = 0.22f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.VIOLET
@@ -290,7 +290,7 @@ object CustomControllerPresets {
                 id = "w_shift_up",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_B,
-                label = "VİTES + (B)",
+                label = "GEAR + (B)",
                 x = 0.19f, y = 0.08f, w = 0.14f, h = 0.22f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.EMERALD
@@ -299,7 +299,7 @@ object CustomControllerPresets {
                 id = "w_rewind",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_Y,
-                label = "GERİ SAR",
+                label = "REWIND",
                 x = 0.35f, y = 0.08f, w = 0.12f, h = 0.22f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.AMBER
@@ -308,7 +308,7 @@ object CustomControllerPresets {
                 id = "w_handbrake",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_A,
-                label = "EL FRENİ",
+                label = "HANDBRAKE",
                 x = 0.49f, y = 0.48f, w = 0.16f, h = 0.30f,
                 shape = WidgetShape.ROUND,
                 accent = WidgetAccent.CRIMSON
@@ -317,7 +317,7 @@ object CustomControllerPresets {
                 id = "w_back",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_BACK,
-                label = "HARİTA",
+                label = "MAP",
                 x = 0.49f, y = 0.08f, w = 0.08f, h = 0.16f,
                 shape = WidgetShape.PILL,
                 accent = WidgetAccent.NEUTRAL
@@ -326,7 +326,7 @@ object CustomControllerPresets {
                 id = "w_start",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_START,
-                label = "MENÜ",
+                label = "MENU",
                 x = 0.58f, y = 0.08f, w = 0.08f, h = 0.16f,
                 shape = WidgetShape.PILL,
                 accent = WidgetAccent.NEUTRAL
@@ -335,7 +335,7 @@ object CustomControllerPresets {
                 id = "w_brake_pedal",
                 type = CustomWidgetType.PEDAL,
                 binding = WidgetBinding.BRAKE,
-                label = "FREN",
+                label = "BRAKE",
                 x = 0.68f, y = 0.08f, w = 0.14f, h = 0.84f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.CRIMSON,
@@ -345,7 +345,7 @@ object CustomControllerPresets {
                 id = "w_gas_pedal",
                 type = CustomWidgetType.PEDAL,
                 binding = WidgetBinding.THROTTLE,
-                label = "GAZ",
+                label = "THROTTLE",
                 x = 0.84f, y = 0.08f, w = 0.14f, h = 0.84f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.EMERALD,
@@ -356,7 +356,7 @@ object CustomControllerPresets {
 
     val forzaTouchXbox = CustomControllerLayout(
         id = "tpl_forza_zone",
-        name = "Forza Alanlı Xbox",
+        name = "Forza Touch Xbox",
         outputMode = ControllerOutputMode.GAMEPAD,
         gridSnap = true,
         widgets = listOf(
@@ -364,7 +364,7 @@ object CustomControllerPresets {
                 id = "w_zone_steer",
                 type = CustomWidgetType.TOUCH_ZONE,
                 binding = WidgetBinding.LEFT_STICK_X,
-                label = "DOKUNMATİK ALAN (DÖNÜŞ)",
+                label = "TOUCH AREA (STEER)",
                 x = 0.03f, y = 0.12f, w = 0.42f, h = 0.78f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.CYAN,
@@ -376,7 +376,7 @@ object CustomControllerPresets {
                 id = "w_btn_x",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_X,
-                label = "VİTES -",
+                label = "GEAR -",
                 x = 0.47f, y = 0.12f, w = 0.10f, h = 0.22f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.VIOLET
@@ -385,7 +385,7 @@ object CustomControllerPresets {
                 id = "w_btn_b",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_B,
-                label = "VİTES +",
+                label = "GEAR +",
                 x = 0.58f, y = 0.12f, w = 0.10f, h = 0.22f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.EMERALD
@@ -394,7 +394,7 @@ object CustomControllerPresets {
                 id = "w_btn_a",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_A,
-                label = "EL FRENİ (A)",
+                label = "HANDBRAKE (A)",
                 x = 0.47f, y = 0.38f, w = 0.21f, h = 0.24f,
                 shape = WidgetShape.PILL,
                 accent = WidgetAccent.CRIMSON
@@ -403,7 +403,7 @@ object CustomControllerPresets {
                 id = "w_btn_y",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_Y,
-                label = "GERİ SAR (Y)",
+                label = "REWIND (Y)",
                 x = 0.47f, y = 0.66f, w = 0.21f, h = 0.24f,
                 shape = WidgetShape.PILL,
                 accent = WidgetAccent.AMBER
@@ -412,7 +412,7 @@ object CustomControllerPresets {
                 id = "w_zone_lt",
                 type = CustomWidgetType.PEDAL,
                 binding = WidgetBinding.BRAKE,
-                label = "FREN (LT)",
+                label = "BRAKE (LT)",
                 x = 0.70f, y = 0.10f, w = 0.13f, h = 0.80f,
                 accent = WidgetAccent.CRIMSON,
                 pedalMode = PedalMode.ANALOG_UP.wireName
@@ -421,7 +421,7 @@ object CustomControllerPresets {
                 id = "w_zone_rt",
                 type = CustomWidgetType.PEDAL,
                 binding = WidgetBinding.THROTTLE,
-                label = "GAZ (RT)",
+                label = "THROTTLE (RT)",
                 x = 0.85f, y = 0.10f, w = 0.13f, h = 0.80f,
                 accent = WidgetAccent.EMERALD,
                 pedalMode = PedalMode.ANALOG_UP.wireName
@@ -431,7 +431,7 @@ object CustomControllerPresets {
 
     val classicCustomXbox = CustomControllerLayout(
         id = "tpl_classic_xbox",
-        name = "Özelleştirilebilir Xbox",
+        name = "Custom Xbox",
         outputMode = ControllerOutputMode.GAMEPAD,
         gridSnap = true,
         widgets = listOf(
@@ -484,13 +484,13 @@ object CustomControllerPresets {
 
     val blankCanvas = CustomControllerLayout(
         id = "tpl_blank",
-        name = "Boş Şablon",
+        name = "Blank Canvas",
         outputMode = ControllerOutputMode.RACE,
         gridSnap = true,
         widgets = listOf(
             CustomWidget(
                 id = "w_blank_slider", type = CustomWidgetType.SLIDER, binding = WidgetBinding.STEER,
-                label = "KAYDIRAK", x = 0.06f, y = 0.35f, w = 0.40f, h = 0.32f, shape = WidgetShape.PILL, accent = WidgetAccent.CYAN
+                label = "SLIDER", x = 0.06f, y = 0.35f, w = 0.40f, h = 0.32f, shape = WidgetShape.PILL, accent = WidgetAccent.CYAN
             ),
             CustomWidget(
                 id = "w_blank_a", type = CustomWidgetType.BUTTON, binding = WidgetBinding.BTN_A,
@@ -501,7 +501,7 @@ object CustomControllerPresets {
 
     val buttonSteerRace = CustomControllerLayout(
         id = "tpl_button_steer_race",
-        name = "Tuşlu Yarış (Sol/Sağ)",
+        name = "Button Steering",
         outputMode = ControllerOutputMode.RACE,
         gridSnap = true,
         widgets = listOf(
@@ -509,7 +509,7 @@ object CustomControllerPresets {
                 id = "w_steer_left",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.STEER_LEFT,
-                label = "SOL ◀",
+                label = "LEFT ◀",
                 x = 0.03f, y = 0.44f, w = 0.21f, h = 0.46f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.CYAN,
@@ -519,7 +519,7 @@ object CustomControllerPresets {
                 id = "w_steer_right",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.STEER_RIGHT,
-                label = "SAĞ ▶",
+                label = "RIGHT ▶",
                 x = 0.26f, y = 0.44f, w = 0.21f, h = 0.46f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.CYAN,
@@ -529,7 +529,7 @@ object CustomControllerPresets {
                 id = "w_bs_shift_down",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_X,
-                label = "VİTES -",
+                label = "GEAR -",
                 x = 0.03f, y = 0.08f, w = 0.14f, h = 0.24f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.VIOLET
@@ -538,7 +538,7 @@ object CustomControllerPresets {
                 id = "w_bs_shift_up",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_B,
-                label = "VİTES +",
+                label = "GEAR +",
                 x = 0.19f, y = 0.08f, w = 0.14f, h = 0.24f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.EMERALD
@@ -547,7 +547,7 @@ object CustomControllerPresets {
                 id = "w_bs_rewind",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_Y,
-                label = "GERİ SAR",
+                label = "REWIND",
                 x = 0.35f, y = 0.08f, w = 0.12f, h = 0.24f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.AMBER
@@ -556,7 +556,7 @@ object CustomControllerPresets {
                 id = "w_bs_handbrake",
                 type = CustomWidgetType.BUTTON,
                 binding = WidgetBinding.BTN_A,
-                label = "EL FRENİ",
+                label = "HANDBRAKE",
                 x = 0.49f, y = 0.50f, w = 0.16f, h = 0.34f,
                 shape = WidgetShape.ROUND,
                 accent = WidgetAccent.CRIMSON
@@ -565,7 +565,7 @@ object CustomControllerPresets {
                 id = "w_bs_brake",
                 type = CustomWidgetType.PEDAL,
                 binding = WidgetBinding.BRAKE,
-                label = "FREN",
+                label = "BRAKE",
                 x = 0.68f, y = 0.08f, w = 0.14f, h = 0.84f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.CRIMSON,
@@ -576,7 +576,7 @@ object CustomControllerPresets {
                 id = "w_bs_gas",
                 type = CustomWidgetType.PEDAL,
                 binding = WidgetBinding.THROTTLE,
-                label = "GAZ",
+                label = "THROTTLE",
                 x = 0.84f, y = 0.08f, w = 0.14f, h = 0.84f,
                 shape = WidgetShape.RECT,
                 accent = WidgetAccent.EMERALD,
@@ -588,7 +588,7 @@ object CustomControllerPresets {
 
     val keyboardRace = CustomControllerLayout(
         id = "tpl_keyboard_race",
-        name = "Klavye Yarış (WASD)",
+        name = "Keyboard Racing (WASD)",
         outputMode = ControllerOutputMode.RACE,
         gridSnap = true,
         widgets = listOf(
@@ -614,7 +614,7 @@ object CustomControllerPresets {
             ),
             CustomWidget(
                 id = "w_kb_space", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
-                label = "BOŞLUK", x = 0.60f, y = 0.58f, w = 0.22f, h = 0.34f,
+                label = "SPACE", x = 0.60f, y = 0.58f, w = 0.22f, h = 0.34f,
                 shape = WidgetShape.PILL, accent = WidgetAccent.VIOLET, keyboardKey = "space"
             ),
             CustomWidget(
@@ -901,7 +901,7 @@ object CustomControllerMath {
     fun sanitizeLayout(layout: CustomControllerLayout): CustomControllerLayout {
         val cleanWidgets = layout.widgets.take(36).map { clampWidget(it, gridSnap = false) }
         return layout.copy(
-            name = layout.name.trim().take(32).ifBlank { "Özel Düzen" },
+            name = layout.name.trim().take(32).ifBlank { "Custom Layout" },
             widgets = cleanWidgets
         )
     }

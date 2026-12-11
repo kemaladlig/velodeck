@@ -117,7 +117,7 @@ class CustomControllerModelTest {
 
         val single = CustomControllerMath.decodeSingleLayout(CustomControllerMath.encodeSingleLayout(CustomControllerPresets.forzaTouchXbox))
         assertNotNull(single)
-        assertEquals("Forza Alanlı Xbox", single!!.name)
+        assertEquals("Forza Touch Xbox", single!!.name)
     }
 
     @Test

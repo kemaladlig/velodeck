@@ -49,7 +49,7 @@ def parse_adb_devices(output: str) -> list[AdbDevice]:
 def list_devices() -> tuple[bool, list[AdbDevice], str]:
     adb = find_adb_executable()
     if not adb:
-        return False, [], "adb.exe bulunamadi."
+        return False, [], "adb.exe not found."
     try:
         proc = subprocess.run(
             [adb, "devices", "-l"],
@@ -59,7 +59,7 @@ def list_devices() -> tuple[bool, list[AdbDevice], str]:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0:
-            return True, [], proc.stderr.strip() or "ADB hatasi."
+            return True, [], proc.stderr.strip() or "ADB error."
         return True, parse_adb_devices(proc.stdout), ""
     except Exception as exc:
         return True, [], str(exc)
@@ -68,15 +68,15 @@ def list_devices() -> tuple[bool, list[AdbDevice], str]:
 def connect_usb_reverse(port: int = 8765, serial: str | None = None) -> tuple[bool, str]:
     adb = find_adb_executable()
     if not adb:
-        return False, "adb.exe bulunamadi."
+        return False, "adb.exe not found."
     found, devices, err = list_devices()
     if err:
         return False, err
     authorized = [d for d in devices if d.state == "device"]
     if not authorized:
         if any(d.state == "unauthorized" for d in devices):
-            return False, "Telefonda USB Hata Ayiklama onay penceresini kabul et."
-        return False, "USB ile bagli cihaz yok (USB Hata Ayiklama acik olmali)."
+            return False, "Accept the USB debugging prompt on the phone."
+        return False, "No USB-connected device (USB debugging must be on)."
 
     target = serial or authorized[0].serial
     try:
@@ -88,9 +88,9 @@ def connect_usb_reverse(port: int = 8765, serial: str | None = None) -> tuple[bo
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if proc.returncode != 0:
-            return False, proc.stderr.strip() or "adb reverse basarisiz."
+            return False, proc.stderr.strip() or "adb reverse failed."
         model = next((d.model for d in authorized if d.serial == target and d.model), target)
-        return True, f"USB koprusu hazir ({model}, port {port})."
+        return True, f"USB bridge ready ({model}, port {port})."
     except Exception as exc:
         return False, str(exc)
 
@@ -112,16 +112,16 @@ def default_apk_path() -> Path:
 def install_apk(apk_path: Path | None = None, serial: str | None = None) -> tuple[bool, str]:
     adb = find_adb_executable()
     if not adb:
-        return False, "adb.exe bulunamadi."
+        return False, "adb.exe not found."
     apk = apk_path or default_apk_path()
     if not apk.is_file():
-        return False, f"APK henuz derlenmemis: {apk}"
+        return False, f"APK has not been built yet: {apk}"
     _, devices, err = list_devices()
     if err:
         return False, err
     authorized = [d for d in devices if d.state == "device"]
     if not authorized:
-        return False, "USB ile yetkili Android cihaz bagli degil."
+        return False, "No authorized Android device connected over USB."
     target = serial or authorized[0].serial
     try:
         proc = subprocess.run(
@@ -133,7 +133,7 @@ def install_apk(apk_path: Path | None = None, serial: str | None = None) -> tupl
         )
         out = (proc.stdout + "\n" + proc.stderr).strip()
         if proc.returncode != 0 or "Failure" in out:
-            return False, out or "APK kurulumu basarisiz."
-        return True, "VeloDeck APK telefona kuruldu."
+            return False, out or "APK install failed."
+        return True, "VeloDeck APK installed on the phone."
     except Exception as exc:
         return False, str(exc)

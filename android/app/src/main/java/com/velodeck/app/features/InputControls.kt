@@ -132,7 +132,7 @@ fun PcKeyboardBar(
                     IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
                         Icon(
                             Icons.Rounded.Close,
-                            contentDescription = "Klavyeyi Kapat",
+                            contentDescription = "Hide Keyboard",
                             tint = VeloColors.TextSecondary
                         )
                     }
@@ -157,7 +157,7 @@ fun PcKeyboardBar(
                         }
                         liveText = if (next.length > 48) next.takeLast(12) else next
                     },
-                    placeholder = { Text("Yaz...", maxLines = 1) },
+                    placeholder = { Text("Type...", maxLines = 1) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
@@ -190,7 +190,7 @@ fun PcKeyboardBar(
                     client.sendKeyAction("backspace", "tap")
                     if (liveText.isNotEmpty()) liveText = liveText.dropLast(1)
                 }) {
-                    Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Sil", tint = VeloColors.TextSecondary)
+                    Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Delete", tint = VeloColors.TextSecondary)
                 }
                 IconButton(onClick = {
                     client.sendKeyAction("enter", "tap")
@@ -215,10 +215,10 @@ fun PcKeyboardBar(
                 KeyActionChip("↑") { client.sendKeyAction("up", "tap"); releaseModifiers() }
                 KeyActionChip("↓") { client.sendKeyAction("down", "tap"); releaseModifiers() }
                 KeyActionChip("→") { client.sendKeyAction("right", "tap"); releaseModifiers() }
-                KeyActionChip("Kopyala") { client.sendKeyCombo("copy") }
-                KeyActionChip("Yapıştır") { client.sendKeyCombo("paste") }
-                KeyActionChip("Geri Al") { client.sendKeyCombo("undo") }
-                KeyActionChip("Tümünü Seç") { client.sendKeyCombo("select_all") }
+                KeyActionChip("Copy") { client.sendKeyCombo("copy") }
+                KeyActionChip("Paste") { client.sendKeyCombo("paste") }
+                KeyActionChip("Undo") { client.sendKeyCombo("undo") }
+                KeyActionChip("Select All") { client.sendKeyCombo("select_all") }
                 KeyActionChip("Alt+Tab") { client.sendKeyCombo("alt_tab") }
                 KeyActionChip("Win+Tab") { client.sendKeyCombo("win_tab") }
                 KeyActionChip("Win+D") { client.sendKeyCombo("win_d") }
@@ -273,11 +273,11 @@ fun TouchpadSettingsSheet(
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("İmleç ve Touchpad Ayarları", style = MaterialTheme.typography.titleLarge)
+            Text("Cursor & Touchpad Settings", style = MaterialTheme.typography.titleLarge)
 
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Fare Hızı", style = MaterialTheme.typography.bodyMedium)
+                    Text("Pointer Speed", style = MaterialTheme.typography.bodyMedium)
                     Text(String.format("%.1f×", config.mouseSens), style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
                 }
                 Slider(
@@ -294,8 +294,8 @@ fun TouchpadSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Hassas İvme (Precision)", style = MaterialTheme.typography.bodyMedium)
-                    Text("Yavaş kaydırınca milimetrik nişan, hızlı kaydırınca ekranı geçer.", style = MaterialTheme.typography.bodySmall)
+                    Text("Precision Acceleration", style = MaterialTheme.typography.bodyMedium)
+                    Text("Slow drags aim precisely; fast flicks cross the screen.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(
                     checked = config.acceleration,
@@ -305,7 +305,7 @@ fun TouchpadSettingsSheet(
 
             Column {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Kaydırma Hızı (Scroll)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Scroll Speed", style = MaterialTheme.typography.bodyMedium)
                     Text(String.format("%.1f×", config.scrollSens), style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
                 }
                 Slider(
@@ -322,8 +322,8 @@ fun TouchpadSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Doğal Kaydırma (Ters Scroll)", style = MaterialTheme.typography.bodyMedium)
-                    Text("Sayfayı parmağının gittiği yöne doğru kaydırır.", style = MaterialTheme.typography.bodySmall)
+                    Text("Natural Scrolling (Inverted)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Scrolls the page in the direction your finger moves.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(
                     checked = config.naturalScroll,
@@ -338,8 +338,8 @@ fun TouchpadSettingsSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("PC İmleç Haritası", style = MaterialTheme.typography.bodyMedium)
-                        Text("Gerçek fare imlecinin ekrandaki yerini canlı gösterir.", style = MaterialTheme.typography.bodySmall)
+                        Text("PC Cursor Map", style = MaterialTheme.typography.bodyMedium)
+                        Text("Shows where the real mouse cursor is on screen.", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(
                         checked = config.showRemoteCursor,
@@ -348,7 +348,7 @@ fun TouchpadSettingsSheet(
                 }
 
                 if (config.showRemoteCursor && monitors.size > 1) {
-                    Text("İmleç Monitörü", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Text("Cursor Monitor", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         monitors.forEach { mon ->
                             val active = config.cursorMonitor == mon.index
@@ -375,7 +375,7 @@ fun TouchpadSettingsSheet(
             }
 
             Text(
-                "İpucu: Çift dokun + sürükle = pencere/dosya taşıma • 2 parmak dokun = sağ tık • 3 parmak aşağı/yukarı = Masaüstü / Görevler.",
+                "Tip: double tap + drag = move window/file • 2-finger tap = right click • 3 fingers down/up = Desktop / Tasks.",
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(14.dp))

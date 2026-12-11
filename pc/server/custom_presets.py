@@ -197,7 +197,7 @@ def _sanitize_preset_record(payload: dict[str, Any]) -> dict[str, object]:
     raw_id = str(payload.get("id") or "").strip()
     preset_id = raw_id if CUSTOM_PRESET_ID_RE.match(raw_id) else f"user_{secrets.token_hex(4)}"
     raw_name = str(payload.get("name") or "").strip()
-    name = raw_name[:28].strip() or "Özel Profil"
+    name = raw_name[:28].strip() or "Custom Profile"
 
     fields = sanitize_race_profile_fields(payload)
     fields.pop("preset", None)

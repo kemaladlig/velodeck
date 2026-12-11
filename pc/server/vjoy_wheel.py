@@ -312,7 +312,7 @@ class VJoyWheel:
             self._dll = loaded
             return loaded
         except OSError as exc:
-            self._last_error = f"vJoyInterface.dll yuklenemedi: {exc}"
+            self._last_error = f"Could not load vJoyInterface.dll: {exc}"
             return None
 
     def _read_axis_range_locked(self, dll: Any, usage: int) -> tuple[int, int]:
@@ -329,7 +329,7 @@ class VJoyWheel:
     def _inspect_device_locked(self, dll: Any) -> tuple[bool, dict[str, object]]:
         cfg_exe = find_vjoy_config_exe(self._dll_path)
         if not bool(dll.vJoyEnabled()):
-            err = "vJoy surucusu kapali veya etkin degil."
+            err = "vJoy driver is off or not enabled."
             self._last_error = err
             return False, {
                 "dll_found": True,
@@ -345,7 +345,7 @@ class VJoyWheel:
 
         status = int(dll.GetVJDStatus(self._device_id))
         if status == VJD_STAT_MISS:
-            err = f"vJoy Cihaz #{self._device_id} tanimli degil."
+            err = f"vJoy device #{self._device_id} is not defined."
             self._last_error = err
             return False, {
                 "dll_found": True,
@@ -359,7 +359,7 @@ class VJoyWheel:
                 "error": err,
             }
         if status == VJD_STAT_BUSY:
-            err = f"vJoy Cihaz #{self._device_id} baska bir uygulama tarafindan kullaniliyor."
+            err = f"vJoy device #{self._device_id} is in use by another application."
             self._last_error = err
             return False, {
                 "dll_found": True,
@@ -373,7 +373,7 @@ class VJoyWheel:
                 "error": err,
             }
         if status not in (VJD_STAT_OWN, VJD_STAT_FREE):
-            err = f"vJoy Cihaz #{self._device_id} durumu bilinmiyor ({status})."
+            err = f"vJoy device #{self._device_id} status unknown ({status})."
             self._last_error = err
             return False, {
                 "dll_found": True,
@@ -430,15 +430,15 @@ class VJoyWheel:
 
         missing_axes: list[str] = []
         if HID_USAGE_X not in ranges:
-            missing_axes.append("X (Direksiyon)")
+            missing_axes.append("X (Steering)")
         if throttle_usage is None:
-            missing_axes.append("Y (Gaz)")
+            missing_axes.append("Y (Throttle)")
         if brake_usage is None:
-            missing_axes.append("Z/RZ (Fren)")
+            missing_axes.append("Z/RZ (Brake)")
 
         err = ""
         if missing_axes:
-            err = f"vJoy eksenleri eksik: {', '.join(missing_axes)}."
+            err = f"Missing vJoy axes: {', '.join(missing_axes)}."
         self._last_error = err
 
         return len(missing_axes) == 0, {
@@ -474,7 +474,7 @@ class VJoyWheel:
             dll = self._load_dll_locked()
             if dll is None:
                 cfg_exe = find_vjoy_config_exe(self._dll_path)
-                err = self._last_error or "vJoy surucusu kurulu degil (vJoyInterface.dll bulunamadi)."
+                err = self._last_error or "vJoy driver is not installed (vJoyInterface.dll not found)."
                 result: dict[str, object] = {
                     "dll_found": False,
                     "driver_enabled": False,
@@ -554,7 +554,7 @@ class VJoyWheel:
         dll = self._load_dll_locked()
         if dll is None:
             self._acquired = False
-            self._last_error = self._last_error or "vJoy surucusu kurulu degil (vJoyInterface.dll bulunamadi)."
+            self._last_error = self._last_error or "vJoy driver is not installed (vJoyInterface.dll not found)."
             return False
 
         ready, info = self._inspect_device_locked(dll)
@@ -567,7 +567,7 @@ class VJoyWheel:
 
         if not bool(dll.AcquireVJD(self._device_id)):
             self._acquired = False
-            self._last_error = f"vJoy Cihaz #{self._device_id} alinamadi (AcquireVJD basarisiz)."
+            self._last_error = f"Could not acquire vJoy device #{self._device_id} (AcquireVJD failed)."
             return False
 
         self._acquired = True
@@ -590,7 +590,7 @@ class VJoyWheel:
             ok = bool(self._dll.UpdateVJD(self._device_id, ctypes.byref(pos)))
             if not ok:
                 self._acquired = False
-                self._last_error = f"vJoy UpdateVJD basarisiz (Cihaz #{self._device_id})."
+                self._last_error = f"vJoy UpdateVJD failed (device #{self._device_id})."
             return ok
 
     def reset_neutral(self) -> None:
@@ -627,7 +627,7 @@ class VJoyWheel:
         if cfg_exe is None:
             return (
                 False,
-                "vJoyConfig.exe bulunamadi. Windows 11 uyumlu imzali vJoy 2.1.9.1 surucusunu kurun.",
+                "vJoyConfig.exe not found. Install the Windows 11 compatible signed vJoy 2.1.9.1 driver.",
             )
 
         cfg_str = str(cfg_exe).replace("'", "''")
@@ -661,12 +661,12 @@ class VJoyWheel:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return False, "vJoy yonetici yapilandirmasi zaman asimina ugradi."
+            return False, "vJoy admin configuration timed out."
         except Exception as exc:
-            return False, f"vJoy yapilandirmasi baslatilamadi: {exc}"
+            return False, f"Could not start vJoy configuration: {exc}"
 
         if proc.returncode != 0:
-            return False, "Yonetici izni iptal edildi veya vJoy yapilandirmasi basarisiz oldu."
+            return False, "Admin permission was cancelled or vJoy configuration failed."
 
         # Give Windows PnP a brief moment to enumerate the refreshed HID device
         deadline = time.monotonic() + 3.0
@@ -674,8 +674,8 @@ class VJoyWheel:
         while time.monotonic() < deadline:
             last_info = self.probe()
             if last_info.get("driver_enabled") and not last_info.get("error"):
-                return True, f"vJoy Cihaz #{self._device_id} DirectInput direksiyon olarak yapilandirildi."
+                return True, f"vJoy device #{self._device_id} configured as a DirectInput wheel."
             time.sleep(0.25)
 
-        err = str(last_info.get("error") or "vJoy surucusu etkinlestirilemedi.")
+        err = str(last_info.get("error") or "Could not enable the vJoy driver.")
         return False, err

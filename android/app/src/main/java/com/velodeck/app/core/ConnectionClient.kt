@@ -528,7 +528,7 @@ class ConnectionClient(context: Context) {
         } else {
             "user_${UUID.randomUUID().toString().replace("-", "").take(8)}"
         }
-        val name = obj.optString("name", "").trim().take(28).ifBlank { "Özel Profil" }
+        val name = obj.optString("name", "").trim().take(28).ifBlank { "Custom Profile" }
         val cfg = SteeringConfig(
             sensitivity = obj.optDouble("sensitivity", 1.0).toFloat().coerceIn(0.5f, 2.0f),
             maxAngleDeg = obj.optDouble("max_angle", 55.0).toFloat().coerceIn(25f, 90f),
@@ -539,7 +539,7 @@ class ConnectionClient(context: Context) {
             customCurveEnabled = obj.optBoolean("custom_curve_enabled", false),
             customCurve = parseCurveJson(obj.optJSONArray("custom_curve"))
         )
-        val subtitle = if (cfg.customCurveEnabled) "Özel grafik eğrisi" else "Kayıtlı özel profil"
+        val subtitle = if (cfg.customCurveEnabled) "Custom curve" else "Saved custom profile"
         return RacePreset(
             id = id,
             label = name,
@@ -593,7 +593,7 @@ class ConnectionClient(context: Context) {
     }
 
     fun saveCustomRacePreset(name: String, profile: RaceProfile, overwriteId: String? = null): RacePreset {
-        val cleanName = name.trim().take(28).ifBlank { "Özel Profil ${_customRacePresets.value.size + 1}" }
+        val cleanName = name.trim().take(28).ifBlank { "Custom Profile ${_customRacePresets.value.size + 1}" }
         val targetId = if (!overwriteId.isNullOrBlank() && overwriteId.matches(Regex("^user_[A-Za-z0-9_-]{1,24}$"))) {
             overwriteId
         } else {
@@ -607,7 +607,7 @@ class ConnectionClient(context: Context) {
         val newPreset = RacePreset(
             id = targetId,
             label = cleanName,
-            subtitle = if (cleanProfile.steering.customCurveEnabled) "Özel grafik eğrisi" else "Kayıtlı özel profil",
+            subtitle = if (cleanProfile.steering.customCurveEnabled) "Custom curve" else "Saved custom profile",
             profile = cleanProfile,
             isCustom = true
         )
@@ -642,7 +642,7 @@ class ConnectionClient(context: Context) {
     }
 
     fun exportPresetJson(name: String, profile: RaceProfile): String {
-        val cleanName = name.trim().take(28).ifBlank { "VeloDeck Profil" }
+        val cleanName = name.trim().take(28).ifBlank { "VeloDeck Profile" }
         val tmpPreset = RacePreset(
             id = profile.presetId.takeIf { it.startsWith("user_") } ?: "user_share",
             label = cleanName,
@@ -673,7 +673,7 @@ class ConnectionClient(context: Context) {
         val cleanPin = pin.trim()
         val cleanKey = deviceKey.trim()
         if (cleanHost.isEmpty() || (cleanPin.isEmpty() && cleanKey.isEmpty())) {
-            _status.value = ConnectionStatus.Error("IP adresi ve PIN boş olamaz.")
+            _status.value = ConnectionStatus.Error("IP address and PIN cannot be empty.")
             return
         }
 
@@ -961,7 +961,7 @@ class ConnectionClient(context: Context) {
                         "phone_fs_push" -> {
                             val transferId = obj.optString("transfer_id", "")
                             val dir = obj.optString("dir", "")
-                            val name = obj.optString("name", "dosya.bin")
+                            val name = obj.optString("name", "file.bin")
                             scope.launch(Dispatchers.IO) {
                                 handlePhoneFsPush(transferId, dir, name)
                             }
@@ -979,7 +979,7 @@ class ConnectionClient(context: Context) {
                     cleanupSockets()
                     if (code == 4429) {
                         wasConnectedInSession = false
-                        _status.value = ConnectionStatus.Error("Çok fazla hatalı PIN denemesi. 1 dakika bekleyin.")
+                        _status.value = ConnectionStatus.Error("Too many wrong PIN attempts. Wait 1 minute.")
                     } else if (code == 4401 || code == 4403) {
                         wasConnectedInSession = false
                         if (cleanKey.isNotEmpty()) {
@@ -988,9 +988,9 @@ class ConnectionClient(context: Context) {
                         }
                         _status.value = ConnectionStatus.Error(
                             if (cleanKey.isNotEmpty()) {
-                                "Cihaz eşleştirmesi kaldırıldı veya geçersiz. QR/PIN ile tekrar bağlan."
+                                "Device pairing was removed or is invalid. Reconnect with QR/PIN."
                             } else {
-                                "PIN hatalı veya oturum yenilendi."
+                                "Wrong PIN or session expired."
                             }
                         )
                     } else if (!userInitiatedDisconnect && wasConnectedInSession && !isReconnect) {
@@ -1008,9 +1008,9 @@ class ConnectionClient(context: Context) {
                         scheduleAutoReconnect()
                     } else if (!isReconnect) {
                         val msg = if (transport == "usb") {
-                            "USB köprüsü açık değil. PC'de 'USB (ADB) Bağla' butonuna bas."
+                            "USB bridge is not open. Press 'Connect USB (ADB)' on the PC."
                         } else {
-                            "PC'ye bağlanılamadı (${t.localizedMessage ?: "Ağ hatası"})."
+                            "Could not connect to PC (${t.localizedMessage ?: "Network error"})."
                         }
                         _status.value = ConnectionStatus.Error(msg)
                     }
@@ -1041,7 +1041,7 @@ class ConnectionClient(context: Context) {
                 if (_status.value is ConnectionStatus.Connected) return@launch
             }
             wasConnectedInSession = false
-            _status.value = ConnectionStatus.Error("Bağlantı koptu ve yeniden bağlanılamadı.")
+            _status.value = ConnectionStatus.Error("Connection lost and could not reconnect.")
         }
     }
 
@@ -1374,7 +1374,7 @@ class ConnectionClient(context: Context) {
                 )
             }
         }.getOrElse { err ->
-            AppUpdateInfo(false, currentVersion, currentVersion, false, fallbackUrl, error = err.localizedMessage ?: "Bağlantı hatası")
+            AppUpdateInfo(false, currentVersion, currentVersion, false, fallbackUrl, error = err.localizedMessage ?: "Connection error")
         }
     }
 
@@ -1397,7 +1397,7 @@ class ConnectionClient(context: Context) {
             .header("x-velodeck-token", sessionToken)
             .build()
         httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Klasörler alınamadı (${resp.code})")
+            if (!resp.isSuccessful) error("Could not load folders (${resp.code})")
             val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("roots") ?: return emptyList()
             return buildList {
                 for (i in 0 until arr.length()) {
@@ -1415,7 +1415,7 @@ class ConnectionClient(context: Context) {
             .header("x-velodeck-token", sessionToken)
             .build()
         httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Klasör okunamadı (${resp.code})")
+            if (!resp.isSuccessful) error("Could not read folder (${resp.code})")
             val obj = JSONObject(resp.body?.string() ?: "{}")
             val arr = obj.optJSONArray("entries")
             val entries = buildList {
@@ -1446,7 +1446,7 @@ class ConnectionClient(context: Context) {
             .post(body)
             .build()
         httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Dosya açılamadı (${resp.code})")
+            if (!resp.isSuccessful) error("Could not open file (${resp.code})")
         }
     }
 
@@ -1461,8 +1461,8 @@ class ConnectionClient(context: Context) {
             .header("x-velodeck-token", sessionToken)
             .build()
         httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("İndirme hatası (${resp.code})")
-            val body = resp.body ?: error("Boş yanıt")
+            if (!resp.isSuccessful) error("Download error (${resp.code})")
+            val body = resp.body ?: error("Empty response")
             val total = body.contentLength()
             val buf = ByteArray(64 * 1024)
             var downloaded = 0L
@@ -1508,7 +1508,7 @@ class ConnectionClient(context: Context) {
             .post(streamingBody)
             .build()
         httpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) error("Gönderme hatası (${resp.code})")
+            if (!resp.isSuccessful) error("Upload error (${resp.code})")
             val obj = JSONObject(resp.body?.string() ?: "{}")
             return obj.optString("path", fileName)
         }
@@ -1528,7 +1528,7 @@ class ConnectionClient(context: Context) {
     private fun handlePhoneFsList(reqId: String, path: String) {
         if (!PhoneFileProvider.hasStoragePermission(appContext)) {
             _phoneFsPermissionRequested.value = true
-            sendPhoneFsError(reqId, "Telefonda dosya erişim izni verilmedi.", needsPermission = true)
+            sendPhoneFsError(reqId, "File access permission was not granted on the phone.", needsPermission = true)
             return
         }
         runCatching {
@@ -1563,20 +1563,20 @@ class ConnectionClient(context: Context) {
                     .put("entries", entriesArr)
             )
         }.onFailure { err ->
-            sendPhoneFsError(reqId, err.localizedMessage ?: "Klasör okunamadı.")
+            sendPhoneFsError(reqId, err.localizedMessage ?: "Could not read folder.")
         }
     }
 
     private fun handlePhoneFsPull(transferId: String, path: String) {
         if (!PhoneFileProvider.hasStoragePermission(appContext)) {
             _phoneFsPermissionRequested.value = true
-            sendPhoneFsError(transferId, "Telefonda dosya erişim izni verilmedi.", needsPermission = true)
+            sendPhoneFsError(transferId, "File access permission was not granted on the phone.", needsPermission = true)
             return
         }
         runCatching {
             val file = PhoneFileProvider.resolveSafeTarget(PhoneFileProvider.externalStorageRoot(), path)
             if (!file.isFile || !file.canRead()) {
-                error("Dosya okunamadı: ${file.name}")
+                error("Could not read file: ${file.name}")
             }
             val encTid = URLEncoder.encode(transferId, "UTF-8")
             val encName = URLEncoder.encode(file.name, "UTF-8")
@@ -1600,17 +1600,17 @@ class ConnectionClient(context: Context) {
                 .post(body)
                 .build()
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("PC aktarım hatası (${resp.code})")
+                if (!resp.isSuccessful) error("PC transfer error (${resp.code})")
             }
         }.onFailure { err ->
-            sendPhoneFsError(transferId, err.localizedMessage ?: "Dosya PC'ye aktarılamadı.")
+            sendPhoneFsError(transferId, err.localizedMessage ?: "File could not be transferred to the PC.")
         }
     }
 
     private fun handlePhoneFsPush(transferId: String, dir: String, fileName: String) {
         if (!PhoneFileProvider.hasStoragePermission(appContext)) {
             _phoneFsPermissionRequested.value = true
-            sendPhoneFsError(transferId, "Telefonda dosya erişim izni verilmedi.", needsPermission = true)
+            sendPhoneFsError(transferId, "File access permission was not granted on the phone.", needsPermission = true)
             return
         }
         var tempFile: File? = null
@@ -1622,7 +1622,7 @@ class ConnectionClient(context: Context) {
                 PhoneFileProvider.resolveSafeTarget(root, dir)
             }
             if (!targetDir.isDirectory) {
-                error("Hedef klasör bulunamadı.")
+                error("Destination folder not found.")
             }
             val dest = PhoneFileProvider.resolveUniqueDest(targetDir, fileName)
             val part = File(targetDir, "${dest.name}.part")
@@ -1635,8 +1635,8 @@ class ConnectionClient(context: Context) {
                 .build()
             var written = 0L
             httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) error("Dosya indirilemedi (${resp.code})")
-                val respBody = resp.body ?: error("Boş yanıt")
+                if (!resp.isSuccessful) error("Could not download file (${resp.code})")
+                val respBody = resp.body ?: error("Empty response")
                 val buf = ByteArray(64 * 1024)
                 FileOutputStream(part).use { out ->
                     respBody.byteStream().use { input ->
@@ -1650,7 +1650,7 @@ class ConnectionClient(context: Context) {
                 }
             }
             if (!part.renameTo(dest)) {
-                error("Dosya kaydedilemedi.")
+                error("File could not be saved.")
             }
             tempFile = null
             MediaScannerConnection.scanFile(appContext, arrayOf(dest.absolutePath), null, null)
@@ -1665,7 +1665,7 @@ class ConnectionClient(context: Context) {
             )
         }.onFailure { err ->
             tempFile?.delete()
-            sendPhoneFsError(transferId, err.localizedMessage ?: "Dosya telefona kaydedilemedi.")
+            sendPhoneFsError(transferId, err.localizedMessage ?: "File could not be saved to the phone.")
         }
     }
 

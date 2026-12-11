@@ -124,7 +124,7 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = connected?.pcName ?: "PC Bağlı",
+                                text = connected?.pcName ?: "PC Connected",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -150,7 +150,7 @@ fun HomeScreen(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.PowerSettingsNew,
-                                    contentDescription = "Bağlantıyı Kes",
+                                    contentDescription = "Disconnect",
                                     tint = VeloColors.Crimson,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -192,7 +192,7 @@ fun HomeScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Devam Et",
+                                text = "Resume",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = VeloColors.Cyan
@@ -247,12 +247,12 @@ fun HomeScreen(
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = "Uzak Ekran",
+                                text = "Remote Screen",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "PC ekranını gör • Dokunmatik & Fare kontrolü",
+                                text = "See the PC screen • Touch & mouse control",
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -267,7 +267,7 @@ fun HomeScreen(
                     }
                 }
 
-                VeloSectionLabel("Oyun & Sürüş")
+                VeloSectionLabel("Games & Driving")
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -275,8 +275,8 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ModuleCard(
-                            title = "Direksiyon",
-                            subtitle = "Jiroskop + Pedal",
+                            title = "Wheel",
+                            subtitle = "Gyro + Pedals",
                             icon = Icons.Rounded.DirectionsCar,
                             accent = VeloColors.Cyan,
                             modifier = Modifier
@@ -286,7 +286,7 @@ fun HomeScreen(
                         )
                         ModuleCard(
                             title = "Xbox Gamepad",
-                            subtitle = "Xbox 360 Düzeni",
+                            subtitle = "Xbox 360 Layout",
                             icon = Icons.Rounded.SportsEsports,
                             accent = VeloColors.Emerald,
                             modifier = Modifier
@@ -296,16 +296,16 @@ fun HomeScreen(
                         )
                     }
                     WideModuleCard(
-                        title = "Özel Kontrolcü",
-                        subtitle = "Kendi tuş, kaydırak & pedal düzenin • Presetler",
-                        badge = "STÜDYO",
+                        title = "Custom Controller",
+                        subtitle = "Your own buttons, sliders & pedals • Presets",
+                        badge = "STUDIO",
                         icon = Icons.Rounded.Tune,
                         accent = VeloColors.Violet,
                         onClick = { onOpenMode(DeckMode.CUSTOM_PAD) }
                     )
                 }
 
-                VeloSectionLabel("PC & Medya Kontrolü")
+                VeloSectionLabel("PC & Media Control")
 
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
@@ -313,8 +313,8 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ModuleCard(
-                            title = "Ses Karıştırıcısı",
-                            subtitle = "Uygulama Sesleri",
+                            title = "Volume Mixer",
+                            subtitle = "App Audio",
                             icon = Icons.Rounded.GraphicEq,
                             accent = VeloColors.Violet,
                             modifier = Modifier
@@ -324,7 +324,7 @@ fun HomeScreen(
                         )
                         ModuleCard(
                             title = "Touchpad",
-                            subtitle = "Fare & Hareketler",
+                            subtitle = "Mouse & Gestures",
                             icon = Icons.Rounded.TouchApp,
                             accent = VeloColors.Amber,
                             modifier = Modifier
@@ -338,8 +338,8 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         ModuleCard(
-                            title = "Makro Deck",
-                            subtitle = "18 Hızlı Kısayol",
+                            title = "Macro Deck",
+                            subtitle = "18 Quick Shortcuts",
                             icon = Icons.Rounded.Bolt,
                             accent = VeloColors.Cyan,
                             modifier = Modifier
@@ -348,7 +348,7 @@ fun HomeScreen(
                             onClick = { onOpenMode(DeckMode.MACROS) }
                         )
                         ModuleCard(
-                            title = "Sanal Kamera",
+                            title = "Virtual Camera",
                             subtitle = "1080p 60 FPS",
                             icon = Icons.Rounded.Videocam,
                             accent = VeloColors.Crimson,
@@ -360,15 +360,15 @@ fun HomeScreen(
                     }
                 }
 
-                VeloSectionLabel("Araçlar & Sistem")
+                VeloSectionLabel("Tools & System")
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ModuleCard(
-                        title = "Dosyalar",
-                        subtitle = "Sınırsız Aktarım",
+                        title = "Files",
+                        subtitle = "Unlimited Transfer",
                         icon = Icons.Rounded.FolderOpen,
                         accent = VeloColors.Cobalt,
                         modifier = Modifier
@@ -377,7 +377,7 @@ fun HomeScreen(
                         onClick = { onOpenMode(DeckMode.FILES) }
                     )
                     ModuleCard(
-                        title = "Sistem Monitörü",
+                        title = "System Monitor",
                         subtitle = "CPU • RAM • GPU",
                         icon = Icons.Rounded.MonitorHeart,
                         accent = VeloColors.Emerald,
@@ -388,7 +388,7 @@ fun HomeScreen(
                     )
                 }
 
-                VeloSectionLabel("Hızlı PC Kontrolü")
+                VeloSectionLabel("Quick PC Control")
 
                 VeloGlassCard(cornerRadius = 18.dp) {
                     Row(
@@ -397,30 +397,30 @@ fun HomeScreen(
                             .padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        QuickDockButton("Ses -", Icons.AutoMirrored.Rounded.VolumeDown, VeloColors.Cyan, Modifier.weight(1f)) {
+                        QuickDockButton("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, VeloColors.Cyan, Modifier.weight(1f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendKeyCombo("vol_down")
-                            toastMsg = "Ses azaltıldı"
+                            toastMsg = "Volume down"
                         }
-                        QuickDockButton("Sessiz", Icons.AutoMirrored.Rounded.VolumeOff, VeloColors.Amber, Modifier.weight(1f)) {
+                        QuickDockButton("Mute", Icons.AutoMirrored.Rounded.VolumeOff, VeloColors.Amber, Modifier.weight(1f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendKeyCombo("vol_mute")
-                            toastMsg = "Sessiz değiştirildi"
+                            toastMsg = "Mute toggled"
                         }
-                        QuickDockButton("Ses +", Icons.AutoMirrored.Rounded.VolumeUp, VeloColors.Cyan, Modifier.weight(1f)) {
+                        QuickDockButton("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, VeloColors.Cyan, Modifier.weight(1f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendKeyCombo("vol_up")
-                            toastMsg = "Ses artırıldı"
+                            toastMsg = "Volume up"
                         }
-                        QuickDockButton("Oynat", Icons.Rounded.PlayArrow, VeloColors.Emerald, Modifier.weight(1f)) {
+                        QuickDockButton("Play", Icons.Rounded.PlayArrow, VeloColors.Emerald, Modifier.weight(1f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendKeyCombo("media_play")
-                            toastMsg = "Medya oynat/duraklat"
+                            toastMsg = "Play/pause media"
                         }
-                        QuickDockButton("Kilitle", Icons.Rounded.Lock, VeloColors.Crimson, Modifier.weight(1f)) {
+                        QuickDockButton("Lock", Icons.Rounded.Lock, VeloColors.Crimson, Modifier.weight(1f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             client.sendSystemAction("lock_pc")
-                            toastMsg = "PC kilitleniyor"
+                            toastMsg = "Locking PC"
                         }
                     }
                 }
@@ -442,19 +442,19 @@ fun HomeScreen(
             containerColor = VeloColors.SurfaceTop,
             titleContentColor = VeloColors.TextPrimary,
             textContentColor = VeloColors.TextSecondary,
-            title = { Text("Bağlantıyı kes?", fontWeight = FontWeight.Bold) },
-            text = { Text("${connected?.pcName ?: "PC"} ile aktif oturum kapatılacak.") },
+            title = { Text("Disconnect?", fontWeight = FontWeight.Bold) },
+            text = { Text("${connected?.pcName ?: "PC"} will end the active session.") },
             confirmButton = {
                 TextButton(onClick = {
                     showDisconnectConfirm = false
                     client.disconnect()
                 }) {
-                    Text("Bağlantıyı Kes", color = VeloColors.Crimson, fontWeight = FontWeight.Bold)
+                    Text("Disconnect", color = VeloColors.Crimson, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDisconnectConfirm = false }) {
-                    Text("Vazgeç", color = VeloColors.TextPrimary)
+                    Text("Cancel", color = VeloColors.TextPrimary)
                 }
             }
         )
@@ -596,17 +596,17 @@ private fun ModuleCard(
 }
 
 private fun homeModeLabel(mode: DeckMode): String = when (mode) {
-    DeckMode.RACE -> "Direksiyon"
+    DeckMode.RACE -> "Wheel"
     DeckMode.GAMEPAD -> "Xbox Gamepad"
-    DeckMode.CUSTOM_PAD -> "Özel Kontrolcü"
+    DeckMode.CUSTOM_PAD -> "Custom Controller"
     DeckMode.TOUCHPAD -> "Touchpad"
-    DeckMode.SCREEN -> "Uzak Ekran"
-    DeckMode.CAMERA -> "Sanal Kamera"
-    DeckMode.FILES -> "Dosyalar"
-    DeckMode.MACROS -> "Makro Deck"
-    DeckMode.MONITOR -> "Sistem Monitörü"
-    DeckMode.MIXER -> "Ses Karıştırıcısı"
-    DeckMode.HOME -> "Ana Sayfa"
+    DeckMode.SCREEN -> "Remote Screen"
+    DeckMode.CAMERA -> "Virtual Camera"
+    DeckMode.FILES -> "Files"
+    DeckMode.MACROS -> "Macro Deck"
+    DeckMode.MONITOR -> "System Monitor"
+    DeckMode.MIXER -> "Volume Mixer"
+    DeckMode.HOME -> "Home"
 }
 
 @Composable

@@ -95,7 +95,7 @@ class GamepadEngine:
         self._pad = None
         self._last_buttons = 0
         self._vigem_available = vg is not None
-        self._vigem_error = "" if vg is not None else "vgamepad paketi yuklu degil."
+        self._vigem_error = "" if vg is not None else "vgamepad package is not installed."
         self._active_backend = "none"
         # When suspended, packets are dropped and both virtual devices stay
         # physically disconnected so games see a clean controller removal.
@@ -204,7 +204,7 @@ class GamepadEngine:
             return True
         if vg is None:
             self._vigem_available = False
-            self._vigem_error = "vgamepad paketi yuklu degil."
+            self._vigem_error = "vgamepad package is not installed."
             self._state.available = False
             self._state.initialized = False
             self._state.error = self._vigem_error
@@ -219,7 +219,7 @@ class GamepadEngine:
             return True
         except Exception as exc:
             self._vigem_available = False
-            self._vigem_error = f"ViGEmBus baslatilamadi: {exc}"
+            self._vigem_error = f"Could not start ViGEmBus: {exc}"
             self._state.available = False
             self._state.initialized = False
             self._state.error = self._vigem_error
@@ -273,7 +273,7 @@ class GamepadEngine:
             else:
                 self._active_backend = "none"
                 self._state.initialized = False
-                self._state.error = self._vjoy.last_error or "vJoy direksiyon surucusu hazir degil."
+                self._state.error = self._vjoy.last_error or "vJoy steering driver is not ready."
             return
 
         self._close_vjoy_locked()
@@ -292,7 +292,7 @@ class GamepadEngine:
         """Switch Race mode backend between 'vjoy' (DirectInput Wheel) and 'xinput' (Xbox 360)."""
         clean = str(driver).strip().lower()
         if clean not in VALID_RACE_DRIVERS:
-            raise ValueError(f"Gecersiz surucu: {driver}")
+            raise ValueError(f"Invalid driver: {driver}")
 
         with self._lock:
             self._cancel_bind_helper_locked()
@@ -476,14 +476,14 @@ class GamepadEngine:
         """Count down and sweep a single isolated axis for easy Forza key-binding."""
         clean_axis = str(axis).strip().lower()
         if clean_axis not in ("steer", "throttle", "brake"):
-            return False, f"Gecersiz eksen: {axis}"
+            return False, f"Invalid axis: {axis}"
 
         delay_val = clamp_float(delay_sec, 0.0, 10.0)
         hold_val = clamp_float(hold_sec, 0.2, 3.0)
         axis_labels = {
-            "steer": "Direksiyon (X)",
-            "throttle": "Gaz (Y)",
-            "brake": "Fren (Z)",
+            "steer": "Steering (X)",
+            "throttle": "Throttle (Y)",
+            "brake": "Brake (Z)",
         }
         axis_label = axis_labels[clean_axis]
 
@@ -491,7 +491,7 @@ class GamepadEngine:
             if self._race_driver == "vjoy":
                 self._close_vigem_locked()
                 if not self._vjoy.ensure_acquired():
-                    err = self._vjoy.last_error or "vJoy surucusu hazir degil."
+                    err = self._vjoy.last_error or "vJoy driver is not ready."
                     self._state.error = err
                     return False, err
 
@@ -504,9 +504,9 @@ class GamepadEngine:
                 "axis": clean_axis,
                 "remaining_sec": round(delay_val, 1),
                 "message": (
-                    f"{axis_label} icin {delay_val:.0f} sn icinde Forza atamasina tiklayin..."
+                    f"Click the Forza binding for {axis_label} within {delay_val:.0f} s..."
                     if delay_val > 0
-                    else f"{axis_label} sinyali gonderiliyor..."
+                    else f"Sending {axis_label} signal..."
                 ),
             }
 
@@ -519,7 +519,7 @@ class GamepadEngine:
             self._bind_thread = thread
             thread.start()
 
-        return True, f"{axis_label} atama yardimcisi baslatildi."
+        return True, f"Started the {axis_label} binding helper."
 
     def _run_axis_test(
         self,
@@ -543,7 +543,7 @@ class GamepadEngine:
                         "phase": "countdown",
                         "axis": axis,
                         "remaining_sec": round(rem, 1),
-                        "message": f"{axis_label} sinyali {rem:.1f} sn sonra gonderilecek...",
+                        "message": f"{axis_label} signal in {rem:.1f} s...",
                     }
                 time.sleep(min(0.1, rem))
 
@@ -557,7 +557,7 @@ class GamepadEngine:
                     "phase": "active",
                     "axis": axis,
                     "remaining_sec": 0.0,
-                    "message": f"{axis_label} test sinyali gonderiliyor...",
+                    "message": f"Sending {axis_label} test signal...",
                 }
 
             ramp_sec = 0.25

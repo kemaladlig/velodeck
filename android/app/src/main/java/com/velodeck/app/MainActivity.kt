@@ -261,7 +261,7 @@ fun VeloDeckApp() {
                         color = VeloColors.Amber
                     )
                     Text(
-                        text = "Yeniden bağlanıyor (${reconnecting.attempt}/5)...",
+                        text = "Reconnecting (${reconnecting.attempt}/5)...",
                         style = MaterialTheme.typography.labelLarge,
                         color = VeloColors.Amber
                     )

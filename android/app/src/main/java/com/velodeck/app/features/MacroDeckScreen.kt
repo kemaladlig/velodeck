@@ -95,9 +95,9 @@ fun MacroDeckScreen(
         client.remoteClipboard.collect { txt ->
             if (txt.isNotEmpty()) {
                 clipboard.setText(AnnotatedString(txt))
-                toastState = "PC panosu telefona kopyalandı" to VeloColors.Cyan
+                toastState = "PC clipboard copied to phone" to VeloColors.Cyan
             } else {
-                toastState = "PC panosu boş" to VeloColors.Amber
+                toastState = "PC clipboard is empty" to VeloColors.Amber
             }
         }
     }
@@ -109,36 +109,36 @@ fun MacroDeckScreen(
     }
 
     val mediaActions = listOf(
-        DeckAction("Ses -", Icons.AutoMirrored.Rounded.VolumeDown, VeloColors.Cyan) { client.sendKeyCombo("vol_down") },
-        DeckAction("Sessiz", Icons.AutoMirrored.Rounded.VolumeOff, VeloColors.Amber) { client.sendKeyCombo("vol_mute") },
-        DeckAction("Ses +", Icons.AutoMirrored.Rounded.VolumeUp, VeloColors.Cyan) { client.sendKeyCombo("vol_up") },
-        DeckAction("Önceki", Icons.Rounded.FastRewind, VeloColors.Emerald) { client.sendKeyCombo("media_prev") },
-        DeckAction("Oynat/Dur", Icons.Rounded.PlayArrow, VeloColors.Emerald) { client.sendKeyCombo("media_play") },
-        DeckAction("Sonraki", Icons.Rounded.FastForward, VeloColors.Emerald) { client.sendKeyCombo("media_next") }
+        DeckAction("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, VeloColors.Cyan) { client.sendKeyCombo("vol_down") },
+        DeckAction("Mute", Icons.AutoMirrored.Rounded.VolumeOff, VeloColors.Amber) { client.sendKeyCombo("vol_mute") },
+        DeckAction("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, VeloColors.Cyan) { client.sendKeyCombo("vol_up") },
+        DeckAction("Previous", Icons.Rounded.FastRewind, VeloColors.Emerald) { client.sendKeyCombo("media_prev") },
+        DeckAction("Play/Pause", Icons.Rounded.PlayArrow, VeloColors.Emerald) { client.sendKeyCombo("media_play") },
+        DeckAction("Next", Icons.Rounded.FastForward, VeloColors.Emerald) { client.sendKeyCombo("media_next") }
     )
 
     val systemActions = listOf(
-        DeckAction("Mikrofon", Icons.Rounded.MicOff, VeloColors.Crimson) { client.sendKeyCombo("mic_mute") },
-        DeckAction("Ekran Al", Icons.Rounded.ScreenshotMonitor, VeloColors.Cyan) { client.sendKeyCombo("screenshot") },
-        DeckAction("Görev Yön.", Icons.Rounded.Memory, VeloColors.Amber) { client.sendKeyCombo("task_manager") },
-        DeckAction("Masaüstü", Icons.Rounded.DesktopWindows, VeloColors.Cobalt) { client.sendKeyCombo("win_d") },
-        DeckAction("Pencereler", Icons.Rounded.ViewCarousel, VeloColors.Violet) { client.sendKeyCombo("win_tab") },
-        DeckAction("PC Kilitle", Icons.Rounded.Lock, VeloColors.Crimson) { client.sendSystemAction("lock_pc") }
+        DeckAction("Mic", Icons.Rounded.MicOff, VeloColors.Crimson) { client.sendKeyCombo("mic_mute") },
+        DeckAction("Screenshot", Icons.Rounded.ScreenshotMonitor, VeloColors.Cyan) { client.sendKeyCombo("screenshot") },
+        DeckAction("Task Mgr.", Icons.Rounded.Memory, VeloColors.Amber) { client.sendKeyCombo("task_manager") },
+        DeckAction("Desktop", Icons.Rounded.DesktopWindows, VeloColors.Cobalt) { client.sendKeyCombo("win_d") },
+        DeckAction("Windows", Icons.Rounded.ViewCarousel, VeloColors.Violet) { client.sendKeyCombo("win_tab") },
+        DeckAction("Lock PC", Icons.Rounded.Lock, VeloColors.Crimson) { client.sendSystemAction("lock_pc") }
     )
 
     val appActions = listOf(
         DeckAction("Steam", Icons.Rounded.SportsEsports, VeloColors.Cyan) { client.sendSystemAction("open_steam") },
-        DeckAction("Tarayıcı", Icons.Rounded.Public, VeloColors.Emerald) { client.sendSystemAction("open_browser") },
-        DeckAction("Klasörler", Icons.Rounded.FolderOpen, VeloColors.Amber) { client.sendSystemAction("open_explorer") },
-        DeckAction("Hesap Mak.", Icons.Rounded.Calculate, VeloColors.Cobalt) { client.sendSystemAction("open_calc") },
-        DeckAction("Not Defteri", Icons.Rounded.EditNote, VeloColors.Violet) { client.sendSystemAction("open_notepad") },
-        DeckAction("Ayarlar", Icons.Rounded.Settings, VeloColors.TextSecondary) { client.sendSystemAction("open_settings") }
+        DeckAction("Browser", Icons.Rounded.Public, VeloColors.Emerald) { client.sendSystemAction("open_browser") },
+        DeckAction("Explorer", Icons.Rounded.FolderOpen, VeloColors.Amber) { client.sendSystemAction("open_explorer") },
+        DeckAction("Calculator", Icons.Rounded.Calculate, VeloColors.Cobalt) { client.sendSystemAction("open_calc") },
+        DeckAction("Notepad", Icons.Rounded.EditNote, VeloColors.Violet) { client.sendSystemAction("open_notepad") },
+        DeckAction("Settings", Icons.Rounded.Settings, VeloColors.TextSecondary) { client.sendSystemAction("open_settings") }
     )
 
     fun fire(action: DeckAction) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         action.onTrigger()
-        toastState = "${action.title} gönderildi" to action.accent
+        toastState = "${action.title} sent" to action.accent
     }
 
     VeloBackdrop(accent = VeloColors.Violet) {
@@ -152,16 +152,16 @@ fun MacroDeckScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 VeloScreenHeader(
-                    title = "Makro Deck",
-                    subtitle = "PC medya, sistem ve uygulama kısayolları",
+                    title = "Macro Deck",
+                    subtitle = "PC media, system and app shortcuts",
                     onBack = onBack
                 )
 
-                DeckSection("Medya & Ses", mediaActions, ::fire)
-                DeckSection("Sistem & Yayın", systemActions, ::fire)
-                DeckSection("Hızlı Uygulamalar", appActions, ::fire)
+                DeckSection("Media & Sound", mediaActions, ::fire)
+                DeckSection("System & Streaming", systemActions, ::fire)
+                DeckSection("Quick Apps", appActions, ::fire)
 
-                VeloSectionLabel("Pano & Zamanlayıcı (Opsiyonel)")
+                VeloSectionLabel("Clipboard & Timer (Optional)")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -173,7 +173,7 @@ fun MacroDeckScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 client.sendClipboardText(clip)
                             } else {
-                                toastState = "Telefon panosu boş" to VeloColors.Amber
+                                toastState = "Phone clipboard is empty" to VeloColors.Amber
                             }
                         },
                         accent = VeloColors.Cyan,
@@ -190,7 +190,7 @@ fun MacroDeckScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
-                            Text("Panoyu PC'ye At", style = MaterialTheme.typography.labelLarge)
+                            Text("Send Clipboard to PC", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     VeloGlassCard(
@@ -212,7 +212,7 @@ fun MacroDeckScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                         ) {
                             Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = VeloColors.Emerald, modifier = Modifier.size(18.dp))
-                            Text("PC Panosunu Al", style = MaterialTheme.typography.labelLarge)
+                            Text("Get PC Clipboard", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -229,13 +229,13 @@ fun MacroDeckScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Rounded.Schedule, contentDescription = null, tint = VeloColors.Amber, modifier = Modifier.size(16.dp))
-                            Text("PC Kapatma Zamanlayıcısı", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                            Text("PC Shutdown Timer", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf(15 to "15 dk", 30 to "30 dk", 60 to "60 dk", 0 to "İptal").forEach { (mins, label) ->
+                            listOf(15 to "15 min", 30 to "30 min", 60 to "60 min", 0 to "Cancel").forEach { (mins, label) ->
                                 Surface(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

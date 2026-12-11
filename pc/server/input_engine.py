@@ -797,16 +797,16 @@ def schedule_shutdown_timer(minutes: int) -> tuple[bool, str]:
     try:
         mins = int(minutes)
     except (TypeError, ValueError):
-        return False, "Geçersiz zamanlayıcı süresi."
+        return False, "Invalid timer duration."
     if mins not in VALID_SHUTDOWN_MINUTES:
-        return False, "Yalnızca 0 (iptal), 15, 30 veya 60 dakika desteklenir."
+        return False, "Only 0 (cancel), 15, 30 or 60 minutes are supported."
     if not IS_WINDOWS:
-        return True, "İptal edildi." if mins == 0 else f"{mins} dk kapatma planlandı."
+        return True, "Cancelled." if mins == 0 else f"Shutdown scheduled in {mins} min."
 
     try:
         if mins == 0:
             subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
-            return True, "PC kapatma zamanlayıcısı iptal edildi."
+            return True, "PC shutdown timer cancelled."
         proc = subprocess.run(
             ["shutdown", "/s", "/t", str(mins * 60)],
             capture_output=True,
@@ -815,7 +815,7 @@ def schedule_shutdown_timer(minutes: int) -> tuple[bool, str]:
             check=False,
         )
         if proc.returncode == 0:
-            return True, f"PC {mins} dakika sonra kapanacak."
+            return True, f"PC will shut down in {mins} minutes."
         # Replace an existing timer if one was already active
         subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
         proc2 = subprocess.run(
@@ -826,7 +826,7 @@ def schedule_shutdown_timer(minutes: int) -> tuple[bool, str]:
             check=False,
         )
         if proc2.returncode == 0:
-            return True, f"PC {mins} dakika sonra kapanacak."
-        return False, "Kapatma zamanlayıcısı ayarlanamadı."
+            return True, f"PC will shut down in {mins} minutes."
+        return False, "Could not set the shutdown timer."
     except Exception as exc:
-        return False, f"Zamanlayıcı hatası: {exc}"
+        return False, f"Timer error: {exc}"

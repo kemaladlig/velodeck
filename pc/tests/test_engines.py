@@ -1714,7 +1714,7 @@ def test_audio_mixer_grouping_friendly_names_and_endpoints() -> None:
 
     assert friendly_app_name("chrome.exe") == "Chrome"
     assert friendly_app_name("discord.exe") == "Discord"
-    assert friendly_app_name("", is_system=True) == "Sistem Sesleri"
+    assert friendly_app_name("", is_system=True) == "System Sounds"
 
     grouped = group_audio_sessions([
         {"pid": 0, "state": 0, "is_system": True, "exe": "", "volume": 0.9, "muted": False},

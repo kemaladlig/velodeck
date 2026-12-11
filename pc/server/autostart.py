@@ -81,7 +81,7 @@ def set_autostart(
             "supported": False,
             "enabled": False,
             "command": "",
-            "message": "Windows dışında otomatik başlatma desteklenmiyor.",
+            "message": "Auto-start is only supported on Windows.",
         }
 
     try:
@@ -94,7 +94,7 @@ def set_autostart(
                 "supported": True,
                 "enabled": True,
                 "command": cmd,
-                "message": "VeloDeck Windows açılışında sistem tepsisinde başlayacak.",
+                "message": "VeloDeck will start in the system tray at Windows login.",
             }
 
         try:
@@ -110,7 +110,7 @@ def set_autostart(
             "supported": True,
             "enabled": False,
             "command": "",
-            "message": "Windows açılışında otomatik başlatma kapatıldı.",
+            "message": "Auto-start at Windows login disabled.",
         }
     except OSError as exc:
         cur = get_autostart_status()
@@ -119,5 +119,5 @@ def set_autostart(
             "supported": bool(cur.get("supported", True)),
             "enabled": bool(cur.get("enabled", False)),
             "command": str(cur.get("command", "")),
-            "message": f"Başlangıç ayarı güncellenemedi: {exc}",
+            "message": f"Could not update the startup setting: {exc}",
         }

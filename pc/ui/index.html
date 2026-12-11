@@ -23,10 +23,10 @@
 
       <div class="status-cluster">
         <span class="pill pill-mono tabular" id="app-version-pill">v1.5.0</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-check-update">Güncelleme</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-check-update">Update</button>
         <div class="pill" id="conn-pill" data-state="idle">
           <span class="dot" aria-hidden="true"></span>
-          <span id="conn-text">Bağlantı Bekleniyor</span>
+          <span id="conn-text">Waiting for connection</span>
         </div>
         <div class="pill pill-mono tabular" id="ping-pill" hidden>
           <span id="ping-text">0 ms</span>
@@ -37,18 +37,18 @@
     <div class="update-banner" id="update-banner" hidden role="status" aria-live="polite">
       <span id="update-banner-text"></span>
       <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-sm" id="btn-apply-pc-update" hidden>PC'yi Güncelle</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-apply-pc-update" hidden>Update PC</button>
         <a class="btn btn-secondary btn-sm" id="link-release-notes" href="https://github.com/kemaladlig/velodeck/releases" target="_blank" rel="noopener">GitHub Releases</a>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-dismiss-update">Kapat</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-dismiss-update">Dismiss</button>
       </div>
     </div>
 
-    <nav class="tablist" role="tablist" aria-label="VeloDeck Modülleri">
-      <button type="button" role="tab" id="tab-connect" aria-selected="true" tabindex="0">Bağlantı</button>
-      <button type="button" role="tab" id="tab-wheel" aria-selected="false" tabindex="-1">Direksiyon &amp; Kol</button>
-      <button type="button" role="tab" id="tab-touchpad" aria-selected="false" tabindex="-1">Ses, Touchpad &amp; Makro</button>
-      <button type="button" role="tab" id="tab-camera" aria-selected="false" tabindex="-1">Sanal Kamera</button>
-      <button type="button" role="tab" id="tab-phone-files" aria-selected="false" tabindex="-1">Telefon Dosyaları</button>
+    <nav class="tablist" role="tablist" aria-label="VeloDeck Modules">
+      <button type="button" role="tab" id="tab-connect" aria-selected="true" tabindex="0">Connection</button>
+      <button type="button" role="tab" id="tab-wheel" aria-selected="false" tabindex="-1">Wheel &amp; Kol</button>
+      <button type="button" role="tab" id="tab-touchpad" aria-selected="false" tabindex="-1">Sound, Touchpad &amp; Macros</button>
+      <button type="button" role="tab" id="tab-camera" aria-selected="false" tabindex="-1">Virtual Camera</button>
+      <button type="button" role="tab" id="tab-phone-files" aria-selected="false" tabindex="-1">Phone Files</button>
     </nav>
 
     <main class="panels">
@@ -57,12 +57,12 @@
         <div class="grid-2">
           <article class="card qr-card">
             <div class="card-head">
-              <h2>Wi-Fi ile Eşleştir</h2>
-              <span class="badge">5 GHz Önerilen</span>
+              <h2>Pair over Wi-Fi</h2>
+              <span class="badge">5 GHz recommended</span>
             </div>
             <div class="qr-frame">
               <div class="qr-wrap">
-                <img id="qr-img" src="/api/qr.png" alt="VeloDeck QR Eşleştirme Kodu" width="196" height="196">
+                <img id="qr-img" src="/api/qr.png" alt="VeloDeck QR Pairing Code" width="196" height="196">
               </div>
             </div>
             <div class="pin-row">
@@ -71,8 +71,8 @@
                 <div class="pin-value tabular" id="pin-value">------</div>
               </div>
               <div class="pin-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-pin">Kopyala</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-regen-pin">Yeni PIN</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-pin">Copy</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-regen-pin">New PIN</button>
               </div>
             </div>
             <div class="meta-row">
@@ -83,17 +83,17 @@
           <div class="stack">
             <article class="card">
               <div class="card-head">
-                <h2>USB Kablo Köprüsü (ADB)</h2>
+                <h2>USB Cable Bridge (ADB)</h2>
                 <span class="badge badge-amber">~2–5 ms</span>
               </div>
               <p class="muted">
-                Telefonunu kabloyla takıp USB Hata Ayıklama açıkken tek tıkla sıfır gecikmeli köprü kur.
+                Plug in your phone with USB debugging on and set up a zero-latency bridge in one tap.
               </p>
               <div id="adb-device-list" class="device-box">
-                <span class="muted">USB cihazları taranıyor...</span>
+                <span class="muted">Scanning USB devices...</span>
               </div>
               <div class="btn-row">
-                <button type="button" class="btn btn-primary" id="btn-adb-connect">USB (ADB) Bağla</button>
+                <button type="button" class="btn btn-primary" id="btn-adb-connect">Connect USB (ADB)</button>
                 <button type="button" class="btn btn-secondary" id="btn-adb-refresh">Yenile</button>
                 <button type="button" class="btn btn-secondary" id="btn-adb-apk" hidden>APK Kur</button>
               </div>
@@ -111,7 +111,7 @@
                   <dd id="sess-device">—</dd>
                 </div>
                 <div>
-                  <dt>Bağlantı</dt>
+                  <dt>Connection</dt>
                   <dd id="sess-transport">—</dd>
                 </div>
                 <div>
@@ -127,22 +127,22 @@
 
             <article class="card">
               <div class="card-head">
-                <h2>Başlangıç &amp; Güvenilir Cihazlar</h2>
+                <h2>Startup &amp; Trusted Devices</h2>
                 <span class="badge badge-ok">Yerel Koruma</span>
               </div>
               <p class="muted">
-                Panel ve PIN yalnızca bu PC'den erişilebilir; 5 hatalı PIN denemesinde 60 sn kilitlenir. Eşleştirilen telefon tek dokunuşla yeniden bağlanır.
+                The panel and PIN are reachable only from this PC; 5 wrong PIN attempts lock it for 60 s. A paired phone reconnects with one tap.
               </p>
               <div id="paired-device-list" class="device-box">
-                <span class="muted">Henüz kayıtlı güvenilir cihaz yok.</span>
+                <span class="muted">No trusted devices saved yet.</span>
               </div>
               <div class="btn-row">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-revoke-all" hidden>Tüm Cihazları Kaldır</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-revoke-all" hidden>Remove All Devices</button>
               </div>
               <div class="autostart-bar">
                 <label class="toggle-row" for="toggle-autostart">
                   <input type="checkbox" id="toggle-autostart">
-                  <span>Windows açıldığında sistem tepsisinde otomatik başlat</span>
+                  <span>Start in the system tray when Windows starts</span>
                 </label>
                 <p class="feedback" id="autostart-feedback" role="status" aria-live="polite"></p>
               </div>
@@ -156,12 +156,12 @@
         <div class="grid-2">
           <article class="card wheel-card">
             <div class="card-head">
-              <h2>Canlı Direksiyon &amp; Pedallar</h2>
+              <h2>Live Steering &amp; Pedals</h2>
               <span class="badge" id="vigem-badge">ViGEmBus</span>
             </div>
 
             <div class="wheel-visual">
-              <svg viewBox="0 0 220 220" width="184" height="184" class="wheel-svg" aria-label="Direksiyon açısı">
+              <svg viewBox="0 0 220 220" width="184" height="184" class="wheel-svg" aria-label="Steering angle">
                 <circle cx="110" cy="110" r="88" class="wheel-track"></circle>
                 <g id="wheel-rotor">
                   <circle cx="110" cy="110" r="88" class="wheel-rim"></circle>
@@ -190,35 +190,35 @@
 
           <article class="card">
             <div class="card-head">
-              <h2>Sanal Çıkış &amp; Sürücü</h2>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-pad">Sıfırla (Nötr)</button>
+              <h2>Virtual Output &amp; Driver</h2>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-pad">Reset (Neutral)</button>
             </div>
             <p class="muted" id="vigem-note">
-              Telefon Direksiyon veya Gamepad moduna geçtiğinde sanal denetleyici otomatik etkinleşir.
+              The virtual controller activates automatically when the phone enters Wheel or Gamepad mode.
             </p>
             <div class="driver-switcher">
-              <span class="label">Sanal Denetleyici Bağlantısı</span>
-              <div class="chip-group" role="group" aria-label="Sanal Denetleyici Bağlantısı">
-                <button type="button" class="chip-btn" id="btn-pad-connect" aria-pressed="true">Bağlı</button>
-                <button type="button" class="chip-btn" id="btn-pad-disconnect" aria-pressed="false">Ayır</button>
+              <span class="label">Virtual Controller Link</span>
+              <div class="chip-group" role="group" aria-label="Virtual Controller Link">
+                <button type="button" class="chip-btn" id="btn-pad-connect" aria-pressed="true">Connected</button>
+                <button type="button" class="chip-btn" id="btn-pad-disconnect" aria-pressed="false">Disconnect</button>
               </div>
-              <p class="muted" id="pad-link-note">Oyun kolu/sürücü sanal cihazı bekliyor.</p>
+              <p class="muted" id="pad-link-note">Waiting for a gamepad/driver virtual device.</p>
             </div>
             <div class="driver-switcher">
-              <span class="label">Direksiyon Çıkış Modu</span>
-              <div class="chip-group" role="group" aria-label="Direksiyon Çıkış Modu">
-                <button type="button" class="chip-btn" data-race-driver="vjoy" aria-pressed="false">DirectInput Direksiyon (vJoy)</button>
+              <span class="label">Wheel Output Mode</span>
+              <div class="chip-group" role="group" aria-label="Wheel Output Mode">
+                <button type="button" class="chip-btn" data-race-driver="vjoy" aria-pressed="false">DirectInput Wheel (vJoy)</button>
                 <button type="button" class="chip-btn" data-race-driver="xinput" aria-pressed="true">Xbox 360 Kolu (ViGEmBus)</button>
               </div>
             </div>
             <div class="vjoy-action-box" id="vjoy-action-box" hidden>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-vjoy-configure">vJoy Etkinleştir &amp; Yapılandır</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-vjoy-configure">Enable &amp; Configure vJoy</button>
               <p class="feedback" id="vjoy-feedback" role="status" aria-live="polite"></p>
             </div>
             <div class="bind-helper" id="forza-bind-helper" hidden>
-              <span class="label">Forza Tuş Atama Yardımcısı</span>
-              <div class="chip-group" role="group" aria-label="Forza Tuş Atama Testi">
-                <button type="button" class="chip-btn" data-test-axis="steer">Direksiyon (X) · 3sn</button>
+              <span class="label">Forza Key-Binding Helper</span>
+              <div class="chip-group" role="group" aria-label="Forza Key-Binding Test">
+                <button type="button" class="chip-btn" data-test-axis="steer">Wheel (X) · 3sn</button>
                 <button type="button" class="chip-btn" data-test-axis="throttle">Gaz (Y) · 3sn</button>
                 <button type="button" class="chip-btn" data-test-axis="brake">Fren (Z) · 3sn</button>
               </div>
@@ -239,63 +239,63 @@
               <span data-bit="8">RIGHT</span>
             </div>
             <div class="sticks-readout tabular">
-              <span>Sol Analog: <strong id="stick-left">0.00, 0.00</strong></span>
-              <span>Sağ Analog: <strong id="stick-right">0.00, 0.00</strong></span>
+              <span>Left Stick: <strong id="stick-left">0.00, 0.00</strong></span>
+              <span>Right Stick: <strong id="stick-right">0.00, 0.00</strong></span>
             </div>
             <div class="telemetry-bar">
               <label class="toggle-row" for="toggle-telemetry">
                 <input type="checkbox" id="toggle-telemetry">
-                <span>Forza Canlı Telemetri (UDP 5300)</span>
+                <span>Forza Live Telemetry (UDP 5300)</span>
               </label>
-              <span class="badge tabular" id="telemetry-status-text">Kapalı (Opsiyonel)</span>
+              <span class="badge tabular" id="telemetry-status-text">Off (Optional)</span>
             </div>
           </article>
         </div>
 
         <article class="card race-tuning-card">
           <div class="card-head">
-            <h2>Direksiyon Hassasiyeti &amp; Forza Profilleri</h2>
-            <span class="badge" id="race-preset-badge">Forza Yarış</span>
+            <h2>Wheel Hassasiyeti &amp; Forza Profilleri</h2>
+            <span class="badge" id="race-preset-badge">Forza Race</span>
           </div>
 
-          <div class="preset-row" role="group" aria-label="Hazır Oyun Profilleri">
-            <button type="button" class="preset-btn" data-preset="forza_race" aria-pressed="true">Forza Yarış</button>
+          <div class="preset-row" role="group" aria-label="Built-in Game Profiles">
+            <button type="button" class="preset-btn" data-preset="forza_race" aria-pressed="true">Forza Race</button>
             <button type="button" class="preset-btn" data-preset="forza_drift" aria-pressed="false">Forza Drift</button>
-            <button type="button" class="preset-btn" data-preset="forza_highway" aria-pressed="false">Forza Hız</button>
+            <button type="button" class="preset-btn" data-preset="forza_highway" aria-pressed="false">Forza Speed</button>
             <button type="button" class="preset-btn" data-preset="arcade" aria-pressed="false">Arcade / Crew</button>
             <button type="button" class="preset-btn" data-preset="ets2" aria-pressed="false">Sim / ETS 2</button>
           </div>
 
-          <div class="preset-row custom-preset-row" id="custom-preset-row" role="group" aria-label="Kayıtlı Özel Profiller" hidden></div>
+          <div class="preset-row custom-preset-row" id="custom-preset-row" role="group" aria-label="Saved Custom Profiles" hidden></div>
 
           <div class="preset-save-bar">
-            <label for="input-preset-name" class="visually-hidden">Özel Profil Adı</label>
-            <input type="text" id="input-preset-name" class="preset-name-input" maxlength="28" placeholder="Özel profil adı (örn. Forza GT3)">
-            <button type="button" class="btn btn-primary btn-sm" id="btn-preset-save">Profili Kaydet</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-update" hidden>Üzerine Kaydet</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-delete" hidden>Sil</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-export">JSON Kopyala</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-import">İçe Aktar</button>
+            <label for="input-preset-name" class="visually-hidden">Custom Profile Name</label>
+            <input type="text" id="input-preset-name" class="preset-name-input" maxlength="28" placeholder="Custom profile name (e.g. Forza GT3)">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-preset-save">Save Profile</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-update" hidden>Overwrite</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-delete" hidden>Delete</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-export">Copy JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-preset-import">Import</button>
           </div>
           <div class="preset-import-box" id="preset-import-box" hidden>
-            <label for="input-preset-json" class="visually-hidden">Profil JSON Verisi</label>
-            <textarea id="input-preset-json" class="preset-json-input" rows="2" placeholder="Paylaşılan profil JSON metnini buraya yapıştırın..."></textarea>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-preset-import-apply">Yükle ve Kaydet</button>
+            <label for="input-preset-json" class="visually-hidden">Profile JSON Data</label>
+            <textarea id="input-preset-json" class="preset-json-input" rows="2" placeholder="Paste shared profile JSON here..."></textarea>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-preset-import-apply">Load and Save</button>
           </div>
           <p class="feedback preset-feedback" id="preset-feedback" role="status" aria-live="polite"></p>
 
           <div class="curve-editor-box">
             <div class="curve-editor-head">
               <div>
-                <span class="label">Direksiyon Tepki Eğrisi (Elle Grafik)</span>
-                <span class="curve-readout tabular" id="curve-readout">Otomatik (Linearity)</span>
+                <span class="label">Steering Response Curve (Manual)</span>
+                <span class="curve-readout tabular" id="curve-readout">Automatic (Linearity)</span>
               </div>
-              <div class="chip-group" role="group" aria-label="Eğri Modu">
-                <button type="button" class="chip-btn" data-curve-mode="auto" aria-pressed="true">Otomatik</button>
-                <button type="button" class="chip-btn" data-curve-mode="custom" aria-pressed="false">Elle Grafik</button>
+              <div class="chip-group" role="group" aria-label="Curve Mode">
+                <button type="button" class="chip-btn" data-curve-mode="auto" aria-pressed="true">Automatic</button>
+                <button type="button" class="chip-btn" data-curve-mode="custom" aria-pressed="false">Manual Curve</button>
               </div>
             </div>
-            <svg id="curve-editor-svg" class="curve-svg" viewBox="0 0 360 150" role="group" aria-label="Direksiyon tepki eğrisi grafiği">
+            <svg id="curve-editor-svg" class="curve-svg" viewBox="0 0 360 150" role="group" aria-label="Steering response curve graph">
               <g id="curve-grid"></g>
               <rect id="curve-deadzone" class="curve-deadzone" x="176" y="14" width="8" height="122" rx="3"></rect>
               <line x1="16" y1="75" x2="344" y2="75" class="curve-axis"></line>
@@ -303,26 +303,26 @@
               <path id="curve-path" class="curve-path" d=""></path>
               <circle id="curve-live-dot" class="curve-live-dot" cx="180" cy="75" r="5"></circle>
               <g id="curve-ghost-handles"></g>
-              <circle id="curve-handle-0" class="curve-handle" cx="221" cy="60" r="7" tabindex="0" role="slider" aria-label="Yüzde 25 eğim tepkisi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="25"></circle>
-              <circle id="curve-handle-1" class="curve-handle" cx="262" cy="45" r="7" tabindex="0" role="slider" aria-label="Yüzde 50 eğim tepkisi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></circle>
-              <circle id="curve-handle-2" class="curve-handle" cx="303" cy="29" r="7" tabindex="0" role="slider" aria-label="Yüzde 75 eğim tepkisi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="75"></circle>
-              <circle id="curve-handle-3" class="curve-handle" cx="344" cy="14" r="7" tabindex="0" role="slider" aria-label="Tam kilit eğim tepkisi" aria-valuemin="35" aria-valuemax="100" aria-valuenow="100"></circle>
+              <circle id="curve-handle-0" class="curve-handle" cx="221" cy="60" r="7" tabindex="0" role="slider" aria-label="25% input response" aria-valuemin="0" aria-valuemax="100" aria-valuenow="25"></circle>
+              <circle id="curve-handle-1" class="curve-handle" cx="262" cy="45" r="7" tabindex="0" role="slider" aria-label="50% input response" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></circle>
+              <circle id="curve-handle-2" class="curve-handle" cx="303" cy="29" r="7" tabindex="0" role="slider" aria-label="75% input response" aria-valuemin="0" aria-valuemax="100" aria-valuenow="75"></circle>
+              <circle id="curve-handle-3" class="curve-handle" cx="344" cy="14" r="7" tabindex="0" role="slider" aria-label="Full-lock input response" aria-valuemin="35" aria-valuemax="100" aria-valuenow="100"></circle>
             </svg>
             <div class="curve-templates-row">
-              <div class="chip-group" role="group" aria-label="Hızlı Eğri Şablonları">
+              <div class="chip-group" role="group" aria-label="Quick Curve Templates">
                 <button type="button" class="chip-btn" data-curve-template="linear">Lineer (1:1)</button>
-                <button type="button" class="chip-btn" data-curve-template="precision">Hassas Merkez</button>
-                <button type="button" class="chip-btn" data-curve-template="drift">Hızlı Drift</button>
+                <button type="button" class="chip-btn" data-curve-template="precision">Precision Center</button>
+                <button type="button" class="chip-btn" data-curve-template="drift">Fast Drift</button>
                 <button type="button" class="chip-btn" data-curve-template="highway">Otoban</button>
               </div>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-curve-reset">Eğriyi Sıfırla</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-curve-reset">Reset Curve</button>
             </div>
           </div>
 
           <div class="tuning-grid">
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-race-sens">Direksiyon Hassasiyeti</label>
+                <label for="slider-race-sens">Wheel Hassasiyeti</label>
                 <span class="tabular" id="label-race-sens">1.00x</span>
               </div>
               <input type="range" id="slider-race-sens" min="0.50" max="2.00" step="0.05" value="1.00" aria-valuetext="1.00x">
@@ -330,7 +330,7 @@
 
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-race-angle">Tam Dönüş Açısı</label>
+                <label for="slider-race-angle">Full Steering Angle</label>
                 <span class="tabular" id="label-race-angle">55°</span>
               </div>
               <input type="range" id="slider-race-angle" min="25" max="90" step="1" value="55" aria-valuetext="55°">
@@ -338,7 +338,7 @@
 
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-race-deadzone">İç Ölü Bölge</label>
+                <label for="slider-race-deadzone">Inner Deadzone</label>
                 <span class="tabular" id="label-race-deadzone">%3</span>
               </div>
               <input type="range" id="slider-race-deadzone" min="0" max="20" step="1" value="3" aria-valuetext="%3">
@@ -346,7 +346,7 @@
 
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-race-linearity">Merkez Yumuşatma (Linearity)</label>
+                <label for="slider-race-linearity">Center Smoothing (Linearity)</label>
                 <span class="tabular" id="label-race-linearity">1.35</span>
               </div>
               <input type="range" id="slider-race-linearity" min="0.70" max="2.50" step="0.05" value="1.35" aria-valuetext="1.35">
@@ -354,7 +354,7 @@
 
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-race-smoothing">Titreşim Filtresi (Adaptive)</label>
+                <label for="slider-race-smoothing">Jitter Filter (Adaptive)</label>
                 <span class="tabular" id="label-race-smoothing">%25</span>
               </div>
               <input type="range" id="slider-race-smoothing" min="0" max="65" step="1" value="25" aria-valuetext="%25">
@@ -365,9 +365,9 @@
             <div class="option-block">
               <span class="label">Pedal Modu</span>
               <div class="chip-group" role="group" aria-label="Pedal Modu">
-                <button type="button" class="chip-btn" data-pedal-mode="analog_up" aria-pressed="true">Yukarı Analog</button>
-                <button type="button" class="chip-btn" data-pedal-mode="analog_down" aria-pressed="false">Aşağı Analog</button>
-                <button type="button" class="chip-btn" data-pedal-mode="stepped_3" aria-pressed="false">Kademeli</button>
+                <button type="button" class="chip-btn" data-pedal-mode="analog_up" aria-pressed="true">Analog Up</button>
+                <button type="button" class="chip-btn" data-pedal-mode="analog_down" aria-pressed="false">Analog Down</button>
+                <button type="button" class="chip-btn" data-pedal-mode="stepped_3" aria-pressed="false">Stepped</button>
                 <button type="button" class="chip-btn" data-pedal-mode="digital" aria-pressed="false">Arcade %100</button>
               </div>
             </div>
@@ -376,8 +376,8 @@
               <span class="label">Pedal Kademeleri (%)</span>
               <div class="pedal-steps-chips" id="pedal-steps-chips"></div>
               <div class="pedal-steps-add-row">
-                <input type="number" id="input-pedal-step" class="pedal-step-input tabular" min="5" max="100" step="1" placeholder="Örn. 75" aria-label="Yeni pedal kademesi yüzdesi">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-pedal-step-add">Ekle</button>
+                <input type="number" id="input-pedal-step" class="pedal-step-input tabular" min="5" max="100" step="1" placeholder="e.g. 75" aria-label="New pedal step percentage">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-pedal-step-add">Add</button>
                 <button type="button" class="chip-btn" data-pedal-preset="25,50,100">25/50/100</button>
                 <button type="button" class="chip-btn" data-pedal-preset="20,40,60,80,100">20/40/60/80/100</button>
                 <button type="button" class="chip-btn" data-pedal-preset="30,60,100">30/60/100</button>
@@ -385,8 +385,8 @@
             </div>
 
             <div class="option-block">
-              <span class="label">Tuş Düzeni</span>
-              <div class="chip-group" role="group" aria-label="Tuş Düzeni">
+              <span class="label">Button Layout</span>
+              <div class="chip-group" role="group" aria-label="Button Layout">
                 <button type="button" class="chip-btn" data-race-layout="forza" aria-pressed="true">Forza (X/B Vites)</button>
                 <button type="button" class="chip-btn" data-race-layout="classic" aria-pressed="false">Klasik (LB/RB)</button>
               </div>
@@ -394,21 +394,21 @@
 
             <label class="toggle-row" for="toggle-race-invert">
               <input type="checkbox" id="toggle-race-invert">
-              <span>Yönü Ters Çevir</span>
+              <span>Invert Direction</span>
             </label>
           </div>
 
           <div class="tip-box">
-            <strong>Forza İpucu:</strong> Oyun içi <em>Gelişmiş Kontroller</em> menüsünde Direksiyon İç Ölü Bölge <code>0</code>, Dış Ölü Bölge <code>100</code>, Doğrusallık <code>50</code> ayarlayıp tüm ince ayarı buradan veya telefondan anlık yönetin.
+            <strong>Forza tip:</strong> in-game <em>Advanced Controls</em> menu, set steering inner deadzone <code>0</code>, outer deadzone <code>100</code>, linearity <code>50</code> and manage all fine-tuning here or live from the phone.
           </div>
 
           <details class="forza-guide">
-            <summary>Forza Direksiyon Kurulum Rehberi (4 Adım)</summary>
+            <summary>Forza Steering Setup Guide (4 Steps)</summary>
             <ol class="forza-steps">
-              <li>Çıkış modunu <strong>DirectInput Direksiyon (vJoy)</strong> seçin; sürücü kapalıysa <strong>vJoy Etkinleştir &amp; Yapılandır</strong> butonuna basın (Yönetici izni ister).</li>
-              <li>Steam kullanıyorsanız: Kütüphane &rarr; Forza &rarr; Özellikler &rarr; Kontrolcü &rarr; <strong>Steam Girdisini Devre Dışı Bırak</strong> seçin.</li>
-              <li>Oyun içi <strong>Ayarlar &rarr; Kontroller &rarr; Direksiyon (Wheel)</strong> sekmesine geçip klavyeden <strong>Sağ Ok</strong> tuşuyla <strong>Özel Direksiyon Profili 1</strong> açın.</li>
-              <li><strong>Direksiyon (X)</strong>, <strong>Gaz (Y)</strong> ve <strong>Fren (Z)</strong> atamalarını telefonla veya yukarıdaki <strong>3sn</strong> test butonlarıyla tek tek tanıtın.</li>
+              <li>Select the output mode <strong>DirectInput Wheel (vJoy)</strong>; if the driver is off, press <strong>Enable &amp; Configure vJoy</strong> (requests admin permission).</li>
+              <li>Using Steam: Library &rarr; Forza &rarr; Properties &rarr; Controller &rarr; select <strong>Disable Steam Input</strong>.</li>
+              <li>In-game, open <strong>Settings &rarr; Controls &rarr; Wheel</strong> and, using the keyboard, press the <strong>Right Arrow</strong> key to open <strong>Custom Wheel Profile 1</strong>.</li>
+              <li>Bind <strong>Steering (X)</strong>, <strong>Throttle (Y)</strong> and <strong>Brake (Z)</strong> from the phone or with the test buttons above, one by one.</li>
             </ol>
           </details>
         </article>
@@ -425,14 +425,14 @@
             <p class="feedback" id="input-error"></p>
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-mouse">Fare Hızı</label>
+                <label for="slider-mouse">Pointer Speed</label>
                 <span class="tabular" id="label-mouse">1.6x</span>
               </div>
               <input type="range" id="slider-mouse" min="0.4" max="4.0" step="0.1" value="1.6">
             </div>
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-scroll">Kaydırma Hızı</label>
+                <label for="slider-scroll">Scroll Speed</label>
                 <span class="tabular" id="label-scroll">1.0x</span>
               </div>
               <input type="range" id="slider-scroll" min="0.3" max="3.0" step="0.1" value="1.0">
@@ -441,31 +441,31 @@
 
           <article class="card">
             <div class="card-head">
-              <h2>Desteklenen Hızlı Makrolar</h2>
+              <h2>Supported Quick Macros</h2>
               <span class="badge">Yerel</span>
             </div>
             <ul class="macro-list">
-              <li><span>Ses Karıştırıcısı</span><code>Uygulama Bazlı Ses</code></li>
-              <li><span>Uzak Masaüstü</span><code>Canlı Ekran &amp; Çoklu Monitör</code></li>
-              <li><span>Dosya Gezgini</span><code>Sınırsız Çift Yönlü Aktarım</code></li>
-              <li><span>Makro Deck</span><code>18-Tuş Medya &amp; Sistem Izgarası</code></li>
-              <li><span>Pencere Değiştir</span><code>Alt + Tab</code></li>
-              <li><span>Ekran Görüntüsü</span><code>Win + Shift + S</code></li>
-              <li><span>Metin Girişi</span><code>Türkçe Unicode Tam Destek</code></li>
+              <li><span>Volume Mixer</span><code>Per-App Audio</code></li>
+              <li><span>Remote Desktop</span><code>Live Screen &amp; Multi-Monitor</code></li>
+              <li><span>File Explorer</span><code>Unlimited Two-Way Transfer</code></li>
+              <li><span>Makro Deck</span><code>18-Button Media &amp; System Grid</code></li>
+              <li><span>Switch Window</span><code>Alt + Tab</code></li>
+              <li><span>Screenshot</span><code>Win + Shift + S</code></li>
+              <li><span>Text Input</span><code>Full Unicode Support</code></li>
             </ul>
           </article>
         </div>
 
         <article class="card mixer-card">
           <div class="card-head">
-            <h2>Windows Ses Karıştırıcısı</h2>
+            <h2>Windows Volume Mixer</h2>
             <div class="btn-row">
-              <span class="badge" id="mixer-status-badge">Hazır</span>
+              <span class="badge" id="mixer-status-badge">Ready</span>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-mixer-refresh">Yenile</button>
             </div>
           </div>
           <div class="mixer-list" id="mixer-list">
-            <span class="muted">Ses oturumları yükleniyor...</span>
+            <span class="muted">Loading audio sessions...</span>
           </div>
         </article>
       </section>
@@ -475,20 +475,20 @@
         <div class="grid-2">
           <article class="card">
             <div class="card-head">
-              <h2>OBS Virtual Camera Köprüsü</h2>
+              <h2>OBS Virtual Camera Bridge</h2>
               <span class="badge" id="cam-badge">Beklemede</span>
             </div>
             <dl class="kv-grid">
               <div>
-                <dt>Çözünürlük</dt>
+                <dt>Resolution</dt>
                 <dd class="tabular" id="cam-res">1280 × 720</dd>
               </div>
               <div>
-                <dt>Akış Hızı</dt>
+                <dt>Frame Rate</dt>
                 <dd class="tabular" id="cam-fps">0 FPS</dd>
               </div>
               <div>
-                <dt>Bit Hızı</dt>
+                <dt>Bitrate</dt>
                 <dd class="tabular" id="cam-kbps">0 kbps</dd>
               </div>
               <div>
@@ -498,21 +498,21 @@
             </dl>
             <p class="feedback" id="cam-error"></p>
             <p class="muted">
-              Discord, Zoom veya OBS Studio içinde kamera kaynağını <strong>OBS Virtual Camera</strong> olarak seçmen yeterli.
+              In Discord, Zoom or OBS Studio, pick the camera source <strong>OBS Virtual Camera</strong> and you are done.
             </p>
             <label class="toggle-row" for="toggle-cam-preview">
               <input type="checkbox" id="toggle-cam-preview" checked>
-              <span>PC panelinde canlı önizleme göster</span>
+              <span>Show live preview in the PC panel</span>
             </label>
           </article>
 
           <article class="card preview-card">
             <div class="card-head">
-              <h2>Önizleme</h2>
+              <h2>Preview</h2>
             </div>
             <div class="preview-box" id="cam-preview-box">
-              <img id="cam-preview-img" alt="Sanal kamera önizlemesi" hidden>
-              <span class="muted" id="cam-preview-empty">Telefondan Kamera modunu başlattığında görüntü burada görünür.</span>
+              <img id="cam-preview-img" alt="Virtual camera preview" hidden>
+              <span class="muted" id="cam-preview-empty">The image appears here when you start Camera mode on the phone.</span>
             </div>
           </article>
         </div>
@@ -523,28 +523,28 @@
         <article class="card phone-files-card" id="phone-files-dropzone">
           <div class="card-head">
             <div class="phone-head-title">
-              <h2>Telefon Dosyaları</h2>
-              <span class="badge" id="phone-fs-badge">Bağlantı Yok</span>
+              <h2>Phone Files</h2>
+              <span class="badge" id="phone-fs-badge">No Connection</span>
             </div>
             <div class="btn-row">
               <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-refresh">Yenile</button>
-              <button type="button" class="btn btn-primary btn-sm" id="btn-phone-upload">PC'den Gönder</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-phone-upload">Send from PC</button>
               <input type="file" id="input-phone-upload" multiple hidden>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-open-dl">İndirilenler</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-open-dl">Downloads</button>
             </div>
           </div>
 
           <div class="phone-toolbar">
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-up" disabled>Üst Klasör</button>
-            <div class="phone-roots" id="phone-roots" role="group" aria-label="Telefon Kök Klasörleri"></div>
-            <input type="search" class="phone-search" id="input-phone-filter" placeholder="Klasörde ara..." aria-label="Klasörde ara">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-up" disabled>Parent Folder</button>
+            <div class="phone-roots" id="phone-roots" role="group" aria-label="Phone Root Folders"></div>
+            <input type="search" class="phone-search" id="input-phone-filter" placeholder="Search in folder..." aria-label="Search in folder">
           </div>
 
-          <div class="phone-path tabular" id="phone-path">Telefon bağlandığında klasörler burada görünür.</div>
+          <div class="phone-path tabular" id="phone-path">Folders appear here once the phone connects.</div>
 
           <div class="phone-transfer-box" id="phone-transfer-box" hidden>
             <div class="form-label-row">
-              <span id="phone-transfer-label">Aktarılıyor...</span>
+              <span id="phone-transfer-label">Transferring...</span>
               <span class="tabular" id="phone-transfer-pct"></span>
             </div>
             <progress id="phone-transfer-progress" class="velo-progress" max="100" aria-labelledby="phone-transfer-label"></progress>
@@ -552,19 +552,19 @@
 
           <div class="phone-feedback-row">
             <p class="feedback" id="phone-files-feedback" role="status" aria-live="polite"></p>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-open-last" hidden>Son İndirileni Aç</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-open-last" hidden>Open Last Download</button>
           </div>
 
           <div class="phone-perm-box" id="phone-perm-box" hidden>
             <div>
-              <strong>Telefondan Dosya İzni Gerekli</strong>
-              <p class="muted">Telefon ekranında çıkan <em>"Dosya Erişim İzni Ver"</em> kartına dokunup izin verdikten sonra tekrar dene.</p>
+              <strong>Phone File Permission Required</strong>
+              <p class="muted">On the phone, tap the <em>"Grant File Access"</em> card, grant permission, then retry.</p>
             </div>
             <button type="button" class="btn btn-primary btn-sm" id="btn-phone-perm-retry">Tekrar Dene</button>
           </div>
 
           <div class="phone-file-list" id="phone-file-list">
-            <span class="muted">Telefon bağlı değil.</span>
+            <span class="muted">Phone is not connected.</span>
           </div>
         </article>
       </section>

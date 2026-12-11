@@ -89,8 +89,8 @@ fun VolumeMixerScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             VeloScreenHeader(
-                title = "Ses Karıştırıcısı",
-                subtitle = "Windows uygulama bazlı ses",
+                title = "Volume Mixer",
+                subtitle = "Per-app Windows audio",
                 onBack = onBack,
                 trailing = {
                     Surface(
@@ -106,7 +106,7 @@ fun VolumeMixerScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Yenile",
+                                contentDescription = "Refresh",
                                 tint = VeloColors.Cyan,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -126,7 +126,7 @@ fun VolumeMixerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = VeloColors.Cyan)
-                        Text("PC ses oturumları yükleniyor...", style = MaterialTheme.typography.bodyMedium, color = VeloColors.TextPrimary)
+                        Text("Loading PC audio sessions...", style = MaterialTheme.typography.bodyMedium, color = VeloColors.TextPrimary)
                     }
                 }
             } else if (!state.available) {
@@ -137,9 +137,9 @@ fun VolumeMixerScreen(
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Ses karıştırıcısı kullanılamıyor", style = MaterialTheme.typography.titleMedium, color = VeloColors.Amber)
+                        Text("Volume mixer unavailable", style = MaterialTheme.typography.titleMedium, color = VeloColors.Amber)
                         Text(
-                            "Windows varsayılan ses çıkış cihazı bulunamadı veya oturumlara erişilemedi.",
+                            "Default Windows audio output was not found or sessions are inaccessible.",
                             style = MaterialTheme.typography.bodySmall,
                             color = VeloColors.TextSecondary
                         )
@@ -149,8 +149,8 @@ fun VolumeMixerScreen(
                 // Master Volume Card
                 MixerChannelCard(
                     channelId = "master",
-                    title = "Ana Ses (PC)",
-                    subtitle = "Genel Windows çıkışı",
+                    title = "Master Volume (PC)",
+                    subtitle = "Windows master output",
                     volume = state.masterVolume,
                     muted = state.masterMuted,
                     active = true,
@@ -171,21 +171,21 @@ fun VolumeMixerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MediaTransportPill("Önceki", Icons.Rounded.FastRewind, Modifier.weight(1f)) {
+                    MediaTransportPill("Previous", Icons.Rounded.FastRewind, Modifier.weight(1f)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         client.sendKeyCombo("media_prev")
                     }
-                    MediaTransportPill("Oynat/Dur", Icons.Rounded.PlayArrow, Modifier.weight(1.2f), accent = VeloColors.Emerald) {
+                    MediaTransportPill("Play/Pause", Icons.Rounded.PlayArrow, Modifier.weight(1.2f), accent = VeloColors.Emerald) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         client.sendKeyCombo("media_play")
                     }
-                    MediaTransportPill("Sonraki", Icons.Rounded.FastForward, Modifier.weight(1f)) {
+                    MediaTransportPill("Next", Icons.Rounded.FastForward, Modifier.weight(1f)) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         client.sendKeyCombo("media_next")
                     }
                 }
 
-                VeloSectionLabel("Uygulamalar (${state.sessions.size})")
+                VeloSectionLabel("Applications (${state.sessions.size})")
 
                 if (state.sessions.isEmpty()) {
                     VeloGlassCard(cornerRadius = 18.dp) {
@@ -197,9 +197,9 @@ fun VolumeMixerScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = VeloColors.TextSecondary, modifier = Modifier.size(28.dp))
-                            Text("Açık ses oturumu yok", style = MaterialTheme.typography.titleMedium, color = VeloColors.TextPrimary)
+                            Text("No active audio sessions", style = MaterialTheme.typography.titleMedium, color = VeloColors.TextPrimary)
                             Text(
-                                "Bir tarayıcı, oyun veya medya uygulaması ses çaldığında burada görünür.",
+                                "Apps appear here while they play audio.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VeloColors.TextSecondary
                             )
@@ -216,7 +216,7 @@ fun VolumeMixerScreen(
                             MixerChannelCard(
                                 channelId = session.id,
                                 title = session.name,
-                                subtitle = if (session.active) "Ses Çalıyor" else session.exe,
+                                subtitle = if (session.active) "Playing" else session.exe,
                                 volume = session.volume,
                                 muted = session.muted,
                                 active = session.active,
@@ -323,7 +323,7 @@ private fun MixerChannelCard(
                     )
                 }
                 Text(
-                    text = if (muted) "SESSİZ" else "%$displayPct",
+                    text = if (muted) "MUTED" else "%$displayPct",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = if (muted) VeloColors.Crimson else accent
@@ -338,7 +338,7 @@ private fun MixerChannelCard(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (muted) "Sesi Aç" else "Sustur",
+                            contentDescription = if (muted) "Unmute" else "Mute",
                             tint = if (muted) VeloColors.Crimson else accent,
                             modifier = Modifier.size(20.dp)
                         )

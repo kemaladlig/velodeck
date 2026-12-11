@@ -110,7 +110,7 @@ fun TouchpadScreen(
         ) {
             VeloScreenHeader(
                 title = "Touchpad",
-                subtitle = "$pingMs ms • Çoklu Dokunuş",
+                subtitle = "$pingMs ms • Multi-touch",
                 onBack = onBack,
                 trailing = {
                     Surface(
@@ -123,7 +123,7 @@ fun TouchpadScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Rounded.Keyboard,
-                                contentDescription = "Klavye",
+                                contentDescription = "Keyboard",
                                 tint = if (showKeyboard) VeloColors.Cyan else VeloColors.TextPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -139,7 +139,7 @@ fun TouchpadScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Rounded.Tune,
-                                contentDescription = "Hassasiyet Ayarları",
+                                contentDescription = "Sensitivity Settings",
                                 tint = VeloColors.TextPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -318,9 +318,9 @@ fun TouchpadScreen(
                             .graphicsLayer { alpha = if (activeTouchPoints.isEmpty()) 0.85f else 0.25f },
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GestureHintChip("1P İmleç / Tık")
-                        GestureHintChip("2P Kaydır / Sağ")
-                        GestureHintChip("3P Masaüstü")
+                        GestureHintChip("1F Cursor / Click")
+                        GestureHintChip("2F Scroll / Right")
+                        GestureHintChip("3F Desktop")
                     }
 
                     if (config.showRemoteCursor) {
@@ -341,9 +341,9 @@ fun TouchpadScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MouseHoldBar("Sol Tık", "left", client, Modifier.weight(1.3f))
-                MouseHoldBar("Orta", "middle", client, Modifier.weight(0.7f))
-                MouseHoldBar("Sağ Tık", "right", client, Modifier.weight(1f))
+                MouseHoldBar("Left Click", "left", client, Modifier.weight(1.3f))
+                MouseHoldBar("Middle", "middle", client, Modifier.weight(0.7f))
+                MouseHoldBar("Right Click", "right", client, Modifier.weight(1f))
             }
 
             if (showKeyboard) {
@@ -353,17 +353,17 @@ fun TouchpadScreen(
                 )
             } else {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MacroChip("Ses -", Icons.AutoMirrored.Rounded.VolumeDown, Modifier.weight(1f)) { client.sendKeyCombo("vol_down") }
-                    MacroChip("Sessiz", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f)) { client.sendKeyCombo("vol_mute") }
-                    MacroChip("Ses +", Icons.AutoMirrored.Rounded.VolumeUp, Modifier.weight(1f)) { client.sendKeyCombo("vol_up") }
+                    MacroChip("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, Modifier.weight(1f)) { client.sendKeyCombo("vol_down") }
+                    MacroChip("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f)) { client.sendKeyCombo("vol_mute") }
+                    MacroChip("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, Modifier.weight(1f)) { client.sendKeyCombo("vol_up") }
                     MacroChip("Alt+Tab", Icons.Rounded.SwapHoriz, Modifier.weight(1f)) { client.sendKeyCombo("alt_tab") }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MacroChip("Önceki", Icons.Rounded.FastRewind, Modifier.weight(1f)) { client.sendKeyCombo("media_prev") }
-                    MacroChip("Oynat", Icons.Rounded.PlayArrow, Modifier.weight(1f)) { client.sendKeyCombo("media_play") }
-                    MacroChip("Sonraki", Icons.Rounded.FastForward, Modifier.weight(1f)) { client.sendKeyCombo("media_next") }
-                    MacroChip("Masaüstü", Icons.Rounded.DesktopWindows, Modifier.weight(1f)) { client.sendKeyCombo("win_d") }
-                    MacroChip("Ekran", Icons.Rounded.ScreenshotMonitor, Modifier.weight(1f)) { client.sendKeyCombo("screenshot") }
+                    MacroChip("Previous", Icons.Rounded.FastRewind, Modifier.weight(1f)) { client.sendKeyCombo("media_prev") }
+                    MacroChip("Play", Icons.Rounded.PlayArrow, Modifier.weight(1f)) { client.sendKeyCombo("media_play") }
+                    MacroChip("Next", Icons.Rounded.FastForward, Modifier.weight(1f)) { client.sendKeyCombo("media_next") }
+                    MacroChip("Desktop", Icons.Rounded.DesktopWindows, Modifier.weight(1f)) { client.sendKeyCombo("win_d") }
+                    MacroChip("Screen", Icons.Rounded.ScreenshotMonitor, Modifier.weight(1f)) { client.sendKeyCombo("screenshot") }
                 }
             }
         }
@@ -412,7 +412,7 @@ private fun CursorMiniMap(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "PC İMLECİ",
+                    text = "PC CURSOR",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = VeloColors.Cyan

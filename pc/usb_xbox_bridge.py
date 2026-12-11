@@ -189,18 +189,18 @@ def _xinput_connected_slots() -> list[int]:
 
 def _calibrate(jid: int, caps: JOYCAPSW) -> dict[str, int]:
     prompts = [
-        ("A", "Alt tus (3 / X)"),
-        ("B", "Sag tus (2 / Daire)"),
-        ("X", "Sol tus (4 / Kare)"),
-        ("Y", "Ust tus (1 / Ucgen)"),
-        ("LB", "Sol ust tetik (L1)"),
-        ("RB", "Sag ust tetik (R1)"),
-        ("LT", "Sol alt tetik (L2)"),
-        ("RT", "Sag alt tetik (R2)"),
-        ("BACK", "SELECT tusu"),
-        ("START", "START tusu"),
-        ("LEFT_THUMB", "Sol analog basma (L3)"),
-        ("RIGHT_THUMB", "Sag analog basma (R3)"),
+        ("A", "Bottom button (3 / X)"),
+        ("B", "Right button (2 / Circle)"),
+        ("X", "Left button (4 / Square)"),
+        ("Y", "Top button (1 / Triangle)"),
+        ("LB", "Left bumper (L1)"),
+        ("RB", "Right bumper (R1)"),
+        ("LT", "Left trigger (L2)"),
+        ("RT", "Right trigger (R2)"),
+        ("BACK", "SELECT button"),
+        ("START", "START button"),
+        ("LEFT_THUMB", "Left stick click (L3)"),
+        ("RIGHT_THUMB", "Right stick click (R3)"),
     ]
     info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=JOY_RETURNALL)
     mapping = dict(DEFAULT_BUTTON_MAP)
@@ -212,7 +212,7 @@ def _calibrate(jid: int, caps: JOYCAPSW) -> dict[str, int]:
             if winmm.joyGetPosEx(jid, ctypes.byref(info)) == 0 and info.dwButtons == 0:
                 break
             time.sleep(0.01)
-        print(f"Basiniz -> {desc} ({xbox_key})...", end="", flush=True)
+        print(f"Press -> {desc} ({xbox_key})...", end="", flush=True)
         pressed_bit = None
         while pressed_bit is None:
             if winmm.joyGetPosEx(jid, ctypes.byref(info)) == 0 and info.dwButtons:
@@ -364,7 +364,7 @@ def _acquire_single_instance() -> bool:
         if path.is_file():
             pid = int(path.read_text(encoding="utf-8").strip() or 0)
             if pid and pid != os.getpid() and _pid_alive(pid):
-                print(f"[HATA] Kopru zaten calisiyor (PID {pid}). Once o pencereyi kapatin.")
+                print(f"[ERROR] Bridge is already running (PID {pid}). Close that window first.")
                 return False
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(str(os.getpid()), encoding="utf-8")
@@ -420,11 +420,11 @@ def main() -> int:
 
     found = find_usb_joystick(args.joy_id)
     if found is None:
-        print("[HATA] USB oyun kolu bulunamadi. Kolun takili oldugundan emin olun.")
-        print(" -> Kopruyu masaustundeki 'Platoon Xbox Kolu' kisayoluyla baslatin.")
+        print("[ERROR] USB gamepad not found. Make sure the pad is plugged in.")
+        print(" -> Start the bridge from the 'Platoon Xbox Controller' desktop shortcut.")
         return 1
     jid, caps = found
-    print(f"[OK] Kol algilandi: {caps.szPname} (Slot {jid}, VID={hex(caps.wMid)}, PID={hex(caps.wPid)}, {caps.wNumAxes} eksen, {caps.wNumButtons} tus)")
+    print(f"[OK] Pad detected: {caps.szPname} (Slot {jid}, VID={hex(caps.wMid)}, PID={hex(caps.wPid)}, {caps.wNumAxes} axes, {caps.wNumButtons} buttons)")
 
     if args.calibrate:
         _calibrate(jid, caps)
@@ -449,16 +449,16 @@ def main() -> int:
         wheel = VJoyWheel()
         probe = wheel.probe()
         if not probe.get("driver_enabled") or probe.get("error"):
-            print("[BILGI] vJoy hazir degil, yapilandiriliyor (yonetici izni isteyebilir)...")
+            print("[INFO] vJoy is not ready, configuring (admin permission may be requested)...")
             ok, msg = wheel.configure_elevated()
             print(f" -> {msg}")
             if not ok:
-                print("[HATA] vJoy yapilandirilamadi. Baslatmak icin masaustundeki kisa yolu tekrar deneyin.")
+                print("[ERROR] vJoy could not be configured. Retry from the desktop shortcut.")
                 return 2
         if not wheel.ensure_acquired():
-            print(f"[HATA] vJoy cihazi alinamadi: {wheel.last_error}")
+            print(f"[ERROR] Could not acquire vJoy device: {wheel.last_error}")
             return 2
-        print("[OK] Sanal vJoy direksiyonu aktif (Cihaz #1, DirectInput)!")
+        print("[OK] Virtual vJoy wheel active (Device #1, DirectInput)!")
     elif args.ds4:
         last_exc_ds4: Exception | None = None
         for _attempt in range(10):
@@ -469,18 +469,18 @@ def main() -> int:
                 last_exc_ds4 = exc
                 time.sleep(0.5)
         if ds4pad is None:
-            print(f"[HATA] Sanal DualShock 4 kolu olusturulamadi: {last_exc_ds4}")
+            print(f"[ERROR] Could not create the virtual DualShock 4: {last_exc_ds4}")
             return 2
         time.sleep(0.2)
-        print("[OK] Sanal DualShock 4 (HID) aktif!")
+        print("[OK] Virtual DualShock 4 (HID) active!")
     else:
         # ViGEmBus, ozellikle restart sonrasi ilk denemede TARGET_NOT_PLUGGED_IN
         # dondurebiliyor; kisa araliklarla tekrar dene.
         occupied = _xinput_connected_slots()
         if occupied:
-            print(f"[UYARI] XInput slot {occupied[0]} zaten dolu (Steam Input veya VeloDeck telefon modulu?).")
-            print(" -> Forza yalnizca SLOT 0'daki kolu dinler; bu yuzden kolun oyunda gorunmeyebilir.")
-            print(" -> Steam Input'u / telefon modulunu kapatip kopruyu yeniden baslatin.")
+            print(f"[WARN] XInput slot {occupied[0]} is already occupied (Steam Input or the VeloDeck phone module?).")
+            print(" -> Forza only listens to the pad in SLOT 0, so it may not appear in-game.")
+            print(" -> Close Steam Input / the phone module and restart the bridge.")
         last_exc: Exception | None = None
         for _attempt in range(10):
             try:
@@ -490,12 +490,12 @@ def main() -> int:
                 last_exc = exc
                 time.sleep(0.5)
         if pad is None:
-            print(f"[HATA] Sanal Xbox 360 kolu olusturulamadi: {last_exc}")
-            print(" -> ViGEmBus surucusunun yuklendiginden emin olun (gerekirse PC'yi yeniden baslatin).")
+            print(f"[ERROR] Could not create the virtual Xbox 360 pad: {last_exc}")
+            print(" -> Make sure the ViGEmBus driver is loaded (reboot the PC if needed).")
             return 2
         time.sleep(0.2)
         slots = _xinput_connected_slots()
-        print(f"[OK] Sanal Xbox 360 (XInput) aktif! Bagli XInput slotlari: {slots}")
+        print(f"[OK] Virtual Xbox 360 (XInput) active! Occupied XInput slots: {slots}")
 
     info = JOYINFOEX(dwSize=ctypes.sizeof(JOYINFOEX), dwFlags=JOY_RETURNALL)
     if args.test_once:
@@ -520,9 +520,9 @@ def main() -> int:
         pad.update()
         return 0 if _xinput_connected_slots() else 2
 
-    print(" -> Kolun ortasindaki kirmizi ANALOG isigini acik tutun.")
+    print(" -> Keep the red ANALOG light on the pad lit.")
     if wheel is not None:
-        print(" -> Sol stick = direksiyon, RT = gaz, LT = fren. D-pad menude gezinir.")
+        print(" -> Left stick = steering, RT = throttle, LT = brake. D-pad navigates menus.")
         print(" -> Forza'da Ayarlar > Kontroller > Direksiyon (vJoy) tuslarini baglayin. Durdurmak icin Ctrl+C.\n")
     elif ds4pad is not None:
         print(" -> Kol artik DualShock 4 (HID) olarak gorunur. Durdurmak icin Ctrl+C.\n")
@@ -548,8 +548,8 @@ def main() -> int:
                 if t0 - last_print >= 0.08:
                     last_print = t0
                     line = (
-                        f"Sol({lx:+.2f},{ly:+.2f}) Sag({rx:+.2f},{ry:+.2f}) "
-                        f"LT:{int(lt*100):3d}% RT:{int(rt*100):3d}% Tus:[{_format_buttons(mask)}]"
+                        f"L({lx:+.2f},{ly:+.2f}) R({rx:+.2f},{ry:+.2f}) "
+                        f"LT:{int(lt*100):3d}% RT:{int(rt*100):3d}% Btn:[{_format_buttons(mask)}]"
                     )
                     print(f"\r{line:<82}", end="", flush=True)
             else:

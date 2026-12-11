@@ -253,15 +253,15 @@ fun RaceWheelScreen(
     val leftButtons = remember(profile.layout) {
         if (profile.layout == RaceLayout.FORZA) {
             listOf(
-                RaceButtonSpec("VİTES -", "X", XInputButtons.X, VeloColors.Elevated),
-                RaceButtonSpec("EL FRENİ", "A", XInputButtons.A, VeloColors.CrimsonMuted, VeloColors.Crimson),
-                RaceButtonSpec("GERİ SAR", "Y", XInputButtons.Y, VeloColors.AmberMuted, VeloColors.Amber)
+                RaceButtonSpec("GEAR -", "X", XInputButtons.X, VeloColors.Elevated),
+                RaceButtonSpec("HANDBRAKE", "A", XInputButtons.A, VeloColors.CrimsonMuted, VeloColors.Crimson),
+                RaceButtonSpec("REWIND", "Y", XInputButtons.Y, VeloColors.AmberMuted, VeloColors.Amber)
             )
         } else {
             listOf(
-                RaceButtonSpec("VİTES -", "LB", XInputButtons.LB, VeloColors.Elevated),
-                RaceButtonSpec("EL FRENİ", "A", XInputButtons.A, VeloColors.CrimsonMuted, VeloColors.Crimson),
-                RaceButtonSpec("GERİ SAR", "Y", XInputButtons.Y, VeloColors.AmberMuted, VeloColors.Amber)
+                RaceButtonSpec("GEAR -", "LB", XInputButtons.LB, VeloColors.Elevated),
+                RaceButtonSpec("HANDBRAKE", "A", XInputButtons.A, VeloColors.CrimsonMuted, VeloColors.Crimson),
+                RaceButtonSpec("REWIND", "Y", XInputButtons.Y, VeloColors.AmberMuted, VeloColors.Amber)
             )
         }
     }
@@ -269,15 +269,15 @@ fun RaceWheelScreen(
     val rightButtons = remember(profile.layout) {
         if (profile.layout == RaceLayout.FORZA) {
             listOf(
-                RaceButtonSpec("VİTES +", "B", XInputButtons.B, VeloColors.CyanMuted, VeloColors.Cyan),
-                RaceButtonSpec("KAMERA", "RB", XInputButtons.RB, VeloColors.Elevated),
-                RaceButtonSpec("DEBRİYAJ", "LB", XInputButtons.LB, VeloColors.Elevated)
+                RaceButtonSpec("GEAR +", "B", XInputButtons.B, VeloColors.CyanMuted, VeloColors.Cyan),
+                RaceButtonSpec("CAMERA", "RB", XInputButtons.RB, VeloColors.Elevated),
+                RaceButtonSpec("CLUTCH", "LB", XInputButtons.LB, VeloColors.Elevated)
             )
         } else {
             listOf(
-                RaceButtonSpec("VİTES +", "RB", XInputButtons.RB, VeloColors.Elevated),
-                RaceButtonSpec("NİTRO", "B", XInputButtons.B, VeloColors.CyanMuted, VeloColors.Cyan),
-                RaceButtonSpec("AKSİYON", "X", XInputButtons.X, VeloColors.Elevated)
+                RaceButtonSpec("GEAR +", "RB", XInputButtons.RB, VeloColors.Elevated),
+                RaceButtonSpec("NITRO", "B", XInputButtons.B, VeloColors.CyanMuted, VeloColors.Cyan),
+                RaceButtonSpec("ACTION", "X", XInputButtons.X, VeloColors.Elevated)
             )
         }
     }
@@ -292,7 +292,7 @@ fun RaceWheelScreen(
             verticalAlignment = Alignment.Bottom
         ) {
             AnalogPedalStrip(
-                label = "FREN",
+                label = "BRAKE",
                 subLabel = "LT",
                 accent = VeloColors.Crimson,
                 valueState = brakeRef,
@@ -322,7 +322,7 @@ fun RaceWheelScreen(
                         IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
                             Icon(
                                 Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Geri",
+                                contentDescription = "Back",
                                 tint = VeloColors.TextPrimary
                             )
                         }
@@ -331,7 +331,7 @@ fun RaceWheelScreen(
                             onToggle = { next ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 client.setVirtualPadConnected(next)
-                                toastMessage = if (next) "Sanal kol bağlanıyor" else "Sanal kol ayrıldı"
+                                toastMessage = if (next) "Connecting virtual pad" else "Virtual pad disconnected"
                             }
                         )
                         Surface(
@@ -378,7 +378,7 @@ fun RaceWheelScreen(
                                         steering = profile.steering.copy(sensitivity = clamped)
                                     )
                                 )
-                                toastMessage = String.format(Locale.US, "Hassasiyet: %.2fx", clamped)
+                                toastMessage = String.format(Locale.US, "Sensitivity: %.2fx", clamped)
                             },
                             onOpenSettings = { showSettings = true }
                         )
@@ -387,7 +387,7 @@ fun RaceWheelScreen(
                             onClick = {
                                 sensor.calibrateCenter()
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                toastMessage = "Direksiyon merkezlendi"
+                                toastMessage = "Steering centered"
                             },
                             shape = RoundedCornerShape(999.dp),
                             color = VeloColors.CyanMuted,
@@ -406,7 +406,7 @@ fun RaceWheelScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    "Merkezle",
+                                    "Center",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = VeloColors.Cyan
                                 )
@@ -416,7 +416,7 @@ fun RaceWheelScreen(
                         IconButton(onClick = { showSettings = true }, modifier = Modifier.size(44.dp)) {
                             Icon(
                                 Icons.Rounded.Tune,
-                                contentDescription = "Direksiyon Ayarları",
+                                contentDescription = "Steering Settings",
                                 tint = VeloColors.TextPrimary
                             )
                         }
@@ -492,7 +492,7 @@ fun RaceWheelScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
                 ) {
                     TactilePadButton(
-                        label = "HARİTA",
+                        label = "MAP",
                         sub = "BACK",
                         bit = XInputButtons.BACK,
                         maskRef = buttonMask,
@@ -500,7 +500,7 @@ fun RaceWheelScreen(
                         compact = true
                     )
                     TactilePadButton(
-                        label = "MENÜ",
+                        label = "MENU",
                         sub = "START",
                         bit = XInputButtons.START,
                         maskRef = buttonMask,
@@ -511,7 +511,7 @@ fun RaceWheelScreen(
             }
 
             AnalogPedalStrip(
-                label = "GAZ",
+                label = "THROTTLE",
                 subLabel = "RT",
                 accent = VeloColors.Emerald,
                 valueState = throttleRef,
@@ -541,7 +541,7 @@ fun RaceWheelScreen(
                     .padding(bottom = 14.dp)
             ) {
                 Text(
-                    text = "Yarıştan çıkmak için tekrar geri yap",
+                    text = "Press back again to leave the race",
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = VeloColors.Amber
@@ -554,7 +554,7 @@ fun RaceWheelScreen(
         AlertDialog(
             onDismissRequest = { showQuickPresets = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Hızlı Profil Seç", fontWeight = FontWeight.Bold) },
+            title = { Text("Quick Profile Select", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier
@@ -575,7 +575,7 @@ fun RaceWheelScreen(
                                 }
                                 applyLocalProfile(next)
                                 showQuickPresets = false
-                                toastMessage = "Profil: ${preset.label}"
+                                toastMessage = "Profile: ${preset.label}"
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
@@ -611,12 +611,12 @@ fun RaceWheelScreen(
                         showSettings = true
                     }
                 ) {
-                    Text("Detaylı Ayarlar", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Detailed Settings", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showQuickPresets = false }) {
-                    Text("Kapat", color = VeloColors.TextSecondary)
+                    Text("Close", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -637,15 +637,15 @@ fun RaceWheelScreen(
                 val label = RacePresets.labelFor(profile.presetId, customPresets)
                 val json = client.exportPresetJson(label, profile)
                 clipboard.setText(AnnotatedString(json))
-                toastMessage = "Profil JSON panoya kopyalandı"
+                toastMessage = "Profile JSON copied to clipboard"
             },
             onImportPresetJson = { raw ->
                 val imported = client.importPresetJson(raw)
                 if (imported != null) {
                     applyLocalProfile(imported.profile)
-                    toastMessage = "İçe aktarıldı: ${imported.label}"
+                    toastMessage = "Imported: ${imported.label}"
                 } else {
-                    toastMessage = "Geçersiz profil JSON"
+                    toastMessage = "Invalid profile JSON"
                 }
             },
             onProfileChange = applyLocalProfile,
@@ -653,20 +653,20 @@ fun RaceWheelScreen(
                 val saved = client.saveCustomRacePreset(name, profile, overwriteId)
                 applyLocalProfile(saved.profile)
                 toastMessage = if (overwriteId != null) {
-                    "Güncellendi: ${saved.label}"
+                    "Updated: ${saved.label}"
                 } else {
-                    "Kaydedildi: ${saved.label}"
+                    "Saved: ${saved.label}"
                 }
             },
             onRenameCustomPreset = { id, newName ->
                 if (client.renameCustomRacePreset(id, newName)) {
-                    toastMessage = "Ad güncellendi: ${newName.trim()}"
+                    toastMessage = "Name updated: ${newName.trim()}"
                 }
             },
             onDeleteCustomPreset = { id ->
                 if (client.deleteCustomRacePreset(id)) {
                     applyLocalProfile(profile.copy(presetId = "custom"))
-                    toastMessage = "Profil silindi"
+                    toastMessage = "Profile deleted"
                 }
             },
             onDismiss = { showSettings = false }
@@ -688,7 +688,7 @@ private fun TelemetryHudStrip(tel: ForzaTelemetry) {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "V:${tel.gear}",
+                text = "G:${tel.gear}",
                 style = MaterialTheme.typography.labelLarge,
                 color = VeloColors.Amber,
                 fontWeight = FontWeight.Bold
@@ -712,7 +712,7 @@ private fun TelemetryHudStrip(tel: ForzaTelemetry) {
                 }
             }
             Text(
-                text = "${tel.speedKmh.roundToInt()} km/s",
+                text = "${tel.speedKmh.roundToInt()} km/h",
                 style = MaterialTheme.typography.labelLarge,
                 color = VeloColors.Cyan,
                 fontWeight = FontWeight.Bold
@@ -746,7 +746,7 @@ private fun QuickSensitivityStepper(
             ) {
                 Icon(
                     Icons.Rounded.Remove,
-                    contentDescription = "Hassasiyeti azalt",
+                    contentDescription = "Decrease sensitivity",
                     tint = VeloColors.TextPrimary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -769,7 +769,7 @@ private fun QuickSensitivityStepper(
             ) {
                 Icon(
                     Icons.Rounded.Add,
-                    contentDescription = "Hassasiyeti artır",
+                    contentDescription = "Increase sensitivity",
                     tint = VeloColors.TextPrimary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -867,9 +867,9 @@ private fun SteeringGauge(
             )
             val pct = (absSteer * 100f).roundToInt()
             val dirLabel = when {
-                pct < 2 -> "MERKEZ"
-                clampedSteer > 0f -> "SAĞ %$pct"
-                else -> "SOL %$pct"
+                pct < 2 -> "CENTER"
+                clampedSteer > 0f -> "RIGHT %$pct"
+                else -> "LEFT %$pct"
             }
             Text(
                 text = dirLabel,
@@ -1045,8 +1045,8 @@ private fun AnalogPedalStrip(
             }
             Text(
                 text = when (pedalMode) {
-                    PedalMode.DIGITAL -> "TAM"
-                    PedalMode.STEPPED_3 -> "KADEMELİ"
+                    PedalMode.DIGITAL -> "FULL"
+                    PedalMode.STEPPED_3 -> "STEPPED"
                     PedalMode.ANALOG_UP -> "▲ $subLabel"
                     PedalMode.ANALOG_DOWN -> "▼ $subLabel"
                 },

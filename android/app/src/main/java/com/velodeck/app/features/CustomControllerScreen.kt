@@ -357,7 +357,7 @@ fun CustomControllerScreen(
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Geri",
+                            contentDescription = "Back",
                             tint = VeloColors.TextPrimary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -409,9 +409,9 @@ fun CustomControllerScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.setVirtualPadConnected(next)
                             toastMsg = if (next) {
-                                "Sanal kontrolcü bağlanıyor"
+                                "Connecting virtual controller"
                             } else {
-                                "Sanal kontrolcü ayrıldı"
+                                "Virtual controller disconnected"
                             }
                         }
                     )
@@ -428,7 +428,7 @@ fun CustomControllerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, tint = VeloColors.Emerald, modifier = Modifier.size(15.dp))
-                                Text("Ekle", style = MaterialTheme.typography.labelLarge, color = VeloColors.Emerald)
+                                Text("Add", style = MaterialTheme.typography.labelLarge, color = VeloColors.Emerald)
                             }
                         }
 
@@ -447,12 +447,12 @@ fun CustomControllerScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.GridOn,
-                                    contentDescription = "Izgara",
+                                    contentDescription = "Grid",
                                     tint = if (activeLayout.gridSnap) VeloColors.Cyan else VeloColors.TextSecondary,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    "Izgara",
+                                    "Grid",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (activeLayout.gridSnap) VeloColors.Cyan else VeloColors.TextSecondary
                                 )
@@ -472,7 +472,7 @@ fun CustomControllerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(Icons.Rounded.Settings, contentDescription = null, tint = VeloColors.Amber, modifier = Modifier.size(14.dp))
-                                    Text("Özellikler", style = MaterialTheme.typography.bodySmall, color = VeloColors.Amber, fontWeight = FontWeight.Bold)
+                                    Text("Properties", style = MaterialTheme.typography.bodySmall, color = VeloColors.Amber, fontWeight = FontWeight.Bold)
                                 }
                             }
                             IconButton(
@@ -491,7 +491,7 @@ fun CustomControllerScreen(
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Kopyala", tint = VeloColors.TextPrimary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = VeloColors.TextPrimary, modifier = Modifier.size(16.dp))
                             }
                             IconButton(
                                 onClick = {
@@ -501,7 +501,7 @@ fun CustomControllerScreen(
                                 },
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = VeloColors.Crimson, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = VeloColors.Crimson, modifier = Modifier.size(17.dp))
                             }
                         }
                     } else {
@@ -536,7 +536,7 @@ fun CustomControllerScreen(
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                text = if (editMode) "Oyna" else "Düzenle",
+                                text = if (editMode) "Play" else "Edit",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = if (editMode) VeloColors.Canvas else VeloColors.Violet
@@ -703,9 +703,9 @@ fun CustomControllerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Tuval boş", style = MaterialTheme.typography.titleMedium)
+                    Text("Canvas is empty", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "'Düzenle' -> '+ Ekle' ile buton, kaydırak, alan, pedal veya klavye tuşu ekle.",
+                        "Use 'Edit' -> '+ Add' to place buttons, sliders, areas, pedals or keyboard keys.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.TextSecondary
                     )
@@ -776,7 +776,7 @@ fun CustomControllerScreen(
                         .padding(bottom = 10.dp)
                 ) {
                     Text(
-                        text = "Sürükle: Taşı • Dokun: Seç & Boyutlandır • Çift Dokun: Özellikler",
+                        text = "Drag: move • Tap: select & resize • Double tap: properties",
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.TextSecondary,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -802,7 +802,7 @@ fun CustomControllerScreen(
                         .padding(bottom = 12.dp)
                 ) {
                     Text(
-                        text = "Çıkmak için tekrar geri yap",
+                        text = "Press back again to exit",
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.Amber
@@ -818,7 +818,7 @@ fun CustomControllerScreen(
                         .align(Alignment.TopCenter)
                         .size(width = 56.dp, height = 22.dp)
                         .clickable { hudVisible = true }
-                        .semantics { contentDescription = "Üst menüyü göster" },
+                        .semantics { contentDescription = "Show top menu" },
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Surface(
@@ -837,7 +837,7 @@ fun CustomControllerScreen(
         AlertDialog(
             onDismissRequest = { showAddPalette = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Kontrol Elemanı Ekle", fontWeight = FontWeight.Bold) },
+            title = { Text("Add Control Element", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier
@@ -851,7 +851,7 @@ fun CustomControllerScreen(
                             val leftBtn = CustomControllerMath.clampWidget(
                                 CustomWidget(
                                     id = "w_${ts}_l", type = CustomWidgetType.BUTTON, binding = WidgetBinding.STEER_LEFT,
-                                    label = "SOL ◀", x = 0.04f, y = 0.44f, w = 0.20f, h = 0.42f,
+                                    label = "LEFT ◀", x = 0.04f, y = 0.44f, w = 0.20f, h = 0.42f,
                                     shape = WidgetShape.RECT, accent = WidgetAccent.CYAN
                                 ),
                                 gridSnap = activeLayout.gridSnap
@@ -859,7 +859,7 @@ fun CustomControllerScreen(
                             val rightBtn = CustomControllerMath.clampWidget(
                                 CustomWidget(
                                     id = "w_${ts}_r", type = CustomWidgetType.BUTTON, binding = WidgetBinding.STEER_RIGHT,
-                                    label = "SAĞ ▶", x = 0.26f, y = 0.44f, w = 0.20f, h = 0.42f,
+                                    label = "RIGHT ▶", x = 0.26f, y = 0.44f, w = 0.20f, h = 0.42f,
                                     shape = WidgetShape.RECT, accent = WidgetAccent.CYAN
                                 ),
                                 gridSnap = activeLayout.gridSnap
@@ -867,7 +867,7 @@ fun CustomControllerScreen(
                             updateActiveLayout { it.copy(widgets = it.widgets + leftBtn + rightBtn) }
                             selectedWidgetId = leftBtn.id
                             showAddPalette = false
-                            toastMsg = "Sol / Sağ dönüş tuşları eklendi"
+                            toastMsg = "Left / right steering buttons added"
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = VeloColors.CyanMuted,
@@ -875,8 +875,8 @@ fun CustomControllerScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                            Text("Sola / Sağa Dönüş Tuş Çifti", style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
-                            Text("Direksiyon yerine ayrı Sol ◀ ve Sağ ▶ yön tuşları ekler", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextPrimary)
+                            Text("Left / Right Steering Button Pair", style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
+                            Text("Adds separate Left ◀ and Right ▶ buttons instead of a wheel", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextPrimary)
                         }
                     }
 
@@ -893,17 +893,17 @@ fun CustomControllerScreen(
                                     )
                                     CustomWidgetType.SLIDER -> CustomWidget(
                                         id = newId, type = wType, binding = WidgetBinding.STEER,
-                                        label = "KAYDIRAK", x = 0.25f, y = 0.36f, w = 0.42f, h = 0.26f,
+                                        label = "SLIDER", x = 0.25f, y = 0.36f, w = 0.42f, h = 0.26f,
                                         shape = WidgetShape.PILL, accent = WidgetAccent.CYAN, horizontal = true
                                     )
                                     CustomWidgetType.TOUCH_ZONE -> CustomWidget(
                                         id = newId, type = wType, binding = WidgetBinding.STEER,
-                                        label = "DOKUNMATİK ALAN", x = 0.24f, y = 0.20f, w = 0.36f, h = 0.56f,
+                                        label = "TOUCH AREA", x = 0.24f, y = 0.20f, w = 0.36f, h = 0.56f,
                                         shape = WidgetShape.RECT, accent = WidgetAccent.VIOLET
                                     )
                                     CustomWidgetType.PEDAL -> CustomWidget(
                                         id = newId, type = wType, binding = WidgetBinding.THROTTLE,
-                                        label = "GAZ", x = 0.44f, y = 0.12f, w = 0.13f, h = 0.72f,
+                                        label = "THROTTLE", x = 0.44f, y = 0.12f, w = 0.13f, h = 0.72f,
                                         shape = WidgetShape.RECT, accent = WidgetAccent.EMERALD,
                                         pedalMode = PedalMode.STEPPED_3.wireName
                                     )
@@ -945,7 +945,7 @@ fun CustomControllerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showAddPalette = false }) {
-                    Text("Kapat", color = VeloColors.TextSecondary)
+                    Text("Close", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -984,7 +984,7 @@ fun CustomControllerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("${cur.type.label} Özellikleri", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("${cur.type.label} Properties", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
                         patchWidget(
                             cur.copy(
@@ -1002,24 +1002,24 @@ fun CustomControllerScreen(
                                 keyboardMods = ""
                             )
                         )
-                        toastMsg = "Eleman varsayılana sıfırlandı"
+                        toastMsg = "Element reset to defaults"
                     }) {
-                        Text("Varsayılan", color = VeloColors.Amber, fontWeight = FontWeight.SemiBold)
+                        Text("Defaults", color = VeloColors.Amber, fontWeight = FontWeight.SemiBold)
                     }
                     TextButton(onClick = { showInspector = false }) {
-                        Text("Tamam", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                        Text("Done", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 OutlinedTextField(
                     value = cur.label,
                     onValueChange = { patchWidget(cur.copy(label = it.take(24))) },
-                    label = { Text("Etiket") },
+                    label = { Text("Label") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Bağlı Çıkış (Tuş / Eksen)", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Text("Bound Output (Button / Axis)", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1051,7 +1051,7 @@ fun CustomControllerScreen(
                 when (cur.type) {
                     CustomWidgetType.BUTTON -> {
                         if (cur.binding.isSteerButton) {
-                            Text("Dönüş Davranışı", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                            Text("Steering Behavior", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 SteerButtonMode.entries.forEach { mode ->
                                     val active = cur.steerMode == mode
@@ -1079,7 +1079,7 @@ fun CustomControllerScreen(
                             )
                             Column {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Dönüş Gücü", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Steering Power", style = MaterialTheme.typography.bodyMedium)
                                     Text("%${(cur.steerStrength * 100).roundToInt()}", style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
                                 }
                                 Slider(
@@ -1092,7 +1092,7 @@ fun CustomControllerScreen(
                             if (cur.steerMode == SteerButtonMode.PROGRESSIVE) {
                                 Column {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Rampa Süresi", style = MaterialTheme.typography.bodySmall)
+                                        Text("Ramp Time", style = MaterialTheme.typography.bodySmall)
                                         Text("${cur.steerRampMs} ms", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
                                     }
                                     Slider(
@@ -1110,21 +1110,21 @@ fun CustomControllerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column {
-                                    Text("Kilitlemeli Mod (Toggle)", style = MaterialTheme.typography.bodyMedium)
-                                    Text("Açıkken basılınca kilitli kalır, tekrar basınca bırakır", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                                    Text("Toggle Mode", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Stays latched while on; press again to release", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                                 }
                                 Switch(checked = cur.toggleMode, onCheckedChange = { patchWidget(cur.copy(toggleMode = it)) })
                             }
                         }
                     }
                     CustomWidgetType.KEY_BUTTON -> {
-                        Text("Klavye Tuşu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                        Text("Keyboard Key", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                         Text(
-                            text = "Şu an: ${CustomControllerMath.keyboardDisplay(cur)}",
+                            text = "Current: ${CustomControllerMath.keyboardDisplay(cur)}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = VeloColors.Cyan
                         )
-                        Text("Değiştiriciler (Ctrl/Shift/Alt/Win)", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                        Text("Modifiers (Ctrl/Shift/Alt/Win)", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             KeyboardKeyCatalog.modifiers.forEach { mod ->
                                 val active = KeyboardKeyCatalog.modsList(cur.keyboardMods).contains(mod.wire)
@@ -1157,7 +1157,7 @@ fun CustomControllerScreen(
                                 }
                             }
                         }
-                        Text("Tuş", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                        Text("Key", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                         KeyboardKeyCatalog.keys.chunked(6).forEach { rowKeys ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 rowKeys.forEach { opt ->
@@ -1189,7 +1189,7 @@ fun CustomControllerScreen(
                             }
                         }
                         Text(
-                            text = "Harf, rakam, F tuşları ve özel tuşlardan birini seçin; değiştiricilerle Shift+W gibi kombinasyonlar kurulur.",
+                            text = "Pick a key and combine it with modifiers (e.g. Shift+W).",
                             style = MaterialTheme.typography.bodySmall,
                             color = VeloColors.TextSecondary
                         )
@@ -1199,8 +1199,8 @@ fun CustomControllerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column {
-                                Text("Kilitlemeli Mod (Toggle)", style = MaterialTheme.typography.bodyMedium)
-                                Text("Açıkken basılınca kilitli kalır, tekrar basınca bırakır", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                                Text("Toggle Mode", style = MaterialTheme.typography.bodyMedium)
+                                Text("Stays latched while on; press again to release", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                             }
                             Switch(checked = cur.toggleMode, onCheckedChange = { patchWidget(cur.copy(toggleMode = it)) })
                         }
@@ -1211,7 +1211,7 @@ fun CustomControllerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Yatay Kaydırak", style = MaterialTheme.typography.bodyMedium)
+                            Text("Horizontal Slider", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = cur.horizontal, onCheckedChange = { patchWidget(cur.copy(horizontal = it)) })
                         }
                         Row(
@@ -1219,7 +1219,7 @@ fun CustomControllerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Bırakınca Merkezle / Sıfırla", style = MaterialTheme.typography.bodyMedium)
+                            Text("Auto-center on release", style = MaterialTheme.typography.bodyMedium)
                             Switch(
                                 checked = cur.sliderBehavior == SliderBehavior.AUTO_CENTER,
                                 onCheckedChange = {
@@ -1232,7 +1232,7 @@ fun CustomControllerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Kademeli Kilitle", style = MaterialTheme.typography.bodyMedium)
+                            Text("Snap to Steps", style = MaterialTheme.typography.bodyMedium)
                             Switch(checked = cur.stepped, onCheckedChange = { patchWidget(cur.copy(stepped = it)) })
                         }
                         if (cur.stepped) {
@@ -1243,7 +1243,7 @@ fun CustomControllerScreen(
                         }
                     }
                     CustomWidgetType.TOUCH_ZONE -> {
-                        Text("Alan Davranışı", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                        Text("Area Behavior", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             ZoneMode.entries.forEach { zm ->
                                 val active = cur.zoneMode == zm
@@ -1266,7 +1266,7 @@ fun CustomControllerScreen(
                         }
                     }
                     CustomWidgetType.PEDAL -> {
-                        Text("Pedal Modu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                        Text("Pedal Mode", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             PedalMode.entries.chunked(2).forEach { pair ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1304,7 +1304,7 @@ fun CustomControllerScreen(
                 if (cur.type == CustomWidgetType.SLIDER || cur.type == CustomWidgetType.TOUCH_ZONE) {
                     Column {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Hassasiyet", style = MaterialTheme.typography.bodySmall)
+                            Text("Sensitivity", style = MaterialTheme.typography.bodySmall)
                             Text(String.format(Locale.US, "%.2fx", cur.sensitivity), style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
                         }
                         Slider(
@@ -1316,7 +1316,7 @@ fun CustomControllerScreen(
                     }
                     Column {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Merkez Ölü Bölge", style = MaterialTheme.typography.bodySmall)
+                            Text("Center Deadzone", style = MaterialTheme.typography.bodySmall)
                             Text("%${(cur.deadzone * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
                         }
                         Slider(
@@ -1329,7 +1329,7 @@ fun CustomControllerScreen(
                 }
 
                 // Shape & Color
-                Text("Şekil ve Renk", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Text("Shape & Color", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     WidgetShape.entries.forEach { sh ->
                         val active = cur.shape == sh
@@ -1373,7 +1373,7 @@ fun CustomControllerScreen(
                 // Exact Width & Height sliders
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
-                        Text("Genişlik: %${(cur.w * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        Text("Width: %${(cur.w * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall)
                         Slider(
                             value = cur.w,
                             onValueChange = { patchWidget(cur.copy(w = it)) },
@@ -1381,7 +1381,7 @@ fun CustomControllerScreen(
                         )
                     }
                     Column(Modifier.weight(1f)) {
-                        Text("Yükseklik: %${(cur.h * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        Text("Height: %${(cur.h * 100).roundToInt()}", style = MaterialTheme.typography.bodySmall)
                         Slider(
                             value = cur.h,
                             onValueChange = { patchWidget(cur.copy(h = it)) },
@@ -1399,7 +1399,7 @@ fun CustomControllerScreen(
         AlertDialog(
             onDismissRequest = { showLayoutManager = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Kontrolcü Düzenleri", fontWeight = FontWeight.Bold) },
+            title = { Text("Controller Layouts", fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier
@@ -1407,7 +1407,7 @@ fun CustomControllerScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Aktif Çıkış Modu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Text("Active Output Mode", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         ControllerOutputMode.entries.forEach { om ->
                             val active = activeLayout.outputMode == om
@@ -1446,7 +1446,7 @@ fun CustomControllerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = VeloColors.Cyan, modifier = Modifier.size(14.dp))
-                                Text("Preset Kaydet", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                                Text("Save Preset", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                             }
                         }
                         if (CustomControllerPresets.defaultById(activeLayout.id) != null) {
@@ -1463,7 +1463,7 @@ fun CustomControllerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = VeloColors.Amber, modifier = Modifier.size(14.dp))
-                                    Text("Varsayılana Sıfırla", style = MaterialTheme.typography.bodySmall, color = VeloColors.Amber, fontWeight = FontWeight.Bold)
+                                    Text("Reset to Defaults", style = MaterialTheme.typography.bodySmall, color = VeloColors.Amber, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1480,35 +1480,35 @@ fun CustomControllerScreen(
                             color = VeloColors.Elevated,
                             border = BorderStroke(1.dp, VeloColors.BorderStrong)
                         ) {
-                            Text("Adlandır", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                            Text("Rename", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
                         }
                         Surface(
                             onClick = {
                                 val clone = activeLayout.copy(
                                     id = "usr_${System.currentTimeMillis()}",
-                                    name = "${activeLayout.name} Kopya".take(28)
+                                    name = "${activeLayout.name} Copy".take(28)
                                 )
                                 persistLayouts(layouts + clone, clone.id)
-                                toastMsg = "Düzen kopyalandı"
+                                toastMsg = "Layout duplicated"
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
                             color = VeloColors.Elevated,
                             border = BorderStroke(1.dp, VeloColors.BorderStrong)
                         ) {
-                            Text("Kopyala", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                            Text("Copy", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
                         }
                         Surface(
                             onClick = {
                                 clipboard.setText(AnnotatedString(CustomControllerMath.encodeSingleLayout(activeLayout)))
-                                toastMsg = "Düzen JSON panoya kopyalandı"
+                                toastMsg = "Layout JSON copied to clipboard"
                             },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp),
                             color = VeloColors.Elevated,
                             border = BorderStroke(1.dp, VeloColors.BorderStrong)
                         ) {
-                            Text("Paylaş", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                            Text("Share", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
                         }
                         Surface(
                             onClick = {
@@ -1520,11 +1520,11 @@ fun CustomControllerScreen(
                             color = VeloColors.Elevated,
                             border = BorderStroke(1.dp, VeloColors.BorderStrong)
                         ) {
-                            Text("İçe Aktar", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
+                            Text("Import", textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 7.dp))
                         }
                     }
 
-                    Text("Kayıtlı Düzenler", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Text("Saved Layouts", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                     layouts.forEach { item ->
                         val active = item.id == activeLayout.id
                         Surface(
@@ -1547,7 +1547,7 @@ fun CustomControllerScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.name, style = MaterialTheme.typography.labelLarge, color = if (active) VeloColors.Cyan else VeloColors.TextPrimary)
                                     Text(
-                                        "${item.outputMode.label} • ${item.widgets.size} eleman",
+                                        "${item.outputMode.label} • ${item.widgets.size} widgets",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = VeloColors.TextSecondary
                                     )
@@ -1560,14 +1560,14 @@ fun CustomControllerScreen(
                                         },
                                         modifier = Modifier.size(30.dp)
                                     ) {
-                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Sil", tint = VeloColors.Crimson, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = VeloColors.Crimson, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
                         }
                     }
 
-                    Text("Hazır Şablondan Yeni Oluştur", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Text("Create from Template", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                     CustomControllerPresets.all.forEach { tpl ->
                         Surface(
                             onClick = {
@@ -1575,7 +1575,7 @@ fun CustomControllerScreen(
                                 persistLayouts(layouts + created, created.id)
                                 selectedWidgetId = null
                                 showLayoutManager = false
-                                toastMsg = "Eklendi: ${created.name}"
+                                toastMsg = "Added: ${created.name}"
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = VeloColors.Surface,
@@ -1604,14 +1604,14 @@ fun CustomControllerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = VeloColors.Crimson, modifier = Modifier.size(16.dp))
-                            Text("Tüm Varsayılan Presetleri Geri Yükle", style = MaterialTheme.typography.bodySmall, color = VeloColors.Crimson, fontWeight = FontWeight.Bold)
+                            Text("Restore All Default Presets", style = MaterialTheme.typography.bodySmall, color = VeloColors.Crimson, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showLayoutManager = false }) {
-                    Text("Kapat", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Close", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -1621,7 +1621,7 @@ fun CustomControllerScreen(
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Düzen Adını Değiştir", fontWeight = FontWeight.Bold) },
+            title = { Text("Rename Layout", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = renameText,
@@ -1637,12 +1637,12 @@ fun CustomControllerScreen(
                     }
                     showRenameDialog = false
                 }) {
-                    Text("Kaydet", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Save", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("İptal", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -1652,13 +1652,13 @@ fun CustomControllerScreen(
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("JSON Düzen İçe Aktar", fontWeight = FontWeight.Bold) },
+            title = { Text("Import Layout JSON", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = importText,
                         onValueChange = { importText = it },
-                        label = { Text("Paylaşılan JSON metni") },
+                        label = { Text("Shared JSON text") },
                         minLines = 3,
                         maxLines = 5,
                         modifier = Modifier.fillMaxWidth()
@@ -1676,7 +1676,7 @@ fun CustomControllerScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(Icons.Rounded.ContentPaste, contentDescription = null, tint = VeloColors.Cyan, modifier = Modifier.size(15.dp))
-                            Text("Panodan Yapıştır", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
+                            Text("Paste from Clipboard", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
                         }
                     }
                 }
@@ -1689,17 +1689,17 @@ fun CustomControllerScreen(
                         persistLayouts(layouts + imported, imported.id)
                         showImportDialog = false
                         showLayoutManager = false
-                        toastMsg = "İçe aktarıldı: ${imported.name}"
+                        toastMsg = "Imported: ${imported.name}"
                     } else {
-                        toastMsg = "Geçersiz düzen JSON verisi"
+                        toastMsg = "Invalid layout JSON"
                     }
                 }) {
-                    Text("Yükle", color = VeloColors.Emerald, fontWeight = FontWeight.Bold)
+                    Text("Load", color = VeloColors.Emerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
-                    Text("İptal", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -1709,19 +1709,19 @@ fun CustomControllerScreen(
         AlertDialog(
             onDismissRequest = { showSaveAsDialog = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Yeni Preset Kaydet", fontWeight = FontWeight.Bold) },
+            title = { Text("Save New Preset", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = saveAsText,
                     onValueChange = { saveAsText = it.take(32) },
-                    label = { Text("Preset Adı") },
+                    label = { Text("Preset Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val clean = saveAsText.trim().ifBlank { "Özel Preset" }
+                    val clean = saveAsText.trim().ifBlank { "Custom Preset" }
                     val created = activeLayout.copy(
                         id = "usr_${System.currentTimeMillis()}",
                         name = clean
@@ -1729,14 +1729,14 @@ fun CustomControllerScreen(
                     persistLayouts(layouts + created, created.id)
                     showSaveAsDialog = false
                     showLayoutManager = false
-                    toastMsg = "Kaydedildi: $clean"
+                    toastMsg = "Saved: $clean"
                 }) {
-                    Text("Kaydet", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Save", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveAsDialog = false }) {
-                    Text("İptal", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -1750,16 +1750,16 @@ fun CustomControllerScreen(
             containerColor = VeloColors.SurfaceTop,
             title = {
                 Text(
-                    if (resetMode == "all") "Varsayılan Presetler Yüklensin mi?" else "Düzen Varsayılana Sıfırlansın mı?",
+                    if (resetMode == "all") "Load Default Presets?" else "Reset Layout to Default?",
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
                     if (resetMode == "all") {
-                        "Tüm varsayılan şablonlar fabrika ayarlarına döndürülecek. Kendi kaydettiğin özel düzenler korunacak."
+                        "All default templates will be restored to factory settings. Your custom layouts are kept."
                     } else {
-                        "\"${activeLayout.name}\" düzeni orijinal fabrika düzenine sıfırlanacak."
+                        "\"${activeLayout.name}\" will be reset to its factory layout."
                     }
                 )
             },
@@ -1771,21 +1771,21 @@ fun CustomControllerScreen(
                         val restored = CustomControllerPresets.all + customOnly
                         persistLayouts(restored, CustomControllerPresets.all.first().id)
                         selectedWidgetId = null
-                        toastMsg = "Varsayılan presetler geri yüklendi"
+                        toastMsg = "Default presets restored"
                     } else if (defaultMatch != null) {
                         persistLayouts(layouts.map { if (it.id == defaultMatch.id) defaultMatch else it }, defaultMatch.id)
                         selectedWidgetId = null
-                        toastMsg = "Düzen varsayılana sıfırlandı"
+                        toastMsg = "Layout reset to default"
                     }
                     showResetConfirm = null
                     showLayoutManager = false
                 }) {
-                    Text("Sıfırla", color = VeloColors.Amber, fontWeight = FontWeight.Bold)
+                    Text("Reset", color = VeloColors.Amber, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = null }) {
-                    Text("Vazgeç", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -1927,7 +1927,7 @@ private fun RenderCustomWidget(
                     )
                     if (widget.toggleMode) {
                         Text(
-                            text = if (active) "KİLİTLİ" else "KİLİT",
+                            text = if (active) "LOCKED" else "LATCH",
                             fontSize = 9.sp,
                             color = if (active) accent else VeloColors.TextSecondary
                         )
@@ -2025,7 +2025,7 @@ private fun RenderCustomWidget(
                     )
                     Text(
                         text = if (widget.toggleMode) {
-                            if (pressed) "AÇIK" else "KİLİT"
+                            if (pressed) "ON" else "LATCH"
                         } else {
                             CustomControllerMath.keyboardDisplay(widget)
                         },

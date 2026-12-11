@@ -31,10 +31,10 @@ def get_roots() -> list[dict[str, str]]:
     roots: list[dict[str, str]] = []
     home = Path.home()
     for label, sub in (
-        ("Masaüstü", home / "Desktop"),
-        ("İndirilenler", home / "Downloads"),
-        ("Belgeler", home / "Documents"),
-        ("Resimler", home / "Pictures"),
+        ("Desktop", home / "Desktop"),
+        ("Downloads", home / "Downloads"),
+        ("Documents", home / "Documents"),
+        ("Pictures", home / "Pictures"),
     ):
         if sub.is_dir():
             roots.append({"label": label, "path": str(sub)})
@@ -52,7 +52,7 @@ def get_roots() -> list[dict[str, str]]:
 def list_directory(path_str: str | None = None) -> dict[str, Any]:
     target = Path(path_str).expanduser() if path_str else Path.home() / "Downloads"
     if not target.exists() or not target.is_dir():
-        raise FileNotFoundError(f"Klasor bulunamadi: {target}")
+        raise FileNotFoundError(f"Folder not found: {target}")
     resolved = target.resolve()
 
     entries: list[dict[str, Any]] = []
@@ -74,7 +74,7 @@ def list_directory(path_str: str | None = None) -> dict[str, Any]:
                 except OSError:
                     continue
     except PermissionError as exc:
-        raise PermissionError(f"Erisim izni yok: {resolved}") from exc
+        raise PermissionError(f"Access denied: {resolved}") from exc
 
     entries.sort(key=lambda e: (not e["is_dir"], e["name"].casefold()))
     parent = str(resolved.parent) if resolved.parent != resolved else ""
@@ -87,10 +87,10 @@ def list_directory(path_str: str | None = None) -> dict[str, Any]:
 
 def resolve_safe_file(path_str: str) -> Path:
     if not path_str:
-        raise FileNotFoundError("Dosya yolu bos.")
+        raise FileNotFoundError("File path is empty.")
     target = Path(path_str).expanduser().resolve()
     if not target.is_file():
-        raise FileNotFoundError(f"Dosya bulunamadi: {target}")
+        raise FileNotFoundError(f"File not found: {target}")
     return target
 
 

@@ -215,7 +215,7 @@ class ScreenEngine:
             return pack_screen_frame(buf.getvalue(), cx, cy)
         except Exception as exc:
             with self._lock:
-                self._stats.error = f"Ekran yakalanamadi: {exc}"
+                self._stats.error = f"Screen capture failed: {exc}"
             return None
 
     def capture_framed_jpeg(
@@ -228,14 +228,14 @@ class ScreenEngine:
     ) -> bytes | None:
         if mss is None:
             with self._lock:
-                self._stats.error = "mss paketi yuklu degil."
+                self._stats.error = "mss package is not installed."
             return None
         try:
             with _open_mss() as sct:
                 return self._capture_with_sct(sct, width, height, quality, monitor, cursor_pos_fn)
         except Exception as exc:
             with self._lock:
-                self._stats.error = f"Ekran yakalanamadi: {exc}"
+                self._stats.error = f"Screen capture failed: {exc}"
             return None
 
     def record_fps(self, fps: float) -> None:

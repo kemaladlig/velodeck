@@ -95,9 +95,9 @@ private enum class CameraPreset(
     val fps: Int,
     val quality: Int
 ) {
-    FLUID("Akıcı", "720p • 60 FPS", 1280, 720, 60, 78),
-    BALANCED("Dengeli", "1080p • 30 FPS", 1920, 1080, 30, 82),
-    MAX("Maksimum", "1080p • 60 FPS", 1920, 1080, 60, 78)
+    FLUID("Smooth", "720p • 60 FPS", 1280, 720, 60, 78),
+    BALANCED("Balanced", "1080p • 30 FPS", 1920, 1080, 30, 82),
+    MAX("Maximum", "1080p • 60 FPS", 1920, 1080, 60, 78)
 }
 
 @OptIn(ExperimentalCamera2Interop::class)
@@ -296,12 +296,12 @@ fun CameraStreamScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text("Sanal Kamera için kamera izni gerekli.", style = MaterialTheme.typography.titleMedium)
+                Text("Camera permission is required for the virtual camera.", style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(
                     onClick = { permLauncher.launch(Manifest.permission.CAMERA) },
                     modifier = Modifier.padding(top = 12.dp)
                 ) {
-                    Text("İzin Ver")
+                    Text("Allow")
                 }
             }
         } else {
@@ -355,7 +355,7 @@ fun CameraStreamScreen(
         ) {
             Surface(shape = CircleShape, color = VeloColors.Canvas.copy(alpha = 0.72f)) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri", tint = VeloColors.TextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = VeloColors.TextPrimary)
                 }
             }
 
@@ -373,9 +373,9 @@ fun CameraStreamScreen(
             ) {
                 val hudText = if (streaming) {
                     val mbpsTxt = String.format(java.util.Locale.US, "%.1f", liveMbps)
-                    "YAYIN • $liveFps FPS • ${mbpsTxt} Mbps • Q$liveQuality"
+                    "LIVE • $liveFps FPS • ${mbpsTxt} Mbps • Q$liveQuality"
                 } else {
-                    "HAZIR"
+                    "READY"
                 }
                 Text(
                     text = hudText,
@@ -398,7 +398,7 @@ fun CameraStreamScreen(
                     IconButton(onClick = { crop169 = !crop169 }) {
                         Icon(
                             Icons.Rounded.AspectRatio,
-                            contentDescription = "16:9 Yatay Webcam",
+                            contentDescription = "16:9 Landscape Webcam",
                             tint = if (crop169) VeloColors.Cyan else VeloColors.TextPrimary
                         )
                     }
@@ -411,7 +411,7 @@ fun CameraStreamScreen(
                     IconButton(onClick = { mirrorHorizontal = !mirrorHorizontal }) {
                         Icon(
                             Icons.Rounded.Flip,
-                            contentDescription = "Ayna Görüntüsü",
+                            contentDescription = "Mirror Image",
                             tint = if (mirrorHorizontal) VeloColors.Cyan else VeloColors.TextPrimary
                         )
                     }
@@ -421,7 +421,7 @@ fun CameraStreamScreen(
                         IconButton(onClick = { torchOn = !torchOn }) {
                             Icon(
                                 if (torchOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                                contentDescription = "Flaş",
+                                contentDescription = "Flash",
                                 tint = if (torchOn) VeloColors.Amber else VeloColors.TextPrimary
                             )
                         }
@@ -429,7 +429,7 @@ fun CameraStreamScreen(
                 }
                 Surface(shape = CircleShape, color = VeloColors.Canvas.copy(alpha = 0.72f)) {
                     IconButton(onClick = { oledDim = true }) {
-                        Icon(Icons.Rounded.Bedtime, contentDescription = "Ekranı Karart", tint = VeloColors.TextSecondary)
+                        Icon(Icons.Rounded.Bedtime, contentDescription = "Dim Screen", tint = VeloColors.TextSecondary)
                     }
                 }
                 Surface(shape = CircleShape, color = VeloColors.Canvas.copy(alpha = 0.72f)) {
@@ -439,7 +439,7 @@ fun CameraStreamScreen(
                         mirrorHorizontal = nextFront
                         if (nextFront) torchOn = false
                     }) {
-                        Icon(Icons.Rounded.Cameraswitch, contentDescription = "Kamera Değiştir", tint = VeloColors.TextPrimary)
+                        Icon(Icons.Rounded.Cameraswitch, contentDescription = "Switch Camera", tint = VeloColors.TextPrimary)
                     }
                 }
             }
@@ -496,7 +496,7 @@ fun CameraStreamScreen(
 
                 if (streaming && droppedPerSec >= 3 && !isUsbTransport) {
                     Text(
-                        text = "Wi-Fi yoğun — 1080p60 akıcı yayın için USB (ADB) önerilir",
+                        text = "Wi-Fi is busy — USB (ADB) recommended for smooth 1080p60",
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.Amber
                     )
@@ -515,7 +515,7 @@ fun CameraStreamScreen(
                     )
                 ) {
                     Text(
-                        text = if (streaming) "Sanal Kamerayı Durdur" else "Sanal Kamerayı Başlat",
+                        text = if (streaming) "Stop Virtual Camera" else "Start Virtual Camera",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -533,7 +533,7 @@ fun CameraStreamScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (streaming) "Yayında • Açmak için çift dokun" else "Ekran karartıldı • Açmak için çift dokun",
+                    text = if (streaming) "Live • Double tap to wake" else "Screen dimmed • Double tap to wake",
                     style = MaterialTheme.typography.bodySmall,
                     color = VeloColors.TextSecondary.copy(alpha = 0.45f)
                 )

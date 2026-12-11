@@ -204,7 +204,7 @@ fun VeloScreenHeader(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Geri",
+                    contentDescription = "Back",
                     tint = VeloColors.TextPrimary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -252,9 +252,9 @@ fun VeloVirtualPadToggle(
             Icon(
                 imageVector = if (connected) Icons.Rounded.LinkOff else Icons.Rounded.Link,
                 contentDescription = if (connected) {
-                    "Sanal kontrolcüyü ayır"
+                    "Disconnect virtual controller"
                 } else {
-                    "Sanal kontrolcüyü bağla"
+                    "Connect virtual controller"
                 },
                 tint = if (connected) VeloColors.Emerald else VeloColors.Crimson,
                 modifier = Modifier.size(20.dp)

@@ -148,7 +148,7 @@ function Refresh-ProcessPath {
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor DarkCyan
-Write-Host "  VeloDeck PC Kurulum Sihirbazı" -ForegroundColor Cyan
+Write-Host "  VeloDeck PC Setup Wizard" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor DarkCyan
 if ($DryRun) {
     Write-Warn "DryRun modu aktif: sistemde degisiklik yapilmayacak."

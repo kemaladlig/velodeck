@@ -175,7 +175,7 @@ class CameraEngine:
         if pyvirtualcam is None:
             with self._lock:
                 self._stats.backend_available = False
-                self._stats.error = "pyvirtualcam paketi yuklu degil."
+                self._stats.error = "pyvirtualcam package is not installed."
             return False
 
         if self._cam is not None and self._cam_size == (width, height):
@@ -198,7 +198,7 @@ class CameraEngine:
         except Exception as exc:
             with self._lock:
                 self._stats.error = (
-                    f"OBS Virtual Camera acilamadi (baska uygulama kullaniyor olabilir): {exc}"
+                    f"Could not open OBS Virtual Camera (another app may be using it): {exc}"
                 )
             return False
 
@@ -244,7 +244,7 @@ class CameraEngine:
                     self._cam.send(frame)
                 except Exception as exc:
                     with self._lock:
-                        self._stats.error = f"Kare gonderilemedi: {exc}"
+                        self._stats.error = f"Could not send frame: {exc}"
                     self._close_cam()
                     continue
 

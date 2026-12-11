@@ -64,8 +64,8 @@ fun SystemMonitorScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             VeloScreenHeader(
-                title = "Sistem Monitörü",
-                subtitle = "Canlı PC donanım ve ağ durumu",
+                title = "System Monitor",
+                subtitle = "Live PC hardware & network status",
                 onBack = onBack
             )
 
@@ -79,7 +79,7 @@ fun SystemMonitorScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "PC sistem verileri alınıyor...",
+                            text = "Loading PC system data...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = VeloColors.TextPrimary
                         )
@@ -93,7 +93,7 @@ fun SystemMonitorScreen(
                     MetricGaugeCard(
                         title = "CPU",
                         valueText = "${s.cpuPct.roundToInt()}%",
-                        subText = "${s.cpuMhz} MHz • ${s.cpuCores} Çekirdek",
+                        subText = "${s.cpuMhz} MHz • ${s.cpuCores} cores",
                         fraction = (s.cpuPct / 100f).coerceIn(0f, 1f),
                         accent = VeloColors.Cyan,
                         modifier = Modifier.weight(1f)
@@ -152,7 +152,7 @@ fun SystemMonitorScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "GPU Kullanımı: %${gpu.utilPct.roundToInt()}",
+                                    text = "GPU Usage: %${gpu.utilPct.roundToInt()}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = VeloColors.TextSecondary
                                 )
@@ -184,7 +184,7 @@ fun SystemMonitorScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Sistem Diski",
+                                text = "System Disk",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = VeloColors.TextPrimary
@@ -210,12 +210,12 @@ fun SystemMonitorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = String.format(Locale.US, "Ağ: ↓ %.1f Mbps  •  ↑ %.1f Mbps", s.downMbps, s.upMbps),
+                                text = String.format(Locale.US, "Network: ↓ %.1f Mbps  •  ↑ %.1f Mbps", s.downMbps, s.upMbps),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VeloColors.Cyan
                             )
                             Text(
-                                text = "Açık: ${formatUptime(s.uptimeSec)}",
+                                text = "Uptime: ${formatUptime(s.uptimeSec)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = VeloColors.TextSecondary
                             )
@@ -224,7 +224,7 @@ fun SystemMonitorScreen(
                 }
 
                 if (s.topProcesses.isNotEmpty()) {
-                    VeloSectionLabel("En Çok Bellek Kullanan İşlemler")
+                    VeloSectionLabel("Top Memory Processes")
                     VeloGlassCard(cornerRadius = 18.dp) {
                         Column(
                             modifier = Modifier
@@ -313,8 +313,8 @@ private fun formatUptime(sec: Long): String {
     val hours = (sec / 3600) % 24
     val days = sec / 86400
     return when {
-        days > 0 -> "${days}g ${hours}s"
-        hours > 0 -> "${hours}s ${mins}dk"
-        else -> "${mins}dk"
+        days > 0 -> "${days}d ${hours}h"
+        hours > 0 -> "${hours}h ${mins}m"
+        else -> "${mins}m"
     }
 }

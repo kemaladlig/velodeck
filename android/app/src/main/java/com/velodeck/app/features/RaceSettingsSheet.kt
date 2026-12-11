@@ -140,11 +140,11 @@ fun RaceSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Direksiyon ve Pedal Ayarları", style = MaterialTheme.typography.titleLarge)
+                    Text("Steering & Pedal Settings", style = MaterialTheme.typography.titleLarge)
                     Text(
                         text = activeCustom?.subtitle
                             ?: RacePresets.byId(profile.presetId)?.subtitle
-                            ?: "Kişiselleştirilmiş direksiyon tepkisi",
+                            ?: "Personalized steering response",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -206,27 +206,27 @@ fun RaceSettingsSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ActionPillButton(
-                    label = "Profili Kaydet",
+                    label = "Save Profile",
                     icon = Icons.Rounded.BookmarkAdd,
                     accent = VeloColors.Cyan,
                     onClick = {
                         dialogName = if (activeCustom != null) {
-                            "${activeCustom.label} Kopya".take(28)
+                            "${activeCustom.label} Copy".take(28)
                         } else {
-                            "Özel Profil ${customPresets.size + 1}"
+                            "Custom Profile ${customPresets.size + 1}"
                         }
                         showSaveDialog = true
                     }
                 )
                 if (activeCustom != null) {
                     ActionPillButton(
-                        label = "Güncelle",
+                        label = "Update",
                         icon = Icons.Rounded.Save,
                         accent = VeloColors.Emerald,
                         onClick = { onSaveCustomPreset(activeCustom.label, activeCustom.id) }
                     )
                     ActionPillButton(
-                        label = "Adlandır",
+                        label = "Rename",
                         icon = Icons.Rounded.Edit,
                         accent = VeloColors.TextPrimary,
                         onClick = {
@@ -235,20 +235,20 @@ fun RaceSettingsSheet(
                         }
                     )
                     ActionPillButton(
-                        label = "Sil",
+                        label = "Delete",
                         icon = Icons.Rounded.DeleteOutline,
                         accent = VeloColors.Crimson,
                         onClick = { showDeleteConfirm = true }
                     )
                 }
                 ActionPillButton(
-                    label = "Paylaş",
+                    label = "Share",
                     icon = Icons.Rounded.ContentCopy,
                     accent = VeloColors.TextSecondary,
                     onClick = onExportPresetJson
                 )
                 ActionPillButton(
-                    label = "İçe Aktar",
+                    label = "Import",
                     icon = Icons.Rounded.ContentPaste,
                     accent = VeloColors.TextSecondary,
                     onClick = {
@@ -257,7 +257,7 @@ fun RaceSettingsSheet(
                     }
                 )
                 ActionPillButton(
-                    label = "Varsayılan",
+                    label = "Defaults",
                     icon = Icons.Rounded.RestartAlt,
                     accent = VeloColors.Amber,
                     onClick = {
@@ -275,21 +275,21 @@ fun RaceSettingsSheet(
             )
 
             SettingSlider(
-                title = "Direksiyon Hassasiyeti",
+                title = "Steering Sensitivity",
                 valueText = String.format(Locale.US, "%.2fx", cfg.sensitivity),
                 value = cfg.sensitivity,
                 range = 0.50f..2.00f,
                 onValueChange = { updateSteering(cfg.copy(sensitivity = it)) }
             )
             SettingSlider(
-                title = "Tam Dönüş Açısı",
+                title = "Full Steering Angle",
                 valueText = "${cfg.maxAngleDeg.roundToInt()}°",
                 value = cfg.maxAngleDeg,
                 range = 25f..90f,
                 onValueChange = { updateSteering(cfg.copy(maxAngleDeg = it)) }
             )
             SettingSlider(
-                title = "İç Ölü Bölge (Deadzone)",
+                title = "Inner Deadzone",
                 valueText = "%${(cfg.deadzone * 100).roundToInt()}",
                 value = cfg.deadzone,
                 range = 0f..0.20f,
@@ -297,9 +297,9 @@ fun RaceSettingsSheet(
             )
             SettingSlider(
                 title = if (cfg.customCurveEnabled) {
-                    "Merkez Yumuşatma (Elle grafik aktif)"
+                    "Center Smoothing (manual curve active)"
                 } else {
-                    "Merkez Yumuşatma (Linearity)"
+                    "Center Smoothing (Linearity)"
                 },
                 valueText = String.format(Locale.US, "%.2f", cfg.linearity),
                 value = cfg.linearity,
@@ -309,7 +309,7 @@ fun RaceSettingsSheet(
                 }
             )
             SettingSlider(
-                title = "Titreşim Filtresi (Adaptive)",
+                title = "Jitter Filter (Adaptive)",
                 valueText = "%${(cfg.smoothing * 100).roundToInt()}",
                 value = cfg.smoothing,
                 range = 0f..0.65f,
@@ -321,7 +321,7 @@ fun RaceSettingsSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Yönü Ters Çevir", style = MaterialTheme.typography.bodyMedium)
+                Text("Invert Direction", style = MaterialTheme.typography.bodyMedium)
                 Switch(
                     checked = cfg.invert,
                     onCheckedChange = { updateSteering(cfg.copy(invert = it)) }
@@ -329,7 +329,7 @@ fun RaceSettingsSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Pedal Modu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Text("Pedal Mode", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PedalMode.entries.chunked(2).forEach { pair ->
                         Row(
@@ -359,7 +359,7 @@ fun RaceSettingsSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Tuş Düzeni", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Text("Button Layout", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -376,15 +376,15 @@ fun RaceSettingsSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Opsiyonel Yarış Özellikleri", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                Text("Optional Racing Features", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Ses Tuşlarıyla Vites (Ses+ / Ses-)", style = MaterialTheme.typography.bodyMedium)
-                        Text("Fiziksel kulakçık gibi vites büyütüp küçültür", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                        Text("Volume-Key Shifting (Vol+ / Vol-)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Shifts up/down like physical paddles", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                     }
                     Switch(checked = volumeShifterEnabled, onCheckedChange = onVolumeShifterChange)
                 }
@@ -394,8 +394,8 @@ fun RaceSettingsSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Forza Canlı Telemetri HUD (UDP 5300)", style = MaterialTheme.typography.bodyMedium)
-                        Text("Oyun Data Out açıksa vites, devir ve hız gösterir", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                        Text("Forza Live Telemetry HUD (UDP 5300)", style = MaterialTheme.typography.bodyMedium)
+                        Text("Shows gear, RPM and speed when Data Out is enabled", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                     }
                     Switch(checked = telemetryHudEnabled, onCheckedChange = onTelemetryHudChange)
                 }
@@ -406,8 +406,8 @@ fun RaceSettingsSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Telemetri Titreşimi (Redline & ABS)", style = MaterialTheme.typography.bodyMedium)
-                            Text("Yüksek devir ve lastik kaymasında hafif titreşim", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                            Text("Telemetry Haptics (Redline & ABS)", style = MaterialTheme.typography.bodyMedium)
+                            Text("Light haptics at high RPM and tire slip", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
                         }
                         Switch(checked = telemetryHapticsEnabled, onCheckedChange = onTelemetryHapticsChange)
                     }
@@ -420,7 +420,7 @@ fun RaceSettingsSheet(
                 border = BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.25f))
             ) {
                 Text(
-                    text = "Forza Tavsiyesi: Oyun içi Gelişmiş Kontrollerde Direksiyon İç Ölü Bölge = 0, Dış Ölü Bölge = 100, Doğrusallık = 50 bırakıp tüm ayarı buradan yapın.",
+                    text = "Forza tip: leave in-game steering inner deadzone = 0, outer = 100, linearity = 50 and tune everything here.",
                     style = MaterialTheme.typography.bodySmall,
                     color = VeloColors.TextPrimary,
                     modifier = Modifier.padding(12.dp)
@@ -435,12 +435,12 @@ fun RaceSettingsSheet(
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Özel Profil Kaydet", fontWeight = FontWeight.Bold) },
+            title = { Text("Save Custom Profile", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = dialogName,
                     onValueChange = { dialogName = it.take(28) },
-                    label = { Text("Profil Adı") },
+                    label = { Text("Profile Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -452,12 +452,12 @@ fun RaceSettingsSheet(
                         onSaveCustomPreset(dialogName, null)
                     }
                 ) {
-                    Text("Kaydet", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Save", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) {
-                    Text("Vazgeç", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -467,12 +467,12 @@ fun RaceSettingsSheet(
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Profili Yeniden Adlandır", fontWeight = FontWeight.Bold) },
+            title = { Text("Rename Profile", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = dialogName,
                     onValueChange = { dialogName = it.take(28) },
-                    label = { Text("Yeni Ad") },
+                    label = { Text("New Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -484,12 +484,12 @@ fun RaceSettingsSheet(
                         onRenameCustomPreset(activeCustom.id, dialogName)
                     }
                 ) {
-                    Text("Kaydet", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Save", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Vazgeç", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -499,8 +499,8 @@ fun RaceSettingsSheet(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Profil silinsin mi?", fontWeight = FontWeight.Bold) },
-            text = { Text("\"${activeCustom.label}\" kalıcı olarak silinecek.") },
+            title = { Text("Delete profile?", fontWeight = FontWeight.Bold) },
+            text = { Text("\"${activeCustom.label}\" will be permanently deleted.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -508,12 +508,12 @@ fun RaceSettingsSheet(
                         onDeleteCustomPreset(activeCustom.id)
                     }
                 ) {
-                    Text("Sil", color = VeloColors.Crimson, fontWeight = FontWeight.Bold)
+                    Text("Delete", color = VeloColors.Crimson, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Vazgeç", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -523,12 +523,12 @@ fun RaceSettingsSheet(
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
             containerColor = VeloColors.SurfaceTop,
-            title = { Text("Profil JSON İçe Aktar", fontWeight = FontWeight.Bold) },
+            title = { Text("Import Profile JSON", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = importText,
                     onValueChange = { importText = it },
-                    label = { Text("Paylaşılan JSON") },
+                    label = { Text("Shared JSON") },
                     minLines = 3,
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
@@ -541,12 +541,12 @@ fun RaceSettingsSheet(
                         onImportPresetJson(importText)
                     }
                 ) {
-                    Text("Yükle", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                    Text("Load", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) {
-                    Text("Vazgeç", color = VeloColors.TextSecondary)
+                    Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
         )
@@ -586,15 +586,15 @@ private fun SteeringCurveEditor(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Direksiyon Tepki Eğrisi", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Text("Steering Response Curve", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
                     val readout = if (activeHandle in 0..3) {
                         val xp = (activeHandle + 1) * 25
                         val yp = (sanitizedPts[activeHandle] * 100f).roundToInt()
-                        "%$xp Eğim → %$yp Çıkış"
+                        "%$xp Input → %$yp Output"
                     } else {
                         String.format(
                             Locale.US,
-                            "Eğim: %+.1f°  •  Çıkış: %%%d",
+                            "Input: %+.1f°  •  Output: %%%d",
                             rawDeg,
                             (liveSteer * 100f).roundToInt()
                         )
@@ -609,12 +609,12 @@ private fun SteeringCurveEditor(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallModeChip(
-                        label = "Otomatik",
+                        label = "Automatic",
                         selected = !config.customCurveEnabled,
                         onClick = { onConfigChange(config.copy(customCurveEnabled = false)) }
                     )
                     SmallModeChip(
-                        label = "Elle Grafik",
+                        label = "Manual Curve",
                         selected = config.customCurveEnabled,
                         onClick = { onConfigChange(config.copy(customCurveEnabled = true)) }
                     )
@@ -848,7 +848,7 @@ private fun SteeringCurveEditor(
                     )
                 }
                 SmallModeChip(
-                    label = "Sıfırla",
+                    label = "Reset",
                     selected = false,
                     onClick = {
                         onConfigChange(
@@ -965,7 +965,7 @@ fun PedalStepsEditor(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Kademe Yüzdeleri (${clean.size}/6)",
+                    text = "Step Percentages (${clean.size}/6)",
                     style = MaterialTheme.typography.labelLarge,
                     color = VeloColors.TextPrimary
                 )
@@ -1008,7 +1008,7 @@ fun PedalStepsEditor(
                             if (clean.size > 2) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "%$stepPct kaldır",
+                                    contentDescription = "Remove %$stepPct",
                                     tint = VeloColors.TextPrimary,
                                     modifier = Modifier.size(13.dp)
                                 )
@@ -1026,7 +1026,7 @@ fun PedalStepsEditor(
                 OutlinedTextField(
                     value = inputVal,
                     onValueChange = { raw -> inputVal = raw.filter { it.isDigit() }.take(3) },
-                    label = { Text("Yüzde (5–100)") },
+                    label = { Text("Percent (5–100)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
@@ -1050,7 +1050,7 @@ fun PedalStepsEditor(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, tint = VeloColors.Emerald, modifier = Modifier.size(16.dp))
-                        Text("Ekle", style = MaterialTheme.typography.labelLarge, color = VeloColors.Emerald)
+                        Text("Add", style = MaterialTheme.typography.labelLarge, color = VeloColors.Emerald)
                     }
                 }
             }

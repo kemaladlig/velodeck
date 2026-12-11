@@ -108,7 +108,7 @@ fun FileTransferScreen(
                 parentPath = listing.parent
                 entries = listing.entries
             }.onFailure { err ->
-                statusText = err.localizedMessage ?: "Klasör okunamadı."
+                statusText = err.localizedMessage ?: "Could not read folder."
             }
             loading = false
         }
@@ -128,7 +128,7 @@ fun FileTransferScreen(
         scope.launch {
             for (uri in uris) {
                 val (name, size) = queryUriMeta(context, uri)
-                transferLabel = "Gönderiliyor: $name"
+                transferLabel = "Sending: $name"
                 transferProgress = 0f
                 runCatching {
                     withContext(Dispatchers.IO) {
@@ -141,12 +141,12 @@ fun FileTransferScreen(
                             ) { sent, total ->
                                 if (total > 0) transferProgress = (sent.toFloat() / total).coerceIn(0f, 1f)
                             }
-                        } ?: error("Dosya açılamadı")
+                        } ?: error("Could not open file")
                     }
                 }.onSuccess {
-                    statusText = "PC'ye gönderildi: $name"
+                    statusText = "Sent to PC: $name"
                 }.onFailure { err ->
-                    statusText = "Gönderme hatası: ${err.localizedMessage}"
+                    statusText = "Upload error: ${err.localizedMessage}"
                 }
             }
             transferLabel = null
@@ -156,7 +156,7 @@ fun FileTransferScreen(
 
     fun downloadEntry(entry: FileEntry) {
         scope.launch {
-            transferLabel = "İndiriliyor: ${entry.name}"
+            transferLabel = "Downloading: ${entry.name}"
             transferProgress = 0f
             runCatching {
                 withContext(Dispatchers.IO) {
@@ -167,9 +167,9 @@ fun FileTransferScreen(
                     }
                 }
             }.onSuccess {
-                statusText = "İndirildi (Downloads/VeloDeck): ${entry.name}"
+                statusText = "Downloaded (Downloads/VeloDeck): ${entry.name}"
             }.onFailure { err ->
-                statusText = "İndirme hatası: ${err.localizedMessage}"
+                statusText = "Download error: ${err.localizedMessage}"
             }
             transferLabel = null
         }
@@ -184,8 +184,8 @@ fun FileTransferScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             VeloScreenHeader(
-                title = "PC Dosya Gezgini",
-                subtitle = currentPath.ifBlank { "Yükleniyor..." },
+                title = "PC File Explorer",
+                subtitle = currentPath.ifBlank { "Loading..." },
                 onBack = onBack,
                 trailing = {
                     Button(
@@ -195,7 +195,7 @@ fun FileTransferScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = VeloColors.Cyan, contentColor = VeloColors.Canvas)
                     ) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text(" Gönder", fontWeight = FontWeight.Bold)
+                        Text(" Send", fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -225,7 +225,7 @@ fun FileTransferScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(15.dp), tint = VeloColors.Cyan)
-                            Text("Üst", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+                            Text("Up", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -320,7 +320,7 @@ fun FileTransferScreen(
                             tint = VeloColors.TextSecondary,
                             modifier = Modifier.size(36.dp)
                         )
-                        Text("Bu klasör boş", style = MaterialTheme.typography.bodyMedium, color = VeloColors.TextSecondary)
+                        Text("This folder is empty", style = MaterialTheme.typography.bodyMedium, color = VeloColors.TextSecondary)
                     }
                 }
             } else {
@@ -365,7 +365,7 @@ fun FileTransferScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (entry.isDir) "Klasör" else formatFileSize(entry.size),
+                                        text = if (entry.isDir) "Folder" else formatFileSize(entry.size),
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -375,7 +375,7 @@ fun FileTransferScreen(
                                             scope.launch {
                                                 runCatching {
                                                     withContext(Dispatchers.IO) { client.openPcFile(entry.path) }
-                                                }.onSuccess { statusText = "PC'de açıldı: ${entry.name}" }
+                                                }.onSuccess { statusText = "Opened on PC: ${entry.name}" }
                                             }
                                         },
                                         shape = RoundedCornerShape(10.dp),
@@ -386,7 +386,7 @@ fun FileTransferScreen(
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 Icons.AutoMirrored.Rounded.OpenInNew,
-                                                contentDescription = "PC'de Aç",
+                                                contentDescription = "Open on PC",
                                                 tint = VeloColors.TextPrimary,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -402,7 +402,7 @@ fun FileTransferScreen(
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 Icons.Rounded.Download,
-                                                contentDescription = "İndir",
+                                                contentDescription = "Download",
                                                 tint = VeloColors.Emerald,
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -437,7 +437,7 @@ private fun formatFileSize(bytes: Long): String = when {
 }
 
 private fun queryUriMeta(context: Context, uri: Uri): Pair<String, Long> {
-    var name = "dosya.bin"
+    var name = "file.bin"
     var size = -1L
     context.contentResolver.query(uri, null, null, null, null)?.use { c ->
         if (c.moveToFirst()) {
@@ -462,7 +462,7 @@ private fun saveFileToDownloads(
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("İndirilenler klasörü açılamadı")
+            ?: error("Could not open Downloads folder")
         context.contentResolver.openOutputStream(uri)?.use(writer)
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
@@ -522,12 +522,12 @@ fun StorageAccessBanner(
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "PC'den Telefon Dosyaları",
+                    text = "PC to Phone Files",
                     style = MaterialTheme.typography.labelLarge,
                     color = VeloColors.Amber
                 )
                 Text(
-                    text = "Bilgisayarın telefon klasörlerini görmesi için tek seferlik depolama izni ver.",
+                    text = "Grant one-time storage access so the PC can see your phone folders.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -551,7 +551,7 @@ fun StorageAccessBanner(
                     contentColor = VeloColors.Canvas
                 )
             ) {
-                Text("İzin Ver", fontWeight = FontWeight.Bold)
+                Text("Allow", fontWeight = FontWeight.Bold)
             }
         }
     }

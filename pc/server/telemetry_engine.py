@@ -104,7 +104,7 @@ class TelemetryEngine:
                 sock.settimeout(0.25)
             except OSError as exc:
                 self._enabled = False
-                self._error = f"UDP {clean_port} acilamadi: {exc}"
+                self._error = f"Could not open UDP {clean_port}: {exc}"
                 return self._status_locked()
 
             self._sock = sock

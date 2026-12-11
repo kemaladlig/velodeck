@@ -26,7 +26,7 @@ $releaseApk = Join-Path $repoRoot "android\app\build\outputs\apk\release\app-rel
 $debugApk = Join-Path $repoRoot "android\app\build\outputs\apk\debug\app-debug.apk"
 $apkSource = if (Test-Path -LiteralPath $releaseApk) { $releaseApk } elseif (Test-Path -LiteralPath $debugApk) { $debugApk } else { "" }
 if (-not $apkSource) {
-    Write-Error "APK bulunamadi (release veya debug). Once Android APK derleyin."
+    Write-Error "APK not found (release or debug). Build the Android APK first."
     exit 1
 }
 
@@ -58,7 +58,7 @@ $pcFiles = @(
 foreach ($f in $pcFiles) {
     $src = Join-Path $pcDir $f
     if (-not (Test-Path -LiteralPath $src)) {
-        Write-Error "Eksik PC dosyasi: $src"
+        Write-Error "Missing PC file: $src"
         exit 1
     }
     Copy-Item -LiteralPath $src -Destination (Join-Path $stagePc $f) -Force
@@ -93,34 +93,41 @@ call "%~dp0pc\start_velodeck.bat"
 [System.IO.File]::WriteAllText((Join-Path $stageDir "VeloDeck_Baslat.bat"), $baslatBat, $utf8NoBom)
 
 $readmeTxt = @"
-VeloDeck v$appVersion - Hızlı Kurulum Rehberi (Windows 10/11 + Android)
-========================================================================
+VeloDeck v$appVersion - Quick Start Guide (Windows 10/11 + Android)
+====================================================================
 
-1. Klasöre Çıkarın:
-   Bu ZIP dosyasını doğrudan içinden açmayın; önce bir klasöre çıkarın
-   (Sağ tık -> Tümünü Ayıkla...).
+1. Extract the ZIP:
+   Do not run files from inside the ZIP; extract it to a folder first
+   (right click -> Extract All...).
 
-2. Telefon Uygulamasını Kurun:
-   "VeloDeck.apk" dosyasını Android telefonunuza atıp kurun.
-   (Sabit imzalı sürüm sayesinde yeni sürümler veriler silinmeden üzerine kurulur.)
+2. Install the phone app:
+   Copy "VeloDeck.apk" to your Android phone and install it.
+   (The stable signing key lets new versions install over the old ones
+   without losing data.)
 
-3. Bilgisayar Kurulumunu Çalıştırın (Tek Tık):
-   "VeloDeck_Kur.bat" dosyasına çift tıklayın.
-   - Python 3.11+ yoksa otomatik kurmayı dener.
-   - Gerekli paketleri (.venv), Masaüstü ve Başlat Menüsü kısayollarını oluşturur.
-   - Direksiyon / Gamepad için ViGEmBus sürücüsünü kurmak isteyip istemediğinizi sorar.
-   - Wi-Fi bağlantısı için Güvenlik Duvarı (Özel ağ, port 8765/8766) izni ister.
+3. Run the PC installer (one tap):
+   Double click "VeloDeck_Kur.bat".
+   - Installs Python 3.11+ automatically if missing.
+   - Creates the .venv, Desktop and Start Menu shortcuts.
+   - Asks whether to install the ViGEmBus driver for Xbox 360 / wheel output.
+   - Requests a Private-network firewall rule for Wi-Fi (ports 8765/8766).
 
-4. Başlatın ve Bağlanın:
-   Masaüstündeki "VeloDeck" kısayoluna çift tıklayın.
-   Telefon uygulamasından "Kamerayı Aç ve Tara" ile PC ekranındaki QR kodu okutun.
+4. Launch and connect:
+   Double click the "VeloDeck" shortcut on the Desktop.
+   In the phone app use "Open Camera & Scan" and scan the QR code on the
+   PC screen.
 
-Notlar:
-- Direksiyon / Xbox 360 Gamepad kullanmayacaksanız ViGEmBus şart değildir.
-- Forza / ETS 2'de Xbox kolu yerine gerçek DirectInput direksiyon olarak görünmesi için Windows 11 uyumlu vJoy 2.1.9.1 sürücüsünü kurup VeloDeck panelinden tek tıkla etkinleştirebilirsiniz (kurulu değilse otomatik Xbox 360 modunda çalışır).
-- Yeni sürümler çıktığında VeloDeck PC panelindeki "Güncelleme" butonuyla mevcut kurulumu bozmadan tek tıkta güncelleyebilirsiniz.
-- Sanal Kamera (Webcam) özelliği için bilgisayarda OBS Studio kurulu olmalıdır.
-- Bilgisayar açılışında otomatik başlatma isteğe bağlıdır: kurulum sırasında, PC panelindeki "Başlangıç & Güvenilir Cihazlar" bölümünden veya sistem tepsisi menüsünden açıp kapatabilirsiniz. Tepsiden "Çıkış" deyince program tamamen kapanır.
+Notes:
+- ViGEmBus is optional if you do not use the wheel / Xbox 360 Gamepad.
+- For Forza / ETS 2, install the Windows 11 compatible vJoy 2.1.9.1 driver to
+  appear as a real DirectInput wheel and enable it from the VeloDeck panel
+  (falls back to Xbox 360 mode automatically when vJoy is missing).
+- Use the "Update" button in the VeloDeck PC panel to update in place
+  without breaking your current install.
+- The Virtual Camera feature requires OBS Studio on the PC.
+- Auto-start at Windows login is optional: enable it during setup, from the
+  "Startup & Trusted Devices" section of the PC panel, or from the tray menu.
+  Tray "Quit" fully closes the program.
 "@
 [System.IO.File]::WriteAllText((Join-Path $stageDir "OKU_BENI.txt"), $readmeTxt, $utf8Bom)
 
@@ -129,5 +136,5 @@ Copy-Item -LiteralPath $zipPath -Destination $verZipPath -Force
 
 $zipInfo = Get-Item -LiteralPath $zipPath
 $sizeMb = [Math]::Round($zipInfo.Length / 1MB, 2)
-Write-Host "[OK] Paylasilabilir paket hazir: $verZipPath ($sizeMb MB)" -ForegroundColor Green
-Write-Host "[OK] Tekil APK: $outApkPath" -ForegroundColor Green
+Write-Host "[OK] Shareable package ready: $verZipPath ($sizeMb MB)" -ForegroundColor Green
+Write-Host "[OK] Standalone APK: $outApkPath" -ForegroundColor Green

@@ -180,7 +180,7 @@ class VeloDeckRuntime:
         self._apk_ready_cache: bool | None = None
         self._apk_ready_ts: float = 0.0
 
-    def cancel_phone_fs_pending(self, reason: str = "Telefon baglantisi kesildi.") -> None:
+    def cancel_phone_fs_pending(self, reason: str = "Phone connection lost.") -> None:
         err_payload = {"ok": False, "error": reason}
         for fut in list(self.phone_fs_futures.values()):
             if not fut.done():
@@ -266,7 +266,7 @@ def _require_local(request: Request) -> None:
     client_host = request.client.host if request.client else ""
     origin = request.headers.get("origin", "")
     if not _is_loopback_host(client_host) or not _is_allowed_origin(origin):
-        raise HTTPException(status_code=403, detail="Yalnizca yerel PC erisimine acik")
+        raise HTTPException(status_code=403, detail="Local PC access only")
 
 
 def handle_udp_datagram(rt: VeloDeckRuntime, data: bytes, source_ip: str = "") -> bool:
@@ -441,7 +441,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         driver = body.driver.strip().lower()
         if driver not in VALID_RACE_DRIVERS:
             return JSONResponse(
-                {"ok": False, "error": f"Gecersiz surucu: {body.driver}"},
+                {"ok": False, "error": f"Invalid driver: {body.driver}"},
                 status_code=400,
             )
         state = rt.gamepad.set_race_driver(driver)
@@ -603,7 +603,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
     def _require_token(request: Request, token: str = "") -> None:
         hdr = request.headers.get("x-velodeck-token", "")
         if not rt.state.verify_token(hdr or token):
-            raise HTTPException(status_code=401, detail="Yetkisiz istek")
+            raise HTTPException(status_code=401, detail="Unauthorized request")
 
     @app.get("/api/files/roots")
     async def api_files_roots(request: Request, token: str = Query(default="")) -> JSONResponse:
@@ -640,7 +640,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
     @app.post("/api/files/upload")
     async def api_files_upload(
         request: Request,
-        name: str = Query(default="dosya.bin"),
+        name: str = Query(default="file.bin"),
         dir: str = Query(default=""),
         token: str = Query(default=""),
     ) -> JSONResponse:
@@ -689,7 +689,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         _require_local(request)
         ws = rt.active_control_ws
         if ws is None:
-            return JSONResponse({"ok": False, "error": "Telefon bagli degil."}, status_code=409)
+            return JSONResponse({"ok": False, "error": "Phone is not connected."}, status_code=409)
 
         req_id = secrets.token_hex(8)
         loop = asyncio.get_running_loop()
@@ -700,7 +700,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             res = await asyncio.wait_for(fut, timeout=10.0)
             return JSONResponse(res)
         except asyncio.TimeoutError:
-            return JSONResponse({"ok": False, "error": "Telefon yanit vermedi."}, status_code=504)
+            return JSONResponse({"ok": False, "error": "Phone did not respond."}, status_code=504)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
         finally:
@@ -711,7 +711,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         _require_local(request)
         ws = rt.active_control_ws
         if ws is None:
-            return JSONResponse({"ok": False, "error": "Telefon bagli degil."}, status_code=409)
+            return JSONResponse({"ok": False, "error": "Phone is not connected."}, status_code=409)
 
         transfer_id = secrets.token_hex(8)
         loop = asyncio.get_running_loop()
@@ -724,7 +724,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             res = await asyncio.wait_for(fut, timeout=300.0)
             return JSONResponse(res)
         except asyncio.TimeoutError:
-            return JSONResponse({"ok": False, "error": "Dosya aktarimi zaman asimina ugradi."}, status_code=504)
+            return JSONResponse({"ok": False, "error": "File transfer timed out."}, status_code=504)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
         finally:
@@ -735,12 +735,12 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
     async def api_phone_files_push(
         request: Request,
         dir: str = Query(default=""),
-        name: str = Query(default="dosya.bin"),
+        name: str = Query(default="file.bin"),
     ) -> JSONResponse:
         _require_local(request)
         ws = rt.active_control_ws
         if ws is None:
-            return JSONResponse({"ok": False, "error": "Telefon bagli degil."}, status_code=409)
+            return JSONResponse({"ok": False, "error": "Phone is not connected."}, status_code=409)
 
         clean_name = file_engine.sanitize_filename(name)
         transfer_id = secrets.token_hex(8)
@@ -795,7 +795,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             res = await asyncio.wait_for(fut, timeout=300.0)
             return JSONResponse(res)
         except asyncio.TimeoutError:
-            return JSONResponse({"ok": False, "error": "Telefona gonderim zaman asimina ugradi."}, status_code=504)
+            return JSONResponse({"ok": False, "error": "Sending to phone timed out."}, status_code=504)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
         finally:
@@ -818,7 +818,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             target = await asyncio.to_thread(file_engine.resolve_safe_file, body.path)
             allowed_root = file_engine.default_upload_dir().resolve()
             if not target.is_relative_to(allowed_root):
-                raise HTTPException(status_code=403, detail="Yalnizca VeloDeck indirilenleri acilabilir")
+                raise HTTPException(status_code=403, detail="Only VeloDeck downloads can be opened")
             if os.name == "nt":
                 os.startfile(str(target))
             return JSONResponse({"ok": True})
@@ -831,13 +831,13 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
     async def api_phone_files_relay_upload(
         request: Request,
         transfer_id: str = Query(...),
-        name: str = Query(default="dosya.bin"),
+        name: str = Query(default="file.bin"),
         token: str = Query(default=""),
     ) -> JSONResponse:
         _require_token(request, token)
         entry = rt.phone_pull_transfers.get(transfer_id)
         if entry is None:
-            raise HTTPException(status_code=404, detail="Gecersiz transfer_id")
+            raise HTTPException(status_code=404, detail="Invalid transfer_id")
 
         dest = await asyncio.to_thread(file_engine.resolve_upload_dest, None, name)
         tmp = dest.with_suffix(dest.suffix + ".part")
@@ -884,10 +884,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         _require_token(request, token)
         entry = rt.phone_push_transfers.get(transfer_id)
         if entry is None:
-            raise HTTPException(status_code=404, detail="Gecersiz transfer_id")
+            raise HTTPException(status_code=404, detail="Invalid transfer_id")
         temp_path = Path(entry["temp_path"])
         if not temp_path.is_file():
-            raise HTTPException(status_code=404, detail="Dosya bulunamadi")
+            raise HTTPException(status_code=404, detail="File not found")
         return FileResponse(str(temp_path), filename=str(entry["name"]))
 
     @app.websocket("/ws/control")
@@ -1111,7 +1111,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         json.dumps({
                             "type": "action_feedback",
                             "ok": ok,
-                            "message": "Pano PC'ye aktarıldı" if ok else "PC panosuna yazılamadı",
+                            "message": "Clipboard sent to PC" if ok else "Could not write to PC clipboard",
                         })
                     )
                 elif mtype == "clipboard_get":
@@ -1138,7 +1138,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             {
                                 "type": "virtual_state",
                                 "gamepad": state,
-                                "message": "Sanal kontrolcu ayrildi",
+                                "message": "Virtual controller disconnected",
                             }
                         )
                     )
@@ -1149,7 +1149,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             {
                                 "type": "virtual_state",
                                 "gamepad": state,
-                                "message": "Sanal kontrolcu baglandi",
+                                "message": "Virtual controller connected",
                             }
                         )
                     )
@@ -1216,7 +1216,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 telemetry_task.cancel()
             if authenticated and rt.active_control_ws is websocket:
                 rt.active_control_ws = None
-                rt.cancel_phone_fs_pending("Telefon baglantisi kesildi.")
+                rt.cancel_phone_fs_pending("Phone connection lost.")
                 rt.gamepad.reset_neutral()
                 rt.input.release_all_modifiers()
                 rt.input.release_held_keys()

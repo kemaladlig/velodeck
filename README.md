@@ -1,41 +1,41 @@
 # VeloDeck
 
-Telefonunu (Android) bilgisayarına (Windows 10/11) **sıfır reklam, sıfır kalite sınırı ve tamamen yerel ağ/USB** üzerinden bağlayan kablosuz/kablolu kontrol merkezi.
+A wireless/wired control hub that connects your phone (Android) to your PC (Windows 10/11) over your **local network/USB only** - zero ads, no quality caps, nothing leaves your network.
 
-## Özellikler
+## Features
 
-- **Direksiyon (Race Mode):** 100 Hz jiroskop/sensör füzyonu, kademeli analog pedal, **vJoy üzerinden gerçek DirectInput Direksiyon** (Forza Horizon / Motorsport & ETS 2 uyumlu) veya **ViGEmBus Xbox 360** seçeneği.
-- **Özel Profiller & Elle Tepki Eğrisi:** Kayıtlı özel profiller, PC ↔ Telefon çift yönlü senkronizasyon, JSON paylaşım/içe aktarım ve 4 noktalı sürüklenebilir PCHIP tepki eğrisi editörü.
-- **Opsiyonel Yarış Araçları:** Fiziksel ses tuşlarıyla vites (paddle shifter), Forza UDP 5300 canlı Telemetri HUD (devir LED + vites + hız) ve redline/ABS titreşimi.
-- **Xbox 360 Gamepad:** Çift analog çubuk, D-pad, analog tetikler ve tam tuş desteği.
-- **Uzak Ekran, Touchpad & Makro Deck:** Çoklu monitör canlı ekran yayını, 144 Hz yumuşatılmış fare, Türkçe Unicode yazı girişi, medya/sistem kısayolları, çift yönlü pano senkronizasyonu ve zamanlı PC kapatma.
-- **Sistem Monitörü (Opsiyonel):** CPU, RAM, NVIDIA GPU, disk, ağ hızı ve en çok bellek kullanan işlemler.
-- **Sınırsız Sanal Kamera & Telefon Dosya Gezgini:** 720p/1080p 30–60 FPS **OBS Virtual Camera** akışı ve çift yönlü sınırsız dosya aktarımı.
+- **Wheel (Race Mode):** 100 Hz gyro/sensor fusion, stepped analog pedals, a **real DirectInput wheel via vJoy** (Forza Horizon / Motorsport & ETS 2 compatible) or **ViGEmBus Xbox 360** output.
+- **Custom Profiles & Manual Response Curve:** Saved custom profiles, two-way PC ↔ phone sync, JSON share/import and a 4-point draggable PCHIP response-curve editor.
+- **Optional Racing Extras:** Paddle shifting with the physical volume keys, Forza UDP 5300 live telemetry HUD (RPM LEDs + gear + speed) and redline/ABS haptics.
+- **Xbox 360 Gamepad:** Dual analog sticks, D-pad, analog triggers and full button support.
+- **Remote Screen, Touchpad & Macro Deck:** Multi-monitor live screen stream, 144 Hz smoothed mouse, Unicode text input (Turkish characters supported), media/system shortcuts, two-way clipboard sync and a scheduled PC shutdown.
+- **System Monitor (Optional):** CPU, RAM, NVIDIA GPU, disk, network speed and top memory processes.
+- **Unlimited Virtual Camera & Phone File Explorer:** 720p/1080p 30-60 FPS **OBS Virtual Camera** streaming and unlimited two-way file transfer.
 
-## Hızlı Kurulum
+## Quick Start
 
-### 1. Tek Satırla PC Kurulumu (Windows PowerShell)
+### 1. One-Line PC Setup (Windows PowerShell)
 
 ```powershell
 irm https://raw.githubusercontent.com/kemaladlig/velodeck/main/pc/bootstrap.ps1 | iex
 ```
 
-Veya [GitHub Releases](https://github.com/kemaladlig/velodeck/releases) sayfasından `VeloDeck-v*-Paket.zip` dosyasını indirip klasöre çıkarın ve `VeloDeck_Kur.bat` çalıştırın.
+Or download `VeloDeck-v*-Paket.zip` from [GitHub Releases](https://github.com/kemaladlig/velodeck/releases), extract it and run `VeloDeck_Kur.bat`.
 
-### 2. Android APK Kurulumu
+### 2. Android APK
 
-- [GitHub Releases](https://github.com/kemaladlig/velodeck/releases) sayfasından `VeloDeck-v*.apk` dosyasını indirip kurun (veya USB ile PC panelinden **APK Kur** butonunu kullanın).
-- Yeni sürümlerde PC panelindeki **Güncelleme** butonu ve Android uygulamasındaki **Güncelleme Kontrol** üzerinden ayarlarınız/profilleriniz silinmeden güncelleyebilirsiniz.
+- Install `VeloDeck-v*.apk` from [GitHub Releases](https://github.com/kemaladlig/velodeck/releases) (or use the **Install APK** button in the PC panel over USB).
+- Future versions update in place via the **Update** button in the PC panel or **Check for Updates** in the Android app - your settings and profiles are kept.
 
-## Forza Horizon / Motorsport için Gerçek Direksiyon (vJoy)
+## Real Steering Wheel for Forza Horizon / Motorsport (vJoy)
 
-1. Windows 11 uyumlu **vJoy 2.1.9.1** sürücüsünü kurun.
-2. VeloDeck PC panelinde **Direksiyon & Kol → DirectInput Direksiyon (vJoy)** seçip **vJoy Etkinleştir & Yapılandır** butonuna tıklayın (VeloDeck sanal Xbox 360 kolunu otomatik gizler).
-3. Steam kullanıyorsanız Forza Özellikler → Kontrolcü → **Steam Girdisini Devre Dışı Bırak** seçin.
-4. Oyun içi **Kontroller → Direksiyon (Wheel)** sekmesinde klavyeden **Sağ Ok** ile **Özel Direksiyon Profili 1** açıp paneldeki **3sn** test butonlarıyla eksenleri kolayca atayın.
+1. Install the Windows 11 compatible **vJoy 2.1.9.1** driver.
+2. In the VeloDeck PC panel choose **Wheel & Pad → DirectInput Wheel (vJoy)** and click **Enable & Configure vJoy** (VeloDeck hides its virtual Xbox 360 pad automatically).
+3. On Steam, open Forza Properties → Controller → **Disable Steam Input**.
+4. In-game, on **Controls → Wheel**, press **Right Arrow** on the keyboard to open **Custom Wheel Profile 1**, then bind the axes with the **3 s** test buttons in the panel.
 
-## Gizlilik & Güvenlik
+## Privacy & Security
 
-- **Tamamen Yerel:** Tüm trafik yalnızca ev Wi-Fi ağınız veya USB ADB köprüsü üzerinden akar; bulut sunucusu veya telemetri yoktur.
-- **Yerel Yönetim & Eşleştirme:** PC paneli yalnızca `127.0.0.1` üzerinden erişilebilir, PIN denemeleri hız sınırlıdır (`5` hatalı denemede `60 sn` kilit) ve cihaz anahtarları SHA-256 hash ile saklanır.
-- **Otomatik Başlatma Yok:** Windows açılışına kayıt eklemez; tepsiden **Çıkış** deyince tamamen kapanır.
+- **Fully Local:** All traffic stays on your home Wi-Fi or the USB ADB bridge; there is no cloud server and no telemetry.
+- **Local Admin & Pairing:** The PC panel is reachable only via `127.0.0.1`, PIN attempts are rate-limited (`60 s` lock after `5` failures) and device keys are stored as SHA-256 hashes.
+- **Opt-in Auto-Start:** Nothing is added to the Windows startup key unless you enable it (PC panel or tray menu); tray **Quit** fully closes the program.

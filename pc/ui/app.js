@@ -179,26 +179,26 @@
   };
 
   const MODE_LABELS = {
-    home: "Ana Ekran",
-    race: "Direksiyon",
+    home: "Home",
+    race: "Wheel",
     gamepad: "Gamepad",
-    custom_pad: "Özel Kontrolcü",
+    custom_pad: "Custom Controller",
     touchpad: "Touchpad",
-    camera: "Sanal Kamera",
-    screen: "Uzak Ekran",
+    camera: "Virtual Camera",
+    screen: "Remote Screen",
     files: "Dosyalar",
     macros: "Makro Deck",
-    monitor: "Sistem Monitörü",
-    mixer: "Ses Karıştırıcısı",
+    monitor: "System Monitor",
+    mixer: "Volume Mixer",
   };
 
   const PRESET_LABELS = {
-    forza_race: "Forza Yarış",
+    forza_race: "Forza Race",
     forza_drift: "Forza Drift",
-    forza_highway: "Forza Hız",
+    forza_highway: "Forza Speed",
     arcade: "Arcade / Crew",
     ets2: "Sim / ETS 2",
-    custom: "Özel Ayar",
+    custom: "Custom",
   };
 
   const RACE_PRESETS = {
@@ -271,7 +271,7 @@
       if (currentPedalSteps.length > 2) {
         const rm = document.createElement("button");
         rm.type = "button";
-        rm.setAttribute("aria-label", `%${step} kademesini kaldır`);
+        rm.setAttribute("aria-label", `Remove step %${step}`);
         rm.textContent = "×";
         rm.addEventListener("click", () => {
           currentPedalSteps = sanitizePedalSteps(currentPedalSteps.filter((s) => s !== step));
@@ -426,11 +426,11 @@
       if (activeDragHandle >= 0) {
         const xp = (activeDragHandle + 1) * 25;
         const yp = Math.round(pts[activeDragHandle] * 100);
-        els.curveReadout.textContent = `%${xp} Eğim → %${yp} Çıkış`;
+        els.curveReadout.textContent = `%${xp} Input → %${yp} Output`;
       } else if (currentCustomCurveEnabled) {
-        els.curveReadout.textContent = `Elle Grafik: ${pts.map((v) => `%${Math.round(v * 100)}`).join(" • ")}`;
+        els.curveReadout.textContent = `Manual: ${pts.map((v) => `%${Math.round(v * 100)}`).join(" • ")}`;
       } else {
-        els.curveReadout.textContent = `Otomatik (Linearity ${linearity.toFixed(2)})`;
+        els.curveReadout.textContent = `Automatic (Linearity ${linearity.toFixed(2)})`;
       }
     }
 
@@ -571,7 +571,7 @@
     if (list.length === 0) {
       const empty = document.createElement("span");
       empty.className = "muted";
-      empty.textContent = "Henüz kayıtlı güvenilir cihaz yok.";
+      empty.textContent = "No trusted devices saved yet.";
       els.pairedDeviceList.appendChild(empty);
       return;
     }
@@ -586,7 +586,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-secondary btn-sm";
-      btn.textContent = "Kaldır";
+      btn.textContent = "Remove";
       btn.addEventListener("click", async () => {
         const res = await postJson(`/api/devices/${encodeURIComponent(dev.id)}/revoke`);
         if (res && Array.isArray(res.devices)) {
@@ -626,10 +626,10 @@
     phoneConnected = Boolean(data.connected);
     if (!phoneConnected) {
       phoneFsLoadedForConn = false;
-      els.phoneFsBadge.textContent = "Bağlantı Yok";
+      els.phoneFsBadge.textContent = "No Connection";
       els.phoneFsBadge.className = "badge";
     } else if (!wasPhoneConnected) {
-      els.phoneFsBadge.textContent = data.device_name || "Bağlı";
+      els.phoneFsBadge.textContent = data.device_name || "Connected";
       els.phoneFsBadge.className = "badge badge-ok";
       if (els.tabPhoneFiles && els.tabPhoneFiles.getAttribute("aria-selected") === "true") {
         loadPhoneFiles(phoneFsPath || "");
@@ -639,7 +639,7 @@
     const pt = data.phone_transfer || {};
     if (pt.active) {
       els.phoneTransferBox.hidden = false;
-      const verb = pt.direction === "push" ? "Telefona gönderiliyor" : "PC'ye indiriliyor";
+      const verb = pt.direction === "push" ? "Sending to phone" : "PC'ye indiriliyor";
       els.phoneTransferLabel.textContent = `${verb}: ${pt.name || ""}`;
       const done = Number(pt.bytes_done || 0);
       const total = Number(pt.total_bytes || 0);
@@ -657,7 +657,7 @@
 
     if (data.connected) {
       els.connPill.dataset.state = "connected";
-      els.connText.textContent = data.device_name || "Bağlı";
+      els.connText.textContent = data.device_name || "Connected";
       els.pingPill.hidden = false;
       els.pingText.textContent = `${data.ping_ms} ms`;
       els.modeBadge.textContent = MODE_LABELS[data.active_mode] || data.active_mode;
@@ -668,7 +668,7 @@
       els.sessPing.textContent = `${data.ping_ms} ms`;
     } else {
       els.connPill.dataset.state = "idle";
-      els.connText.textContent = "Bağlantı Bekleniyor";
+      els.connText.textContent = "Waiting for connection";
       els.pingPill.hidden = true;
       els.modeBadge.textContent = "Beklemede";
       els.modeBadge.className = "badge";
@@ -690,8 +690,8 @@
     }
     if (els.padLinkNote) {
       els.padLinkNote.textContent = padSuspended
-        ? "Sanal denetleyici ayrıldı: oyunlar cihazı görmüyor, girdiler yok sayılıyor."
-        : "Sanal denetleyici bağlı: telefon girdileri oyuna aktarılıyor.";
+        ? "Virtual controller disconnected: games no longer see the device and input is ignored."
+        : "Virtual controller connected: phone input reaches the game.";
     }
 
     for (const btn of els.raceDriverBtns) {
@@ -710,29 +710,29 @@
 
     if (raceDriver === "vjoy") {
       if (padSuspended) {
-        els.vigemBadge.textContent = "Ayrıldı";
+        els.vigemBadge.textContent = "Disconnected";
         els.vigemBadge.className = "badge badge-amber";
-        els.vigemNote.textContent = "vJoy direksiyon sanal cihazı ayrıldı; Bağlı'ya basınca yeniden takılır.";
+        els.vigemNote.textContent = "The vJoy wheel was disconnected; press Connected to reattach it.";
       } else if (!vjoy.dll_found) {
-        els.vigemBadge.textContent = "vJoy Eksik";
+        els.vigemBadge.textContent = "vJoy Missing";
         els.vigemBadge.className = "badge badge-err";
-        els.vigemNote.textContent = vjoy.error || "vJoy sürücüsü kurulu değil.";
+        els.vigemNote.textContent = vjoy.error || "The vJoy driver is not installed.";
       } else if (!vjoy.driver_enabled) {
-        els.vigemBadge.textContent = "vJoy Kapalı";
+        els.vigemBadge.textContent = "vJoy Off";
         els.vigemBadge.className = "badge badge-amber";
-        els.vigemNote.textContent = "vJoy sürücüsü kapalı. Aşağıdaki butonla tek tıkta etkinleştirip yapılandırabilirsiniz.";
+        els.vigemNote.textContent = "The vJoy driver is off. Enable and configure it in one tap with the button below.";
       } else if (vjoy.error) {
-        els.vigemBadge.textContent = "vJoy Uyarı";
+        els.vigemBadge.textContent = "vJoy Warning";
         els.vigemBadge.className = "badge badge-amber";
         els.vigemNote.textContent = vjoy.error;
       } else if (gp.initialized || vjoy.acquired) {
-        els.vigemBadge.textContent = "vJoy Direksiyon Aktif";
+        els.vigemBadge.textContent = "vJoy Wheel Active";
         els.vigemBadge.className = "badge badge-ok";
-        els.vigemNote.textContent = "vJoy DirectInput sanal direksiyon aktif (Xbox 360 kolu gizlendi).";
+        els.vigemNote.textContent = "vJoy DirectInput wheel active (Xbox 360 pad hidden).";
       } else {
-        els.vigemBadge.textContent = "vJoy Hazır";
+        els.vigemBadge.textContent = "vJoy Ready";
         els.vigemBadge.className = "badge badge-ok";
-        els.vigemNote.textContent = "DirectInput Direksiyon modu seçili; Direksiyon moduna geçildiğinde etkinleşir.";
+        els.vigemNote.textContent = "DirectInput Wheel mode selected; it activates when the phone enters Wheel mode.";
       }
 
       const needsVjoyConfig = !vjoy.driver_enabled || Boolean(vjoy.error);
@@ -750,21 +750,21 @@
       if (els.forzaBindHelper) els.forzaBindHelper.hidden = true;
 
       if (padSuspended) {
-        els.vigemBadge.textContent = "Ayrıldı";
+        els.vigemBadge.textContent = "Disconnected";
         els.vigemBadge.className = "badge badge-amber";
-        els.vigemNote.textContent = "Sanal Xbox 360 kolu elle ayrıldı; oyunlar cihazı görmüyor.";
+        els.vigemNote.textContent = "The virtual Xbox 360 pad was disconnected manually; games no longer see it.";
       } else if (gp.error) {
-        els.vigemBadge.textContent = "Hata";
+        els.vigemBadge.textContent = "Error";
         els.vigemBadge.className = "badge badge-err";
         els.vigemNote.textContent = gp.error;
       } else if (gp.initialized) {
-        els.vigemBadge.textContent = "Xbox 360 Aktif";
+        els.vigemBadge.textContent = "Xbox 360 Active";
         els.vigemBadge.className = "badge badge-ok";
-        els.vigemNote.textContent = "ViGEmBus sanal Xbox 360 denetleyicisi aktif.";
+        els.vigemNote.textContent = "The ViGEmBus virtual Xbox 360 controller is active.";
       } else {
-        els.vigemBadge.textContent = gp.available ? "Hazır" : "Eksik";
+        els.vigemBadge.textContent = gp.available ? "Ready" : "Missing";
         els.vigemBadge.className = gp.available ? "badge" : "badge badge-err";
-        els.vigemNote.textContent = "Telefon Direksiyon veya Gamepad moduna geçtiğinde sanal Xbox 360 kolu otomatik etkinleşir.";
+        els.vigemNote.textContent = "The virtual Xbox 360 pad activates automatically when the phone enters Wheel or Gamepad mode.";
       }
     }
 
@@ -822,7 +822,7 @@
         els.telemetryStatusText.textContent = `Dinleniyor (UDP ${tel.port || 5300})`;
         els.telemetryStatusText.className = "badge badge-amber tabular";
       } else {
-        els.telemetryStatusText.textContent = "Kapalı (Opsiyonel)";
+        els.telemetryStatusText.textContent = "Off (Optional)";
         els.telemetryStatusText.className = "badge tabular";
       }
     }
@@ -850,7 +850,7 @@
       ? `${inp.last_action} • ${sentCount}`
       : `SendInput • ${sentCount}`;
     if (Number(inp.last_error || 0) === 5) {
-      els.inputError.textContent = "Öndeki pencere Yönetici olarak çalıştığı için Windows fare girişini engelledi.";
+      els.inputError.textContent = "The foreground window runs as Administrator, so Windows blocked mouse input.";
       els.inputError.classList.add("err");
     } else {
       els.inputError.textContent = "";
@@ -864,7 +864,7 @@
     els.camFrames.textContent = String(cam.frames_pushed || 0);
     els.camError.textContent = cam.error || "";
     els.camError.classList.toggle("err", Boolean(cam.error));
-    els.camBadge.textContent = cam.active ? "Yayında" : "Beklemede";
+    els.camBadge.textContent = cam.active ? "Live" : "Beklemede";
     els.camBadge.className = cam.active ? "badge badge-ok" : "badge";
 
     if (cam.active && els.toggleCamPreview.checked && !previewTimer) {
@@ -887,14 +887,14 @@
       if (!data.adb_available) {
         const msg = document.createElement("span");
         msg.className = "muted";
-        msg.textContent = "ADB bulunamadı.";
+        msg.textContent = "ADB not found.";
         els.adbDeviceList.replaceChildren(msg);
         return;
       }
       if (!data.devices || data.devices.length === 0) {
         const msg = document.createElement("span");
         msg.className = "muted";
-        msg.textContent = "USB ile bağlı Android cihaz bulunamadı.";
+        msg.textContent = "No USB-connected Android device found.";
         els.adbDeviceList.replaceChildren(msg);
         return;
       }
@@ -913,7 +913,7 @@
     } catch {
       const msg = document.createElement("span");
       msg.className = "muted";
-      msg.textContent = "USB cihazları okunamadı.";
+      msg.textContent = "Could not read USB devices.";
       els.adbDeviceList.replaceChildren(msg);
     }
   }
@@ -959,7 +959,7 @@
       } catch {
         els.toggleAutostart.checked = !desired;
         if (els.autostartFeedback) {
-          els.autostartFeedback.textContent = "Başlangıç ayarı güncellenemedi.";
+          els.autostartFeedback.textContent = "Could not update the startup setting.";
           els.autostartFeedback.classList.add("err");
         }
       } finally {
@@ -984,9 +984,9 @@
           document.execCommand("copy");
           tmp.remove();
         }
-        btnCopyPin.textContent = "Kopyalandı ✓";
+        btnCopyPin.textContent = "Copied ✓";
         setTimeout(() => {
-          btnCopyPin.textContent = "Kopyala";
+          btnCopyPin.textContent = "Copy";
         }, 1500);
       } catch {
         // ignore clipboard denial
@@ -997,7 +997,7 @@
   document.getElementById("btn-adb-refresh").addEventListener("click", refreshAdbDevices);
 
   document.getElementById("btn-adb-connect").addEventListener("click", async () => {
-    els.adbFeedback.textContent = "USB köprüsü kuruluyor...";
+    els.adbFeedback.textContent = "Setting up USB bridge...";
     els.adbFeedback.classList.remove("err");
     const res = await postJson("/api/adb/connect");
     els.adbFeedback.textContent = res.message || "";
@@ -1006,7 +1006,7 @@
   });
 
   document.getElementById("btn-adb-apk").addEventListener("click", async () => {
-    els.adbFeedback.textContent = "APK telefona yükleniyor...";
+    els.adbFeedback.textContent = "Installing APK on phone...";
     els.adbFeedback.classList.remove("err");
     const res = await postJson("/api/adb/install-apk");
     els.adbFeedback.textContent = res.message || "";
@@ -1044,7 +1044,7 @@
     els.btnVjoyConfigure.addEventListener("click", async () => {
       vjoyConfigureBusy = true;
       els.btnVjoyConfigure.disabled = true;
-      els.vjoyFeedback.textContent = "Yönetici onayı bekleniyor ve vJoy yapılandırılıyor...";
+      els.vjoyFeedback.textContent = "Waiting for admin approval and configuring vJoy...";
       els.vjoyFeedback.classList.remove("err");
       try {
         const res = await postJson("/api/gamepad/vjoy/configure");
@@ -1057,7 +1057,7 @@
         }
         fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
       } catch {
-        els.vjoyFeedback.textContent = "vJoy yapılandırma isteği başarısız oldu.";
+        els.vjoyFeedback.textContent = "vJoy configuration request failed.";
         els.vjoyFeedback.classList.add("err");
       } finally {
         vjoyConfigureBusy = false;
@@ -1073,7 +1073,7 @@
       bindHelperErrorText = "";
       const res = await postJson("/api/gamepad/test-axis", { axis, delay_sec: 3.0 });
       if (!res.ok && els.bindHelperStatus) {
-        bindHelperErrorText = res.message || "Test başlatılamadı.";
+        bindHelperErrorText = res.message || "Could not start the test.";
         els.bindHelperStatus.textContent = bindHelperErrorText;
         els.bindHelperStatus.classList.add("err");
       } else {
@@ -1222,7 +1222,7 @@
     els.btnPresetSave.addEventListener("click", async () => {
       const name = (els.inputPresetName?.value || "").trim();
       if (!name) {
-        setPresetFeedback("Lütfen profil için bir ad yazın.", true);
+        setPresetFeedback("Enter a name for the profile.", true);
         els.inputPresetName?.focus();
         return;
       }
@@ -1235,7 +1235,7 @@
         pushRaceSettings(true, res.preset.id);
         setPresetFeedback(`Kaydedildi: ${res.preset.name}`);
       } else {
-        setPresetFeedback("Profil kaydedilemedi.", true);
+        setPresetFeedback("Could not save the profile.", true);
       }
     });
   }
@@ -1252,7 +1252,7 @@
         renderCustomPresets(res.presets);
         applyRaceSettingsToUi({ ...res.preset, preset: res.preset.id }, false);
         pushRaceSettings(true, res.preset.id);
-        setPresetFeedback(`Güncellendi: ${res.preset.name}`);
+        setPresetFeedback(`Updated: ${res.preset.name}`);
       }
     });
   }
@@ -1278,7 +1278,7 @@
       const activeCustom = findCustomPreset(currentRacePreset);
       const payload = {
         ...collectRacePayload(),
-        name: (els.inputPresetName?.value || "").trim() || activeCustom?.name || "VeloDeck Profil",
+        name: (els.inputPresetName?.value || "").trim() || activeCustom?.name || "VeloDeck Profile",
       };
       delete payload.preset;
       const jsonStr = JSON.stringify(payload, null, 2);
@@ -1293,12 +1293,12 @@
           document.execCommand("copy");
           tmp.remove();
         }
-        setPresetFeedback("Profil JSON panoya kopyalandı.");
+        setPresetFeedback("Profile JSON copied to clipboard.");
       } catch {
         if (els.presetImportBox && els.inputPresetJson) {
           els.presetImportBox.hidden = false;
           els.inputPresetJson.value = jsonStr;
-          setPresetFeedback("JSON aşağıya yazdırıldı, kopyalayabilirsiniz.");
+          setPresetFeedback("JSON printed below; you can copy it.");
         }
       }
     });
@@ -1324,7 +1324,7 @@
         }
         const payload = {
           ...parsed,
-          name: String(parsed.name || "İçe Aktarılan").trim().slice(0, 28) || "İçe Aktarılan",
+          name: String(parsed.name || "Imported").trim().slice(0, 28) || "Imported",
         };
         delete payload.id;
         const res = await postJson("/api/race-presets", payload);
@@ -1334,12 +1334,12 @@
           pushRaceSettings(true, res.preset.id);
           els.presetImportBox.hidden = true;
           if (els.inputPresetJson) els.inputPresetJson.value = "";
-          setPresetFeedback(`İçe aktarıldı: ${res.preset.name}`);
+          setPresetFeedback(`Imported: ${res.preset.name}`);
         } else {
-          setPresetFeedback("Profil içe aktarılamadı.", true);
+          setPresetFeedback("Could not import the profile.", true);
         }
       } catch {
-        setPresetFeedback("Geçersiz JSON formatı.", true);
+        setPresetFeedback("Invalid JSON.", true);
       }
     });
   }
@@ -1362,24 +1362,24 @@
           els.linkReleaseNotes.href = data.release_url;
         }
         if (!data.ok) {
-          els.updateBannerText.textContent = data.error || "Güncelleme kontrol edilemedi.";
+          els.updateBannerText.textContent = data.error || "Could not check for updates.";
           els.btnApplyPcUpdate.hidden = true;
         } else if (data.update_available) {
-          els.updateBannerText.textContent = `Yeni sürüm mevcut: v${data.latest_version} (mevcut: v${data.current_version})`;
+          els.updateBannerText.textContent = `New version available: v${data.latest_version} (current: v${data.current_version})`;
           pendingPcUpdateUrl = data.pc_update_url || "";
           els.btnApplyPcUpdate.hidden = !pendingPcUpdateUrl;
         } else {
-          els.updateBannerText.textContent = `VeloDeck güncel (v${data.current_version}).`;
+          els.updateBannerText.textContent = `VeloDeck is up to date (v${data.current_version}).`;
           pendingPcUpdateUrl = "";
           els.btnApplyPcUpdate.hidden = true;
         }
       } catch {
         els.updateBanner.hidden = false;
-        els.updateBannerText.textContent = "GitHub ile bağlantı kurulamadı.";
+        els.updateBannerText.textContent = "Could not reach GitHub.";
         els.btnApplyPcUpdate.hidden = true;
       } finally {
         els.btnCheckUpdate.disabled = false;
-        els.btnCheckUpdate.textContent = "Güncelleme";
+        els.btnCheckUpdate.textContent = "Update";
       }
     });
   }
@@ -1388,15 +1388,15 @@
     els.btnApplyPcUpdate.addEventListener("click", async () => {
       if (!pendingPcUpdateUrl) return;
       els.btnApplyPcUpdate.disabled = true;
-      els.updateBannerText.textContent = "Güncelleme indiriliyor...";
+      els.updateBannerText.textContent = "Downloading update...";
       try {
         const res = await postJson("/api/update/apply-pc", { download_url: pendingPcUpdateUrl });
-        els.updateBannerText.textContent = res.message || "Güncelleme tamamlandı.";
+        els.updateBannerText.textContent = res.message || "Update complete.";
         if (res.ok) {
           els.btnApplyPcUpdate.hidden = true;
         }
       } catch {
-        els.updateBannerText.textContent = "Güncelleme uygulanamadı.";
+        els.updateBannerText.textContent = "Could not apply the update.";
       } finally {
         els.btnApplyPcUpdate.disabled = false;
       }
@@ -1580,14 +1580,14 @@
     if (!phoneConnected) {
       const msg = document.createElement("span");
       msg.className = "muted";
-      msg.textContent = "Telefon bağlı değil.";
+      msg.textContent = "Phone is not connected.";
       els.phoneFileList.appendChild(msg);
       return;
     }
     if (filtered.length === 0) {
       const msg = document.createElement("span");
       msg.className = "muted";
-      msg.textContent = query ? "Aramayla eşleşen dosya yok." : "Bu klasör boş.";
+      msg.textContent = query ? "No files match your search." : "This folder is empty.";
       els.phoneFileList.appendChild(msg);
       return;
     }
@@ -1601,7 +1601,7 @@
 
       const kind = document.createElement("span");
       kind.className = entry.is_dir ? "phone-file-kind is-dir" : "phone-file-kind";
-      kind.textContent = entry.is_dir ? "KLASÖR" : (entry.name.split(".").pop() || "DOSYA").slice(0, 6).toUpperCase();
+      kind.textContent = entry.is_dir ? "FOLDER" : (entry.name.split(".").pop() || "FILE").slice(0, 6).toUpperCase();
 
       const meta = document.createElement("div");
       meta.className = "phone-file-meta";
@@ -1612,7 +1612,7 @@
 
       const subEl = document.createElement("span");
       subEl.className = "phone-file-sub tabular";
-      subEl.textContent = entry.is_dir ? "Açmak için tıkla" : formatBytes(entry.size);
+      subEl.textContent = entry.is_dir ? "Tap to open" : formatBytes(entry.size);
 
       meta.append(nameEl, subEl);
       main.append(kind, meta);
@@ -1620,7 +1620,7 @@
       const actionBtn = document.createElement("button");
       actionBtn.type = "button";
       actionBtn.className = entry.is_dir ? "btn btn-secondary btn-sm" : "btn btn-primary btn-sm";
-      actionBtn.textContent = entry.is_dir ? "Aç" : "PC'ye İndir";
+      actionBtn.textContent = entry.is_dir ? "Open" : "Download to PC";
       actionBtn.addEventListener("click", () => {
         if (entry.is_dir) {
           loadPhoneFiles(entry.path);
@@ -1645,7 +1645,7 @@
       renderPhoneEntries();
       return;
     }
-    setPhoneFeedback("Telefon klasörü okunuyor...");
+    setPhoneFeedback("Reading phone folder...");
     els.phonePermBox.hidden = true;
     try {
       const q = path ? `?path=${encodeURIComponent(path)}` : "";
@@ -1654,11 +1654,11 @@
       if (!data.ok) {
         if (data.needs_permission) {
           els.phonePermBox.hidden = false;
-          els.phoneFsBadge.textContent = "İzin Bekleniyor";
+          els.phoneFsBadge.textContent = "Waiting for Permission";
           els.phoneFsBadge.className = "badge badge-amber";
-          setPhoneFeedback("Telefonda dosya erişim izni gerekli.", true);
+          setPhoneFeedback("File access permission is required on the phone.", true);
         } else {
-          setPhoneFeedback(data.error || "Telefon klasörü okunamadı.", true);
+          setPhoneFeedback(data.error || "Could not read the phone folder.", true);
         }
         return;
       }
@@ -1667,7 +1667,7 @@
       phoneFsParent = data.parent || "";
       phoneFsRoots = Array.isArray(data.roots) ? data.roots : [];
       phoneFsEntries = Array.isArray(data.entries) ? data.entries : [];
-      els.phoneFsBadge.textContent = "Erişim Hazır";
+      els.phoneFsBadge.textContent = "Access Ready";
       els.phoneFsBadge.className = "badge badge-ok";
       els.phonePath.textContent = phoneFsPath || "/";
       els.btnPhoneUp.disabled = !phoneFsParent;
@@ -1675,7 +1675,7 @@
       renderPhoneRoots();
       renderPhoneEntries();
     } catch {
-      setPhoneFeedback("Telefon klasörü okunurken hata oluştu.", true);
+      setPhoneFeedback("An error occurred while reading the phone folder.", true);
     }
   }
 
@@ -1686,21 +1686,21 @@
     els.phoneTransferLabel.textContent = `PC'ye indiriliyor: ${entry.name}`;
     els.phoneTransferProgress.removeAttribute("value");
     els.phoneTransferPct.textContent = "";
-    setPhoneFeedback(`İndiriliyor: ${entry.name}...`);
+    setPhoneFeedback(`Downloading: ${entry.name}...`);
     try {
       const data = await postJson("/api/phone-files/pull", { path: entry.path });
       if (!data.ok) {
         if (data.needs_permission) {
           els.phonePermBox.hidden = false;
         }
-        setPhoneFeedback(data.error || "İndirme başarısız.", true);
+        setPhoneFeedback(data.error || "Download failed.", true);
         return;
       }
       lastPulledPath = data.path || "";
       els.btnPhoneOpenLast.hidden = !lastPulledPath;
-      setPhoneFeedback(`Downloads\\VeloDeck içine indirildi: ${data.name} (${formatBytes(data.size)})`);
+      setPhoneFeedback(`Downloaded to Downloads\\VeloDeck: ${data.name} (${formatBytes(data.size)})`);
     } catch {
-      setPhoneFeedback("Dosya indirilirken bağlantı hatası oluştu.", true);
+      setPhoneFeedback("Connection error while downloading the file.", true);
     } finally {
       delete els.phoneTransferBox.dataset.clientBusy;
       els.phoneTransferBox.hidden = true;
@@ -1714,10 +1714,10 @@
     els.phoneTransferBox.hidden = false;
     try {
       for (const file of files) {
-        els.phoneTransferLabel.textContent = `Telefona gönderiliyor: ${file.name}`;
+        els.phoneTransferLabel.textContent = `Sending to phone: ${file.name}`;
         els.phoneTransferProgress.removeAttribute("value");
         els.phoneTransferPct.textContent = formatBytes(file.size);
-        setPhoneFeedback(`Telefona gönderiliyor: ${file.name}...`);
+        setPhoneFeedback(`Sending to phone: ${file.name}...`);
         const dirEnc = encodeURIComponent(phoneFsPath || "");
         const nameEnc = encodeURIComponent(file.name);
         const res = await fetch(`/api/phone-files/push?dir=${dirEnc}&name=${nameEnc}`, {
@@ -1729,14 +1729,14 @@
           if (data.needs_permission) {
             els.phonePermBox.hidden = false;
           }
-          setPhoneFeedback(data.error || `Gönderilemedi: ${file.name}`, true);
+          setPhoneFeedback(data.error || `Could not send: ${file.name}`, true);
           return;
         }
-        setPhoneFeedback(`Telefona gönderildi: ${data.name || file.name}`);
+        setPhoneFeedback(`Sent to phone: ${data.name || file.name}`);
       }
       await loadPhoneFiles(phoneFsPath || "");
     } catch {
-      setPhoneFeedback("Dosya telefona gönderilirken hata oluştu.", true);
+      setPhoneFeedback("Error while sending the file to the phone.", true);
     } finally {
       delete els.phoneTransferBox.dataset.clientBusy;
       els.phoneTransferBox.hidden = true;
@@ -1797,11 +1797,11 @@
   function renderAudioMixer(state) {
     if (!els.mixerList || !els.mixerStatusBadge) return;
     if (!state || !state.available) {
-      els.mixerStatusBadge.textContent = "Kullanılamıyor";
+      els.mixerStatusBadge.textContent = "Unavailable";
       els.mixerStatusBadge.className = "badge badge-amber";
       const msg = document.createElement("span");
       msg.className = "muted";
-      msg.textContent = "Windows ses oturumlarına erişilemedi.";
+      msg.textContent = "Could not access Windows audio sessions.";
       els.mixerList.replaceChildren(msg);
       return;
     }
@@ -1830,16 +1830,16 @@
       slider.max = "100";
       slider.step = "1";
       slider.value = String(Math.round((vol || 0) * 100));
-      slider.setAttribute("aria-label", `${name} ses seviyesi`);
+      slider.setAttribute("aria-label", `${name} volume`);
 
       const pct = document.createElement("span");
       pct.className = "mixer-pct tabular";
-      pct.textContent = muted ? "SESSİZ" : `%${slider.value}`;
+      pct.textContent = muted ? "MUTED" : `%${slider.value}`;
 
       const muteBtn = document.createElement("button");
       muteBtn.type = "button";
       muteBtn.className = muted ? "btn btn-primary btn-sm" : "btn btn-secondary btn-sm";
-      muteBtn.textContent = muted ? "Aç" : "Sustur";
+      muteBtn.textContent = muted ? "Open" : "Mute";
 
       let sendDebounce = null;
       slider.addEventListener("pointerdown", () => { mixerDraggingId = id; });
@@ -1877,7 +1877,7 @@
     };
 
     const m = state.master || { volume: 1, muted: false };
-    rows.push(buildRow("master", "Ana Ses (PC)", m.volume, Boolean(m.muted), true, true));
+    rows.push(buildRow("master", "Master Volume (PC)", m.volume, Boolean(m.muted), true, true));
     for (const s of sessions) {
       rows.push(buildRow(s.id, s.name, s.volume, Boolean(s.muted), Boolean(s.active), false));
     }
