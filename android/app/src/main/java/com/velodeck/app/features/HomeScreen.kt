@@ -1,17 +1,21 @@
 package com.velodeck.app.features
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -43,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,11 +81,13 @@ fun HomeScreen(
 ) {
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
     val phoneFsPermRequested by client.phoneFsPermissionRequested.collectAsStateWithLifecycle()
+    val resumeMode by client.lastMode.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val connected = status as? ConnectionStatus.Connected
     val haptic = LocalHapticFeedback.current
     var showDisconnectConfirm by remember { mutableStateOf(false) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
+    val homeScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 
     LaunchedEffect(toastMsg) {
         if (toastMsg != null) {
@@ -94,8 +101,8 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .safeDrawingPadding()
-                    .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                    .verticalScroll(homeScroll)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -158,6 +165,54 @@ fun HomeScreen(
                         onlyWhenMissing = true,
                         onGranted = { client.clearPhoneFsPermissionRequest() }
                     )
+                }
+
+                val resume = resumeMode
+                if (resume != null) {
+                    Surface(
+                        onClick = { onOpenMode(resume) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = VeloColors.CyanMuted,
+                        border = BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = VeloColors.Cyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Devam Et",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = VeloColors.Cyan
+                            )
+                            Text(
+                                text = homeModeLabel(resume),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VeloColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = VeloColors.Cyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
                 VeloGlassCard(
@@ -375,7 +430,7 @@ fun HomeScreen(
                 message = toastMsg,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .safeDrawingPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
                     .padding(bottom = 14.dp)
             )
         }
@@ -538,6 +593,20 @@ private fun ModuleCard(
             }
         }
     }
+}
+
+private fun homeModeLabel(mode: DeckMode): String = when (mode) {
+    DeckMode.RACE -> "Direksiyon"
+    DeckMode.GAMEPAD -> "Xbox Gamepad"
+    DeckMode.CUSTOM_PAD -> "Özel Kontrolcü"
+    DeckMode.TOUCHPAD -> "Touchpad"
+    DeckMode.SCREEN -> "Uzak Ekran"
+    DeckMode.CAMERA -> "Sanal Kamera"
+    DeckMode.FILES -> "Dosyalar"
+    DeckMode.MACROS -> "Makro Deck"
+    DeckMode.MONITOR -> "Sistem Monitörü"
+    DeckMode.MIXER -> "Ses Karıştırıcısı"
+    DeckMode.HOME -> "Ana Sayfa"
 }
 
 @Composable

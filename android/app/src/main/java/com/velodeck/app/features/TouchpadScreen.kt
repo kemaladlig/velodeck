@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,21 +41,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.MonitorInfo
+import com.velodeck.app.core.RemoteCursorPosition
 import com.velodeck.app.ui.components.VeloBackdrop
 import com.velodeck.app.ui.components.VeloGlassCard
 import com.velodeck.app.ui.components.VeloScreenHeader
 import com.velodeck.app.ui.theme.VeloColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -77,9 +85,19 @@ fun TouchpadScreen(
     var activeTouchPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var isDraggingVisual by remember { mutableStateOf(false) }
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
+    val monitors by client.monitors.collectAsStateWithLifecycle()
+    val remoteCursor by client.remoteCursor.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         client.sendInputSettings(config)
+    }
+
+    LaunchedEffect(config.showRemoteCursor, config.cursorMonitor) {
+        if (!config.showRemoteCursor) return@LaunchedEffect
+        while (isActive) {
+            client.requestCursorPosition(config.cursorMonitor)
+            delay(90)
+        }
     }
 
     VeloBackdrop(accent = VeloColors.Amber) {
@@ -304,6 +322,17 @@ fun TouchpadScreen(
                         GestureHintChip("2P Kaydır / Sağ")
                         GestureHintChip("3P Masaüstü")
                     }
+
+                    if (config.showRemoteCursor) {
+                        CursorMiniMap(
+                            cursor = remoteCursor,
+                            monitor = monitors.firstOrNull { it.index == config.cursorMonitor }
+                                ?: monitors.firstOrNull(),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                        )
+                    }
                 }
             }
 
@@ -343,12 +372,103 @@ fun TouchpadScreen(
     if (showSettings) {
         TouchpadSettingsSheet(
             config = config,
+            monitors = monitors,
+            showCursorMap = true,
             onConfigChange = { next ->
                 config = next
                 client.saveTouchpadConfig(next)
             },
             onDismiss = { showSettings = false }
         )
+    }
+}
+
+@Composable
+private fun CursorMiniMap(
+    cursor: RemoteCursorPosition?,
+    monitor: MonitorInfo?,
+    modifier: Modifier = Modifier
+) {
+    val aspect = if (monitor != null && monitor.height > 0) {
+        monitor.width.toFloat() / monitor.height.toFloat()
+    } else {
+        16f / 9f
+    }
+    val span = (122f / aspect.coerceIn(1.1f, 3.4f)).coerceIn(46f, 92f)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = VeloColors.Canvas.copy(alpha = 0.82f),
+        border = BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.38f)),
+        modifier = modifier.width(122.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PC İMLECİ",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = VeloColors.Cyan
+                )
+                Text(
+                    text = "M${cursor?.monitor ?: monitor?.index ?: 1}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = VeloColors.TextSecondary
+                )
+            }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(span.dp)
+            ) {
+                val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                drawRoundRect(color = VeloColors.Surface, cornerRadius = radius)
+                drawRoundRect(
+                    color = VeloColors.BorderStrong,
+                    cornerRadius = radius,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.07f),
+                    start = Offset(size.width / 2f, 0f),
+                    end = Offset(size.width / 2f, size.height),
+                    strokeWidth = 1.dp.toPx()
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.07f),
+                    start = Offset(0f, size.height / 2f),
+                    end = Offset(size.width, size.height / 2f),
+                    strokeWidth = 1.dp.toPx()
+                )
+                val c = cursor
+                if (c != null) {
+                    val px = c.nx.coerceIn(0f, 1f) * size.width
+                    val py = c.ny.coerceIn(0f, 1f) * size.height
+                    drawCircle(
+                        color = VeloColors.Amber.copy(alpha = 0.30f),
+                        radius = 9.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                    drawCircle(
+                        color = VeloColors.Amber,
+                        radius = 3.6.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 1.3.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                }
+            }
+        }
     }
 }
 

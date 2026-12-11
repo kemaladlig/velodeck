@@ -20,7 +20,8 @@ enum class CustomWidgetType(val label: String, val description: String) {
     TOUCH_ZONE("Dokunmatik Alan", "İmleçsiz serbest yönlendirme veya analog alan"),
     PEDAL("Pedal", "Analog veya %25/%50/%100 kademeli dikey pedal"),
     THUMBSTICK("Analog Çubuk", "Klasik 2D yön çubuğu"),
-    DPAD("D-Pad", "4 yönlü dijital kontrol kümesi")
+    DPAD("D-Pad", "4 yönlü dijital kontrol kümesi"),
+    KEY_BUTTON("Klavye Tuşu", "PC klavyesindeki herhangi bir tuşu taklit eder (W, Boşluk, F5, Shift+W)")
 }
 
 @Serializable
@@ -42,6 +43,7 @@ enum class WidgetBinding(
     LEFT_STICK_X("Sol Analog X", isBidirectional = true),
     RIGHT_STICK_X("Sağ Analog X", isBidirectional = true),
     DPAD_CLUSTER("D-Pad (4 Yön)"),
+    KEYBOARD_KEY("Klavye Tuşu"),
 
     BTN_A("A", buttonBit = XInputButtons.A),
     BTN_B("B", buttonBit = XInputButtons.B),
@@ -68,6 +70,7 @@ enum class WidgetBinding(
             CustomWidgetType.PEDAL -> listOf(THROTTLE, BRAKE)
             CustomWidgetType.THUMBSTICK -> listOf(LEFT_STICK, RIGHT_STICK)
             CustomWidgetType.DPAD -> listOf(DPAD_CLUSTER)
+            CustomWidgetType.KEY_BUTTON -> listOf(KEYBOARD_KEY)
         }
     }
 }
@@ -102,6 +105,96 @@ enum class ZoneMode(val label: String) {
 }
 
 @Serializable
+enum class SteerButtonMode(val label: String, val description: String) {
+    ARCADE("Anlık (Arcade)", "Basılı tutunca seçilen güç anında uygulanır"),
+    PROGRESSIVE("Kademeli (Progressive)", "Güç kısa bir rampayla artar; hassas şerit geçişleri")
+}
+
+/**
+ * Catalog of PC keys a KEY_BUTTON widget can mimic. Wire names must stay in
+ * sync with `SAFE_KEYS` in `pc/server/input_engine.py`; the spec sent to the
+ * PC ("shift+w") is validated against that allowlist there as well.
+ */
+object KeyboardKeyCatalog {
+    data class KeyOption(val wire: String, val label: String)
+
+    /** Modifier wire names in canonical press order. */
+    val modifierWires: List<String> = listOf("ctrl", "shift", "alt", "win")
+
+    val modifiers: List<KeyOption> = listOf(
+        KeyOption("ctrl", "Ctrl"),
+        KeyOption("shift", "Shift"),
+        KeyOption("alt", "Alt"),
+        KeyOption("win", "Win")
+    )
+
+    val keys: List<KeyOption> = buildList {
+        for (c in 'a'..'z') add(KeyOption(c.toString(), c.uppercaseChar().toString()))
+        for (d in 0..9) add(KeyOption(d.toString(), d.toString()))
+        for (f in 1..12) add(KeyOption("f$f", "F$f"))
+        add(KeyOption("space", "Boşluk"))
+        add(KeyOption("enter", "Enter"))
+        add(KeyOption("escape", "Esc"))
+        add(KeyOption("tab", "Tab"))
+        add(KeyOption("backspace", "⌫"))
+        add(KeyOption("delete", "Del"))
+        add(KeyOption("insert", "Ins"))
+        add(KeyOption("home", "Home"))
+        add(KeyOption("end", "End"))
+        add(KeyOption("pageup", "PgUp"))
+        add(KeyOption("pagedown", "PgDn"))
+        add(KeyOption("up", "↑"))
+        add(KeyOption("down", "↓"))
+        add(KeyOption("left", "←"))
+        add(KeyOption("right", "→"))
+        add(KeyOption("capslock", "Caps"))
+        add(KeyOption("minus", "-"))
+        add(KeyOption("equal", "="))
+        add(KeyOption("comma", ","))
+        add(KeyOption("period", "."))
+        add(KeyOption("slash", "/"))
+        add(KeyOption("backslash", "\\"))
+        add(KeyOption("semicolon", ";"))
+        add(KeyOption("apostrophe", "'"))
+        add(KeyOption("lbracket", "["))
+        add(KeyOption("rbracket", "]"))
+        add(KeyOption("grave", "`"))
+        for (d in 0..9) add(KeyOption("numpad$d", "Num$d"))
+    }
+
+    private val wireSet: Set<String> = keys.map { it.wire }.toSet()
+
+    fun isValidKey(wire: String): Boolean = wire in wireSet
+
+    fun labelFor(wire: String): String = keys.firstOrNull { it.wire == wire }?.label ?: wire.uppercase()
+
+    fun normalizeKey(raw: String): String {
+        val clean = raw.trim().lowercase()
+        return if (clean in wireSet) clean else "w"
+    }
+
+    /** Canonical comma-joined modifier list ("shift,win"); unknown/duplicate entries dropped. */
+    fun normalizeMods(raw: String): String {
+        val wanted = raw.split(",").map { it.trim().lowercase() }.toSet()
+        return modifierWires.filter { it in wanted }.joinToString(",")
+    }
+
+    fun modsList(raw: String): List<String> {
+        val clean = normalizeMods(raw)
+        return if (clean.isEmpty()) emptyList() else clean.split(",")
+    }
+
+    /** Wire spec sent to the PC, e.g. "shift+w". */
+    fun spec(key: String, mods: String): String =
+        (modsList(mods) + normalizeKey(key)).joinToString("+")
+
+    /** Human readable spec for labels/inspector, e.g. "Shift + W". */
+    fun displaySpec(key: String, mods: String): String =
+        (modsList(mods).map { mod -> modifiers.first { it.wire == mod }.label } + labelFor(normalizeKey(key)))
+            .joinToString(" + ")
+}
+
+@Serializable
 data class CustomWidget(
     val id: String,
     val type: CustomWidgetType,
@@ -122,7 +215,13 @@ data class CustomWidget(
     val sensitivity: Float = 1.0f,
     val deadzone: Float = 0.04f,
     val stepped: Boolean = false,
-    val steerStrength: Float = 1.0f
+    val steerStrength: Float = 1.0f,
+    val steerMode: SteerButtonMode = SteerButtonMode.ARCADE,
+    val steerRampMs: Int = 450,
+    /** KEY_BUTTON only: PC key wire name ("w", "space", "f5", ...). */
+    val keyboardKey: String = "w",
+    /** KEY_BUTTON only: comma-joined modifier wire names ("shift,ctrl"), canonical order. */
+    val keyboardMods: String = ""
 )
 
 @Serializable
@@ -487,9 +586,59 @@ object CustomControllerPresets {
         )
     )
 
+    val keyboardRace = CustomControllerLayout(
+        id = "tpl_keyboard_race",
+        name = "Klavye Yarış (WASD)",
+        outputMode = ControllerOutputMode.RACE,
+        gridSnap = true,
+        widgets = listOf(
+            CustomWidget(
+                id = "w_kb_w", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "W", x = 0.28f, y = 0.06f, w = 0.13f, h = 0.34f,
+                shape = WidgetShape.RECT, accent = WidgetAccent.EMERALD, keyboardKey = "w"
+            ),
+            CustomWidget(
+                id = "w_kb_a", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "A", x = 0.13f, y = 0.44f, w = 0.13f, h = 0.34f,
+                shape = WidgetShape.RECT, accent = WidgetAccent.CYAN, keyboardKey = "a"
+            ),
+            CustomWidget(
+                id = "w_kb_s", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "S", x = 0.28f, y = 0.44f, w = 0.13f, h = 0.34f,
+                shape = WidgetShape.RECT, accent = WidgetAccent.CRIMSON, keyboardKey = "s"
+            ),
+            CustomWidget(
+                id = "w_kb_d", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "D", x = 0.43f, y = 0.44f, w = 0.13f, h = 0.34f,
+                shape = WidgetShape.RECT, accent = WidgetAccent.CYAN, keyboardKey = "d"
+            ),
+            CustomWidget(
+                id = "w_kb_space", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "BOŞLUK", x = 0.60f, y = 0.58f, w = 0.22f, h = 0.34f,
+                shape = WidgetShape.PILL, accent = WidgetAccent.VIOLET, keyboardKey = "space"
+            ),
+            CustomWidget(
+                id = "w_kb_shift", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "SHIFT", x = 0.85f, y = 0.08f, w = 0.12f, h = 0.26f,
+                shape = WidgetShape.RECT, accent = WidgetAccent.AMBER, keyboardKey = "shift"
+            ),
+            CustomWidget(
+                id = "w_kb_e", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "E", x = 0.85f, y = 0.40f, w = 0.12f, h = 0.26f,
+                shape = WidgetShape.RECT, accent = WidgetAccent.NEUTRAL, keyboardKey = "e"
+            ),
+            CustomWidget(
+                id = "w_kb_f5", type = CustomWidgetType.KEY_BUTTON, binding = WidgetBinding.KEYBOARD_KEY,
+                label = "F5", x = 0.03f, y = 0.08f, w = 0.10f, h = 0.20f,
+                shape = WidgetShape.PILL, accent = WidgetAccent.NEUTRAL, keyboardKey = "f5"
+            )
+        )
+    )
+
     val all: List<CustomControllerLayout> = listOf(
         forzaSliderWheel,
         buttonSteerRace,
+        keyboardRace,
         forzaTouchXbox,
         classicCustomXbox,
         blankCanvas
@@ -532,8 +681,29 @@ object CustomControllerMath {
             binding = safeBinding,
             pedalSteps = SteeringMath.sanitizePedalSteps(widget.pedalSteps),
             steerStrength = widget.steerStrength.coerceIn(0.25f, 1.0f),
+            steerRampMs = widget.steerRampMs.coerceIn(120, 1500),
+            keyboardKey = KeyboardKeyCatalog.normalizeKey(widget.keyboardKey),
+            keyboardMods = KeyboardKeyCatalog.normalizeMods(widget.keyboardMods),
             label = widget.label.take(24).ifBlank { safeBinding.label }
         )
+    }
+
+    /** Wire spec ("shift+w") a KEY_BUTTON widget sends to the PC on press/release. */
+    fun keyboardSpec(widget: CustomWidget): String =
+        KeyboardKeyCatalog.spec(widget.keyboardKey, widget.keyboardMods)
+
+    /** Human readable spec ("Shift + W") used for widget captions. */
+    fun keyboardDisplay(widget: CustomWidget): String =
+        KeyboardKeyCatalog.displaySpec(widget.keyboardKey, widget.keyboardMods)
+
+    /**
+     * Progressive steer button power factor in [0.35, 1.0].
+     * Starts at 35% so the first frames are not dead, then ramps linearly.
+     */
+    fun steerRampFraction(elapsedMs: Long, rampMs: Int): Float {
+        val ramp = rampMs.coerceAtLeast(1)
+        val t = (elapsedMs.toFloat() / ramp).coerceIn(0f, 1f)
+        return 0.35f + 0.65f * t
     }
 
     fun mapSliderTouch(

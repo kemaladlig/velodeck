@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.XInputButtons
+import com.velodeck.app.ui.components.VeloVirtualPadToggle
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -65,6 +66,7 @@ fun GamepadScreen(
     val rt = remember { mutableFloatStateOf(0f) }
     val mask = remember { AtomicInteger(0) }
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
+    val virtualPadConnected by client.virtualPadConnected.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
         onDispose {
@@ -107,6 +109,10 @@ fun GamepadScreen(
                 IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Geri", tint = VeloColors.TextPrimary)
                 }
+                VeloVirtualPadToggle(
+                    connected = virtualPadConnected,
+                    onToggle = { client.setVirtualPadConnected(it) }
+                )
                 TriggerButton("LT", lt, VeloColors.Crimson)
                 HoldButton("LB", XInputButtons.LB, mask, 72, 42)
             }

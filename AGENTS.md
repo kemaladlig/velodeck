@@ -33,3 +33,10 @@ Local-only, ad-free Android + Windows 11 PC companion suite (Steering Wheel, Xbo
 - Never force Windows auto-start silently; only register `HKCU\...\Run` when the user opts in via the installer prompt, PC UI, or tray toggle.
 - Always reset virtual Xbox 360 inputs to neutral on disconnect or mode change.
 - Keep all tokens and wire protocol constants aligned with `protocol/schema.md`.
+
+## Forza Horizon 6 (Xbox build) Controller Gotchas
+
+- FH6 GameInput only listens to the pad in **XInput slot 0**. Steam Input or the phone gamepad module holding slot 0 makes any later pad (e.g. `usb_xbox_bridge.py`) invisible in-game. Close them before launching the bridge.
+- FH6 classifies every visible DirectInput joystick as a **wheel** and then ignores XInput pads. Hide the real pad with **HidHide** (cloak on, device `HID\VID_0810&PID_0001\...` hidden, the bridge's `python.exe`/`pythonw.exe` whitelisted) or the pad is never treated as a gamepad.
+- A ViGEm DualShock 4 pad and Steam's virtual pad are both ignored by FH6; only the ViGEm Xbox 360 pad in slot 0 works.
+- vJoy wheel mode works in FH6 but the Platoon's left stick is digital (-1/0/+1): use `--swap-sticks` to steer with the analog right stick.

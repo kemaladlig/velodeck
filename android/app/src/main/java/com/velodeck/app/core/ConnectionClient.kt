@@ -71,7 +71,15 @@ data class TouchpadConfig(
     val mouseSens: Float = 1.1f,
     val scrollSens: Float = 1.0f,
     val acceleration: Boolean = true,
-    val naturalScroll: Boolean = false
+    val naturalScroll: Boolean = false,
+    val showRemoteCursor: Boolean = true,
+    val cursorMonitor: Int = 1
+)
+
+data class RemoteCursorPosition(
+    val nx: Float,
+    val ny: Float,
+    val monitor: Int = 1
 )
 
 class ConnectionClient(context: Context) {
@@ -154,6 +162,15 @@ class ConnectionClient(context: Context) {
     private val _actionFeedback = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val actionFeedback: SharedFlow<String> = _actionFeedback.asSharedFlow()
 
+    private val _remoteCursor = MutableStateFlow<RemoteCursorPosition?>(null)
+    val remoteCursor: StateFlow<RemoteCursorPosition?> = _remoteCursor.asStateFlow()
+
+    private val _virtualPadConnected = MutableStateFlow(true)
+    val virtualPadConnected: StateFlow<Boolean> = _virtualPadConnected.asStateFlow()
+
+    private val _lastMode = MutableStateFlow(loadLastMode())
+    val lastMode: StateFlow<DeckMode?> = _lastMode.asStateFlow()
+
     private val _telemetryHudEnabled = MutableStateFlow(prefs.getBoolean("race_telemetry_hud", false))
     val telemetryHudEnabled: StateFlow<Boolean> = _telemetryHudEnabled.asStateFlow()
 
@@ -235,6 +252,12 @@ class ConnectionClient(context: Context) {
         return DeckMode.entries.firstOrNull {
             it.wireName == raw && it in setOf(DeckMode.HOME, DeckMode.RACE, DeckMode.GAMEPAD, DeckMode.TOUCHPAD)
         } ?: DeckMode.HOME
+    }
+
+    private fun loadLastMode(): DeckMode? {
+        val raw = prefs.getString("last_used_mode", "") ?: ""
+        if (raw.isBlank()) return null
+        return DeckMode.entries.firstOrNull { it.wireName == raw && it != DeckMode.HOME }
     }
 
     fun setAutoLaunchMode(mode: DeckMode) {
@@ -384,7 +407,9 @@ class ConnectionClient(context: Context) {
         mouseSens = prefs.getFloat("tp_mouse_sens", 1.1f).coerceIn(0.4f, 3.0f),
         scrollSens = prefs.getFloat("tp_scroll_sens", 1.0f).coerceIn(0.3f, 3.0f),
         acceleration = prefs.getBoolean("tp_accel", true),
-        naturalScroll = prefs.getBoolean("tp_natural_scroll", false)
+        naturalScroll = prefs.getBoolean("tp_natural_scroll", false),
+        showRemoteCursor = prefs.getBoolean("tp_show_remote_cursor", true),
+        cursorMonitor = prefs.getInt("tp_cursor_monitor", 1).coerceAtLeast(1)
     )
 
     fun saveTouchpadConfig(cfg: TouchpadConfig) {
@@ -393,6 +418,8 @@ class ConnectionClient(context: Context) {
             .putFloat("tp_scroll_sens", cfg.scrollSens)
             .putBoolean("tp_accel", cfg.acceleration)
             .putBoolean("tp_natural_scroll", cfg.naturalScroll)
+            .putBoolean("tp_show_remote_cursor", cfg.showRemoteCursor)
+            .putInt("tp_cursor_monitor", cfg.cursorMonitor)
             .apply()
         sendInputSettings(cfg)
     }
@@ -710,6 +737,7 @@ class ConnectionClient(context: Context) {
                                 }
                             }
                             _monitors.value = parsedMons
+                            _virtualPadConnected.value = !obj.optBoolean("virtual_pad_suspended", false)
 
                             val issuedKey = obj.optString("device_key", "").ifBlank { cleanKey }
                             if (issuedKey.isNotBlank()) {
@@ -902,6 +930,20 @@ class ConnectionClient(context: Context) {
                             val msg = obj.optString("message", "")
                             if (msg.isNotBlank()) _actionFeedback.tryEmit(msg)
                         }
+                        "cursor_pos" -> {
+                            _remoteCursor.value = RemoteCursorPosition(
+                                nx = obj.optDouble("nx", 0.5).toFloat().coerceIn(0f, 1f),
+                                ny = obj.optDouble("ny", 0.5).toFloat().coerceIn(0f, 1f),
+                                monitor = obj.optInt("monitor", 1)
+                            )
+                        }
+                        "virtual_state" -> {
+                            val gap = obj.optJSONObject("gamepad")
+                            val suspended = gap?.optBoolean("suspended", false) ?: false
+                            _virtualPadConnected.value = !suspended
+                            val msg = obj.optString("message", "")
+                            if (msg.isNotBlank()) _actionFeedback.tryEmit(msg)
+                        }
                         "phone_fs_list" -> {
                             val reqId = obj.optString("req_id", "")
                             val path = obj.optString("path", "")
@@ -1028,6 +1070,10 @@ class ConnectionClient(context: Context) {
             .put("type", "mode")
             .put("mode", mode.wireName)
         controlWs.get()?.send(msg.toString())
+        if (mode != DeckMode.HOME) {
+            prefs.edit().putString("last_used_mode", mode.wireName).apply()
+            _lastMode.value = mode
+        }
     }
 
     private fun setupUdpFastPath(host: String, port: Int, hexKey: String) {
@@ -1177,6 +1223,19 @@ class ConnectionClient(context: Context) {
         sendJson(obj)
     }
 
+    /**
+     * Hold/release an arbitrary key spec from custom-controller keyboard
+     * buttons, e.g. ("shift+w", "down"). The PC allowlist-validates tokens.
+     */
+    fun sendKeyboardHold(keysSpec: String, action: String) {
+        if (keysSpec.isBlank()) return
+        val obj = JSONObject()
+            .put("type", "key_hold")
+            .put("keys", keysSpec)
+            .put("action", action)
+        sendJson(obj)
+    }
+
     fun sendInputSettings(cfg: TouchpadConfig) {
         val obj = JSONObject()
             .put("type", "input_settings")
@@ -1255,6 +1314,19 @@ class ConnectionClient(context: Context) {
 
     fun requestClipboardText() {
         sendJson(JSONObject().put("type", "clipboard_get"))
+    }
+
+    fun requestCursorPosition(monitor: Int = 1) {
+        sendJson(
+            JSONObject()
+                .put("type", "cursor_req")
+                .put("monitor", monitor.coerceAtLeast(1))
+        )
+    }
+
+    fun setVirtualPadConnected(connected: Boolean) {
+        _virtualPadConnected.value = connected
+        sendJson(JSONObject().put("type", if (connected) "virtual_connect" else "virtual_disconnect"))
     }
 
     fun sendShutdownTimer(minutes: Int) {
@@ -1741,6 +1813,7 @@ class ConnectionClient(context: Context) {
         pendingAutoLaunchMode = null
         reconnectJob?.cancel()
         reconnectJob = null
+        _remoteCursor.value = null
         val ws = controlWs.getAndSet(null)
         cleanupSockets()
         ws?.close(1000, "User disconnected")

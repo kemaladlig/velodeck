@@ -28,6 +28,8 @@ Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and
 - `POST /api/adb/install-apk` — Installs built `app-debug.apk` to connected Android device via ADB.
 - `GET /api/camera/preview.jpg` — Latest decoded virtual camera frame (JPEG) for optional PC UI preview.
 - `POST /api/gamepad/reset` — Forces virtual Xbox 360 / vJoy steering inputs back to neutral.
+- `POST /api/gamepad/disconnect` — Unplugs the virtual controller (ViGEm pad or vJoy wheel) and drops incoming phone input until reconnected; reports `gamepad.suspended: true`.
+- `POST /api/gamepad/connect` — Re-attaches the virtual controller for the active race driver and clears `suspended`.
 - `POST /api/gamepad/driver` — Switches Race mode backend (`"vjoy"` DirectInput Wheel vs `"xinput"` Xbox 360) with mutual exclusion and persistence.
 - `POST /api/gamepad/vjoy/configure` — Runs elevated `vJoyConfig.exe` setup to enable and configure vJoy Device #1 (`X`, `Y`, `Z`, `RZ`, 16 buttons, 1 POV).
 - `POST /api/gamepad/test-axis` — Starts a delayed single-axis test sweep (`"steer"`, `"throttle"`, `"brake"`) for easy in-game Forza wheel binding.
@@ -143,10 +145,13 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Keyboard Unicode Text: `{"type":"key_text","text":"merhaba"}`
 - Keyboard Key Action: `{"type":"key_action","key":"up"|"down"|"left"|"right"|"tab"|"delete"|"enter"|"backspace"|"escape"|"home"|"end"|"f5"|"f11"|"ctrl"|"alt"|"shift"|"win","action":"tap"|"down"|"up"}`
 - Keyboard Safe Macro: `{"type":"key_combo","combo":"alt_tab"|"win_tab"|"win_d"|"alt_f4"|"screenshot"|"enter"|"backspace"|"escape"|"tab"|"delete"|"f5"|"f11"|"vol_up"|"vol_down"|"vol_mute"|"media_play"|"media_next"|"media_prev"|"copy"|"paste"|"undo"|"select_all"}`
+- Keyboard Held Key (custom-controller key buttons): `{"type":"key_hold","keys":"shift+w","action":"down"|"up"|"tap"}` — `keys` is a `+`-joined spec of up to 4 allowlisted tokens (letters `a`-`z`, digits `0`-`9`, `f1`-`f12`, numpad, punctuation, navigation, media, and modifiers `ctrl`/`shift`/`alt`/`win`); unknown tokens are rejected. Duplicate `down` events are ignored, and held keys are released on mode change/disconnect.
 - Camera Config: `{"type":"camera_config","width":1280,"height":720,"fps":30,"active":true}`
 - Opt-in Forza Telemetry Config & Stream: Client -> Server `{"type":"telemetry_config","enabled":true,"port":5300}`; Server -> Client `{"type":"telemetry","is_race_on":true,"rpm":6500,"max_rpm":8500,"rpm_ratio":0.76,"speed_kmh":184.2,"gear":"4","tire_slip":0.2}`
 - Clipboard Sync: Client -> Server `{"type":"clipboard_set","text":"..."}` / `{"type":"clipboard_get"}`; Server -> Client `{"type":"clipboard_text","text":"..."}`
 - System Monitor (On-Demand): Client -> Server `{"type":"sys_stats_req"}`; Server -> Client `{"type":"sys_stats","data":{...}}`
+- Real Cursor (On-Demand): Client -> Server `{"type":"cursor_req","monitor":1}`; Server -> Client `{"type":"cursor_pos","nx":0.42,"ny":0.61,"monitor":1}` (normalized to the selected monitor rect, used by the touchpad cursor map)
+- Virtual Pad Link: Client -> Server `{"type":"virtual_disconnect"}` / `{"type":"virtual_connect"}`; Server -> Client `{"type":"virtual_state","gamepad":{...},"message":"..."}` where `gamepad.suspended` reports the disconnected state
 - Volume Mixer (On-Demand): Client -> Server `{"type":"audio_mixer_req"}` / `{"type":"audio_set_master","volume":0.8,"muted":false}` / `{"type":"audio_set_app","id":"app:chrome.exe","volume":0.5,"muted":false}`; Server -> Client `{"type":"audio_mixer","data":{"available":true,"master":{"volume":0.8,"muted":false},"sessions":[...]}}`
 - Safe Shutdown Timer: Client -> Server `{"type":"shutdown_timer","minutes":0|15|30|60}`; Server -> Client `{"type":"action_feedback","ok":true,"message":"..."}`
 - Phone File List RPC (Server -> Client): `{"type":"phone_fs_list","req_id":"...","path":""}`

@@ -97,6 +97,9 @@ class GamepadEngine:
         self._vigem_available = vg is not None
         self._vigem_error = "" if vg is not None else "vgamepad paketi yuklu degil."
         self._active_backend = "none"
+        # When suspended, packets are dropped and both virtual devices stay
+        # physically disconnected so games see a clean controller removal.
+        self._suspended = False
 
         vjoy_info = self._vjoy.probe()
         saved_driver = self._load_saved_driver()
@@ -296,6 +299,8 @@ class GamepadEngine:
             self._reset_state_values_locked()
             self._race_driver = clean
             self._save_driver(clean)
+            # Explicit driver switch is an intent to have a pad plugged in.
+            self._suspended = False
 
             if clean == "vjoy":
                 self._close_vigem_locked()
@@ -323,6 +328,10 @@ class GamepadEngine:
     def prepare_race_mode(self) -> None:
         """Prepare the selected Race driver when entering Race mode."""
         with self._lock:
+            if self._suspended:
+                self._close_vigem_locked()
+                self._close_vjoy_locked()
+                return
             if self._race_driver == "vjoy":
                 self._close_vigem_locked()
                 if self._vjoy.ensure_acquired():
@@ -341,10 +350,14 @@ class GamepadEngine:
 
     def update_race(self, data: RaceInput) -> None:
         with self._lock:
+            if self._suspended:
+                return
             self._apply_race_locked(data)
 
     def update_gamepad(self, data: GamepadInput) -> None:
         with self._lock:
+            if self._suspended:
+                return
             self._close_vjoy_locked()
             self._state.lx = data.lx
             self._state.ly = data.ly
@@ -367,6 +380,48 @@ class GamepadEngine:
             self._pad.left_trigger_float(value_float=data.lt)
             self._pad.right_trigger_float(value_float=data.rt)
             self._pad.update()
+
+    def disconnect_virtual(self) -> dict[str, object]:
+        """Unplug the virtual controller so Windows/games see a clean removal."""
+        with self._lock:
+            self._suspended = True
+            self._cancel_bind_helper_locked()
+            self._reset_state_values_locked()
+            self._close_vigem_locked()
+            self._close_vjoy_locked()
+            self._active_backend = "none"
+            self._state.initialized = False
+            self._state.error = ""
+            if self._race_driver == "vjoy":
+                self._state.available = bool(self._vjoy.probe().get("dll_found"))
+            else:
+                self._state.available = self._vigem_available
+        return self.get_live_state()
+
+    def connect_virtual(self) -> dict[str, object]:
+        """Re-attach the virtual controller for the active driver."""
+        with self._lock:
+            self._suspended = False
+            self._cancel_bind_helper_locked()
+            self._reset_state_values_locked()
+            if self._race_driver == "vjoy":
+                self._close_vigem_locked()
+                if self._vjoy.ensure_acquired():
+                    self._active_backend = "vjoy"
+                    self._state.initialized = True
+                    self._state.available = True
+                    self._state.error = ""
+                else:
+                    self._active_backend = "none"
+                    self._state.initialized = False
+                    self._state.error = self._vjoy.last_error
+            else:
+                self._close_vjoy_locked()
+                if self._ensure_pad_locked():
+                    self._active_backend = "xinput"
+                else:
+                    self._active_backend = "none"
+        return self.get_live_state()
 
     def reset_neutral(self) -> None:
         with self._lock:
@@ -398,7 +453,7 @@ class GamepadEngine:
 
         ok, msg = self._vjoy.configure_elevated()
         with self._lock:
-            if ok and self._race_driver == "vjoy":
+            if ok and self._race_driver == "vjoy" and not self._suspended:
                 self._close_vigem_locked()
                 if self._vjoy.ensure_acquired():
                     self._active_backend = "vjoy"
@@ -537,8 +592,13 @@ class GamepadEngine:
                     self._reset_state_values_locked()
                     self._apply_race_locked(RaceInput(0.0, 0.0, 0.0, 0))
 
+    def is_suspended(self) -> bool:
+        return self._suspended
+
     def get_live_state(self) -> dict[str, object]:
-        vjoy_info = self._vjoy.probe()
+        # Dashboard polls this at 20 Hz; a cached probe keeps the full device
+        # inspection (~20 native calls) off the hot path.
+        vjoy_info = self._vjoy.probe(max_age_s=2.0)
         with self._lock:
             if self._race_driver == "vjoy":
                 available = bool(vjoy_info.get("dll_found"))
@@ -559,6 +619,7 @@ class GamepadEngine:
                 "available": available,
                 "initialized": initialized,
                 "error": error,
+                "suspended": self._suspended,
                 "race_driver": self._race_driver,
                 "active_backend": self._active_backend,
                 "vjoy": vjoy_info,

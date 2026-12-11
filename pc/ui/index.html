@@ -197,6 +197,14 @@
               Telefon Direksiyon veya Gamepad moduna geçtiğinde sanal denetleyici otomatik etkinleşir.
             </p>
             <div class="driver-switcher">
+              <span class="label">Sanal Denetleyici Bağlantısı</span>
+              <div class="chip-group" role="group" aria-label="Sanal Denetleyici Bağlantısı">
+                <button type="button" class="chip-btn" id="btn-pad-connect" aria-pressed="true">Bağlı</button>
+                <button type="button" class="chip-btn" id="btn-pad-disconnect" aria-pressed="false">Ayır</button>
+              </div>
+              <p class="muted" id="pad-link-note">Oyun kolu/sürücü sanal cihazı bekliyor.</p>
+            </div>
+            <div class="driver-switcher">
               <span class="label">Direksiyon Çıkış Modu</span>
               <div class="chip-group" role="group" aria-label="Direksiyon Çıkış Modu">
                 <button type="button" class="chip-btn" data-race-driver="vjoy" aria-pressed="false">DirectInput Direksiyon (vJoy)</button>

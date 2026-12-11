@@ -6,6 +6,8 @@ import com.velodeck.app.core.CustomControllerMath
 import com.velodeck.app.core.CustomControllerPresets
 import com.velodeck.app.core.CustomWidget
 import com.velodeck.app.core.CustomWidgetType
+import com.velodeck.app.core.KeyboardKeyCatalog
+import com.velodeck.app.core.SteerButtonMode
 import com.velodeck.app.core.WidgetBinding
 import com.velodeck.app.core.WidgetOutput
 import com.velodeck.app.core.XInputButtons
@@ -159,6 +161,46 @@ class CustomControllerModelTest {
     }
 
     @Test
+    fun steerButtonProgressiveModeRampsAndSurvivesRoundTrip() {
+        assertEquals(0.35f, CustomControllerMath.steerRampFraction(0L, 450), 1e-5f)
+        assertEquals(0.675f, CustomControllerMath.steerRampFraction(225L, 450), 1e-5f)
+        assertEquals(1.0f, CustomControllerMath.steerRampFraction(450L, 450), 1e-5f)
+        assertEquals(1.0f, CustomControllerMath.steerRampFraction(5000L, 450), 1e-5f)
+
+        val widget = CustomWidget(
+            id = "steer_prog",
+            type = CustomWidgetType.BUTTON,
+            binding = WidgetBinding.STEER_LEFT,
+            label = "SOL",
+            x = 0f, y = 0f, w = 0.2f, h = 0.3f,
+            steerStrength = 2f,
+            steerMode = SteerButtonMode.PROGRESSIVE,
+            steerRampMs = 9999
+        )
+        val layout = CustomControllerLayout("prog", "Progressive", ControllerOutputMode.RACE, false, listOf(widget))
+        val decoded = CustomControllerMath.decodeSingleLayout(CustomControllerMath.encodeSingleLayout(layout))
+        assertNotNull(decoded)
+        val decodedWidget = decoded!!.widgets.first()
+        assertEquals(SteerButtonMode.PROGRESSIVE, decodedWidget.steerMode)
+        assertEquals(1.0f, decodedWidget.steerStrength, 1e-5f)
+        assertEquals(1500, decodedWidget.steerRampMs)
+    }
+
+    @Test
+    fun legacyLayoutJsonWithoutSteerModeDefaultsToArcade() {
+        val legacyJson = """
+            {"id":"legacy","name":"Eski","outputMode":"RACE","gridSnap":false,"widgets":[
+              {"id":"l","type":"BUTTON","binding":"STEER_LEFT","label":"SOL","x":0.0,"y":0.0,"w":0.2,"h":0.3}
+            ]}
+        """.trimIndent()
+        val decoded = CustomControllerMath.decodeSingleLayout(legacyJson)
+        assertNotNull(decoded)
+        val widget = decoded!!.widgets.first()
+        assertEquals(SteerButtonMode.ARCADE, widget.steerMode)
+        assertEquals(450, widget.steerRampMs)
+    }
+
+    @Test
     fun buttonSteerPresetAndPedalStepsRoundTrip() {
         val preset = CustomControllerPresets.defaultById(CustomControllerPresets.buttonSteerRace.id)
         assertNotNull(preset)
@@ -177,5 +219,72 @@ class CustomControllerModelTest {
         val decoded = CustomControllerMath.decodeSingleLayout(CustomControllerMath.encodeSingleLayout(layout))
         assertNotNull(decoded)
         assertEquals(listOf(10, 30, 60, 100), decoded!!.widgets.first().pedalSteps)
+    }
+
+    @Test
+    fun keyboardKeyWidgetSanitizesSpecAndIgnoresPadOutputs() {
+        val widget = CustomWidget(
+            id = "k1",
+            type = CustomWidgetType.KEY_BUTTON,
+            binding = WidgetBinding.KEYBOARD_KEY,
+            label = "Shift W",
+            x = 0f, y = 0f, w = 0.15f, h = 0.25f,
+            keyboardKey = "W",
+            keyboardMods = "win,shift,shift,bogus"
+        )
+        val clamped = CustomControllerMath.clampWidget(widget)
+        assertEquals("w", clamped.keyboardKey)
+        assertEquals("shift,win", clamped.keyboardMods)
+        assertEquals("shift+win+w", CustomControllerMath.keyboardSpec(clamped))
+        assertEquals("Shift + Win + W", CustomControllerMath.keyboardDisplay(clamped))
+
+        // Unknown keys fall back to "w"; catalog covers letters/digits/F-keys.
+        assertEquals("w", KeyboardKeyCatalog.normalizeKey("no_such_key"))
+        assertEquals("f5", KeyboardKeyCatalog.normalizeKey(" F5 "))
+        assertEquals("space", KeyboardKeyCatalog.normalizeKey("space"))
+        assertEquals("", KeyboardKeyCatalog.normalizeMods("bogus,also_bad"))
+
+        // Keyboard buttons never leak into race/gamepad frames.
+        val padBtn = CustomWidget("a", CustomWidgetType.BUTTON, WidgetBinding.BTN_A, "A", 0f, 0f, 0.1f, 0.2f)
+        val outputs = mapOf(
+            "k1" to WidgetOutput(),
+            "a" to WidgetOutput(buttonMask = XInputButtons.A)
+        )
+        val race = CustomControllerMath.aggregateRace(listOf(clamped, padBtn), outputs)
+        assertEquals(0f, race.steer, 1e-5f)
+        assertEquals(XInputButtons.A, race.buttons)
+        val pad = CustomControllerMath.aggregateGamepad(listOf(clamped, padBtn), outputs)
+        assertEquals(XInputButtons.A, pad.buttons)
+
+        // Round-trip + legacy JSON without keyboard fields.
+        val layout = CustomControllerLayout("kb", "KB", ControllerOutputMode.RACE, false, listOf(clamped))
+        val decoded = CustomControllerMath.decodeSingleLayout(CustomControllerMath.encodeSingleLayout(layout))
+        assertNotNull(decoded)
+        assertEquals("w", decoded!!.widgets.first().keyboardKey)
+        assertEquals("shift,win", decoded.widgets.first().keyboardMods)
+
+        val legacyJson = """
+            {"id":"legacy_kb","name":"Eski KB","outputMode":"RACE","gridSnap":false,"widgets":[
+              {"id":"k","type":"KEY_BUTTON","binding":"KEYBOARD_KEY","label":"W","x":0.0,"y":0.0,"w":0.15,"h":0.25}
+            ]}
+        """.trimIndent()
+        val legacy = CustomControllerMath.decodeSingleLayout(legacyJson)
+        assertNotNull(legacy)
+        assertEquals("w", legacy!!.widgets.first().keyboardKey)
+        assertEquals("", legacy.widgets.first().keyboardMods)
+    }
+
+    @Test
+    fun keyboardRacePresetContainsWasdKeyButtons() {
+        val preset = CustomControllerPresets.defaultById(CustomControllerPresets.keyboardRace.id)
+        assertNotNull(preset)
+        val keyWidgets = preset!!.widgets.filter { it.type == CustomWidgetType.KEY_BUTTON }
+        assertEquals(8, keyWidgets.size)
+        assertTrue(keyWidgets.any { it.keyboardKey == "w" })
+        assertTrue(keyWidgets.any { it.keyboardKey == "a" })
+        assertTrue(keyWidgets.any { it.keyboardKey == "s" })
+        assertTrue(keyWidgets.any { it.keyboardKey == "d" })
+        assertTrue(keyWidgets.any { it.keyboardKey == "space" })
+        assertTrue(keyWidgets.all { it.binding == WidgetBinding.KEYBOARD_KEY })
     }
 }

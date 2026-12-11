@@ -254,8 +254,12 @@ def test_camera_header_rotation_and_mirror() -> None:
 
 def test_input_engine_smooth_move_and_abs_clamping(monkeypatch) -> None:
     import time
+    from server import input_engine as input_engine_module
     from server.input_engine import InputEngine
 
+    # Virtual-desktop metrics are machine dependent; pin the engine to the
+    # non-Windows fallback (1920x1080) so clamping math stays deterministic.
+    monkeypatch.setattr(input_engine_module, "IS_WINDOWS", False)
     captured: list[tuple[int, int, int]] = []
     eng = InputEngine()
 
@@ -321,6 +325,9 @@ def test_screen_engine_monitor_rect_cache(monkeypatch) -> None:
     # Cached hit must not spawn another mss session
     assert eng.get_monitor_rect(1) == (0, 0, 1920, 1080)
     assert calls == 1
+    # get_monitors() reuses the fresh cache too (dashboard polls it at 20 Hz).
+    assert [m["index"] for m in eng.get_monitors()] == [1, 2]
+    assert calls == 1
 
 
 def test_ws_binary_mouse_move() -> None:
@@ -345,6 +352,40 @@ def test_ws_binary_mouse_move() -> None:
         assert len(recorded) == 1
         assert math.isclose(recorded[0][0], 6.5, rel_tol=1e-4)
         assert math.isclose(recorded[0][1], -3.0, rel_tol=1e-4)
+    finally:
+        rt.shutdown()
+
+
+def test_ws_cursor_and_virtual_pad_link() -> None:
+    rt = VeloDeckRuntime(SessionState(pin="445566", token="tok-cur"))
+    rt.gamepad = _StubGamepadEngine()
+    rt.input.get_cursor_normalized = lambda _rect: (0.25, 0.75)  # type: ignore[method-assign]
+    rt.screen.get_monitor_rect = lambda _idx: (0, 0, 1920, 1080)  # type: ignore[method-assign]
+    app = create_app(rt)
+    client = TestClient(app)
+
+    try:
+        with client.websocket_connect("/ws/control") as ws:
+            ws.send_json({"type": "auth", "pin": "445566", "device": "Test", "transport": "wifi"})
+            auth_ok = ws.receive_json()
+            assert auth_ok["virtual_pad_suspended"] is False
+
+            ws.send_json({"type": "cursor_req", "monitor": 1})
+            pos = ws.receive_json()
+            assert pos["type"] == "cursor_pos"
+            assert pos["nx"] == 0.25
+            assert pos["ny"] == 0.75
+            assert pos["monitor"] == 1
+
+            ws.send_json({"type": "virtual_disconnect"})
+            st = ws.receive_json()
+            assert st["type"] == "virtual_state"
+            assert st["gamepad"]["suspended"] is True
+
+            ws.send_json({"type": "virtual_connect"})
+            st = ws.receive_json()
+            assert st["type"] == "virtual_state"
+            assert st["gamepad"]["suspended"] is False
     finally:
         rt.shutdown()
 
@@ -411,6 +452,72 @@ def test_key_action_modifiers_and_release_cleanup(monkeypatch) -> None:
         eng.close()
 
 
+def test_key_hold_combo_down_up_and_release_cleanup(monkeypatch) -> None:
+    from server.input_engine import InputEngine, KEYEVENTF_KEYUP, VK_CONTROL, VK_SHIFT
+
+    sent_events: list[tuple[int, int]] = []
+    eng = InputEngine()
+
+    def _fake_send(items, action_label=""):
+        for item in items:
+            sent_events.append((int(item.ki.wVk), int(item.ki.dwFlags)))
+        eng._events_sent += len(items)
+
+    monkeypatch.setattr(eng, "_send", _fake_send)
+    vk_w = 0x57
+    try:
+        # Expanded catalog: letters / digits / F-keys / numpad / punctuation.
+        from server.input_engine import SAFE_KEYS
+
+        assert SAFE_KEYS["w"] == vk_w
+        assert SAFE_KEYS["5"] == 0x35
+        assert SAFE_KEYS["f5"] == 0x74
+        assert SAFE_KEYS["f12"] == 0x7B
+        assert SAFE_KEYS["numpad3"] == 0x63
+        assert SAFE_KEYS["space"] == 0x20
+        assert SAFE_KEYS["period"] == 0xBE
+
+        assert eng.key_combo_action("shift+w", "down") is True
+        assert sent_events == [(VK_SHIFT, 0), (vk_w, 0)]
+        assert VK_SHIFT in eng._held_modifiers
+
+        # Duplicate down is a no-op (touch repeat must not stack key-downs).
+        assert eng.key_combo_action("shift+w", "down") is True
+        assert len(sent_events) == 2
+
+        assert eng.key_combo_action("shift+w", "up") is True
+        assert sent_events[-2:] == [(vk_w, KEYEVENTF_KEYUP), (VK_SHIFT, KEYEVENTF_KEYUP)]
+        assert VK_SHIFT not in eng._held_modifiers
+
+        # Stray up for a spec that is not held sends nothing.
+        sent_before = len(sent_events)
+        assert eng.key_combo_action("shift+w", "up") is True
+        assert len(sent_events) == sent_before
+
+        # Validation: unknown token / too many keys / bad action rejected.
+        assert eng.key_combo_action("shift+no_such_key", "down") is False
+        assert eng.key_combo_action("ctrl+shift+alt+win+f5", "down") is False
+        assert eng.key_combo_action("w", "explode") is False
+
+        # Tap sends down+up pair without holding.
+        assert eng.key_combo_action("ctrl+f5", "tap") is True
+        assert sent_events[-4:] == [
+            (VK_CONTROL, 0),
+            (0x74, 0),
+            (0x74, KEYEVENTF_KEYUP),
+            (VK_CONTROL, KEYEVENTF_KEYUP),
+        ]
+
+        # release_held_keys clears everything still held (disconnect safety).
+        assert eng.key_combo_action("w", "down") is True
+        assert eng.key_combo_action("space", "down") is True
+        eng.release_held_keys()
+        assert eng._held_combos == {}
+        assert sent_events[-2:] == [(0x20, KEYEVENTF_KEYUP), (vk_w, KEYEVENTF_KEYUP)]
+    finally:
+        eng.close()
+
+
 def test_pack_screen_frame_header() -> None:
     from server.screen_engine import SCREEN_HEADER_STRUCT, pack_screen_frame
 
@@ -426,7 +533,9 @@ def test_ws_input_settings_and_key_action(monkeypatch) -> None:
     rt = VeloDeckRuntime(SessionState(pin="223344", token="tok-k"))
     rt.gamepad = _StubGamepadEngine()
     calls: list[tuple[str, str]] = []
+    hold_calls: list[tuple[str, str]] = []
     monkeypatch.setattr(rt.input, "key_action", lambda k, a: calls.append((k, a)) or True)
+    monkeypatch.setattr(rt.input, "key_combo_action", lambda keys, a: hold_calls.append((keys, a)) or True)
     app = create_app(rt)
     client = TestClient(app)
 
@@ -442,6 +551,8 @@ def test_ws_input_settings_and_key_action(monkeypatch) -> None:
                 "natural_scroll": True,
             })
             ctrl.send_json({"type": "key_action", "key": "up", "action": "tap"})
+            ctrl.send_json({"type": "key_hold", "keys": "shift+w", "action": "down"})
+            ctrl.send_json({"type": "key_hold", "keys": "shift+w", "action": "up"})
             ctrl.send_json({"type": "ping", "ts": 1})
             ctrl.receive_json()
 
@@ -450,6 +561,7 @@ def test_ws_input_settings_and_key_action(monkeypatch) -> None:
         assert rt.state.mouse_acceleration is False
         assert rt.state.natural_scroll is True
         assert calls == [("up", "tap")]
+        assert hold_calls == [("shift+w", "down"), ("shift+w", "up")]
     finally:
         rt.shutdown()
 
@@ -1005,6 +1117,45 @@ def test_vjoy_wheel_update_and_brake_fallback(tmp_path, monkeypatch) -> None:
     assert wheel_missing.update(0.2, 0.3, 0.0, 0) is False
 
 
+def test_vjoy_update_fast_path_skips_reinspection_after_acquire() -> None:
+    """60 Hz packets must not re-run the full device inspection once acquired.
+
+    Regression test: _ensure_acquired_locked() used to inspect (~20 native
+    calls) on every packet before checking the acquired flag, which caused
+    periodic lag spikes on the asyncio loop during vJoy play.
+    """
+    from server.vjoy_wheel import VJoyWheel
+
+    fake = _FakeVJoyDll()
+    axis_exist_calls: list[int] = []
+    orig_exist = fake.GetVJDAxisExist
+
+    def counting_exist(dev_id: int, usage: int) -> bool:
+        axis_exist_calls.append(usage)
+        return orig_exist(dev_id, usage)
+
+    fake.GetVJDAxisExist = counting_exist  # type: ignore[method-assign]
+    wheel = VJoyWheel(device_id=1, dll=fake)
+
+    assert wheel.update(0.1, 0.2, 0.0, 0) is True
+    calls_after_first = len(axis_exist_calls)
+    assert calls_after_first > 0  # first packet acquires + inspects
+
+    assert wheel.update(0.2, 0.3, 0.0, 0) is True
+    assert wheel.update(0.3, 0.4, 0.0, 0) is True
+    assert len(axis_exist_calls) == calls_after_first  # fast path: no re-inspection
+
+    # probe(max_age_s=...) reuses the cache; a fresh probe re-inspects.
+    wheel.probe()  # populate the probe cache
+    calls_after_probe = len(axis_exist_calls)
+    wheel.probe(max_age_s=60.0)
+    assert len(axis_exist_calls) == calls_after_probe
+    wheel.probe()
+    assert len(axis_exist_calls) > calls_after_probe
+
+    wheel.close()
+
+
 def test_gamepad_engine_vjoy_xinput_mutual_exclusion_and_persistence(tmp_path, monkeypatch) -> None:
     from server import gamepad_engine
     from server.protocol import GamepadInput, RaceInput
@@ -1085,6 +1236,77 @@ def test_gamepad_engine_vjoy_xinput_mutual_exclusion_and_persistence(tmp_path, m
     assert eng2.get_live_state()["race_driver"] == "vjoy"
     eng.close()
     eng2.close()
+
+
+def test_gamepad_engine_virtual_disconnect_suspends_input(tmp_path, monkeypatch) -> None:
+    from server import gamepad_engine
+    from server.protocol import GamepadInput
+    from server.vjoy_wheel import VJoyWheel
+
+    created_pads: list[object] = []
+
+    class _FakeX360Pad:
+        def __init__(self) -> None:
+            self.updates = 0
+            created_pads.append(self)
+
+        def press_button(self, bit: int) -> None:
+            pass
+
+        def release_button(self, bit: int) -> None:
+            pass
+
+        def left_joystick_float(self, x_value_float: float, y_value_float: float) -> None:
+            pass
+
+        def right_joystick_float(self, x_value_float: float, y_value_float: float) -> None:
+            pass
+
+        def left_trigger_float(self, value_float: float) -> None:
+            pass
+
+        def right_trigger_float(self, value_float: float) -> None:
+            pass
+
+        def reset(self) -> None:
+            pass
+
+        def update(self) -> None:
+            self.updates += 1
+
+    monkeypatch.setattr(gamepad_engine, "vg", type("FakeVG", (), {"VX360Gamepad": _FakeX360Pad}))
+
+    eng = GamepadEngine(
+        vjoy_wheel=VJoyWheel(device_id=1, dll=_FakeVJoyDll()),
+        settings_path=tmp_path / "settings.json",
+        default_driver="xinput",
+    )
+    try:
+        eng.update_gamepad(GamepadInput(0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0))
+        assert len(created_pads) == 1
+        assert created_pads[0].updates >= 1
+
+        st = eng.disconnect_virtual()
+        assert st["suspended"] is True
+        assert eng._pad is None
+
+        # Packets while disconnected must not resurrect the virtual pad.
+        eng.update_gamepad(GamepadInput(-0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0))
+        assert eng._pad is None
+        assert len(created_pads) == 1
+
+        st = eng.connect_virtual()
+        assert st["suspended"] is False
+        assert eng._pad is not None
+        assert len(created_pads) == 2
+
+        # Switching drivers is an explicit re-link intent.
+        eng.disconnect_virtual()
+        assert eng.get_live_state()["suspended"] is True
+        st = eng.set_race_driver("xinput")
+        assert st["suspended"] is False
+    finally:
+        eng.close()
 
 
 def test_gamepad_driver_and_axis_test_endpoints(tmp_path, monkeypatch) -> None:

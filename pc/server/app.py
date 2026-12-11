@@ -175,6 +175,10 @@ class VeloDeckRuntime:
             "bytes_done": 0,
             "total_bytes": 0,
         }
+        # build_status() runs at 20 Hz from the dashboard socket; don't stat the
+        # APK path on every poll.
+        self._apk_ready_cache: bool | None = None
+        self._apk_ready_ts: float = 0.0
 
     def cancel_phone_fs_pending(self, reason: str = "Telefon baglantisi kesildi.") -> None:
         err_payload = {"ok": False, "error": reason}
@@ -191,7 +195,11 @@ class VeloDeckRuntime:
                 fut.set_result(err_payload)
 
     def build_status(self) -> dict[str, Any]:
-        apk_exists = adb_bridge.default_apk_path().is_file()
+        now = time.monotonic()
+        if self._apk_ready_cache is None or (now - self._apk_ready_ts) > 5.0:
+            self._apk_ready_cache = adb_bridge.default_apk_path().is_file()
+            self._apk_ready_ts = now
+        apk_exists = self._apk_ready_cache
         return {
             "version": APP_VERSION,
             "github_repo": GITHUB_REPO,
@@ -414,6 +422,18 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         _require_local(request)
         rt.gamepad.reset_neutral()
         return JSONResponse({"ok": True})
+
+    @app.post("/api/gamepad/disconnect")
+    async def api_gamepad_disconnect(request: Request) -> JSONResponse:
+        _require_local(request)
+        state = await asyncio.to_thread(rt.gamepad.disconnect_virtual)
+        return JSONResponse({"ok": True, "gamepad": state})
+
+    @app.post("/api/gamepad/connect")
+    async def api_gamepad_connect(request: Request) -> JSONResponse:
+        _require_local(request)
+        state = await asyncio.to_thread(rt.gamepad.connect_virtual)
+        return JSONResponse({"ok": True, "gamepad": state})
 
     @app.post("/api/gamepad/driver")
     async def api_gamepad_driver(request: Request, body: GamepadDriverRequest) -> JSONResponse:
@@ -931,6 +951,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 "udp_key": rt.state.udp_key.hex(),
                 "monitors": rt.screen.get_monitors(),
                 "custom_race_presets": rt.custom_presets.list_presets(),
+                "virtual_pad_suspended": rt.gamepad.is_suspended(),
             }
             if issued_device_key:
                 auth_ok_payload["device_key"] = issued_device_key
@@ -1004,6 +1025,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             rt.gamepad.prepare_race_mode()
                         if mode not in ("touchpad", "screen"):
                             rt.input.release_all_modifiers()
+                            rt.input.release_held_keys()
                         if mode != "camera" and rt.camera.get_stats()["active"]:
                             await asyncio.to_thread(rt.camera.stop)
                         rt.state.active_mode = mode
@@ -1077,6 +1099,8 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                     rt.input.key_action(str(data.get("key", "")), str(data.get("action", "tap")))
                 elif mtype == "key_combo":
                     rt.input.trigger_combo(str(data.get("combo", "")))
+                elif mtype == "key_hold":
+                    rt.input.key_combo_action(str(data.get("keys", "")), str(data.get("action", "tap")))
                 elif mtype == "system_action":
                     await asyncio.to_thread(trigger_system_action, str(data.get("action", "")))
                 elif mtype == "telemetry_config":
@@ -1093,6 +1117,42 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 elif mtype == "clipboard_get":
                     clip_text = await asyncio.to_thread(get_clipboard_text)
                     await websocket.send_text(json.dumps({"type": "clipboard_text", "text": clip_text}))
+                elif mtype == "cursor_req":
+                    monitor_idx = int(data.get("monitor", 1))
+                    mon_rect = await asyncio.to_thread(rt.screen.get_monitor_rect, monitor_idx)
+                    nx, ny = await asyncio.to_thread(rt.input.get_cursor_normalized, mon_rect)
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "cursor_pos",
+                                "nx": round(float(nx), 5),
+                                "ny": round(float(ny), 5),
+                                "monitor": monitor_idx,
+                            }
+                        )
+                    )
+                elif mtype == "virtual_disconnect":
+                    state = await asyncio.to_thread(rt.gamepad.disconnect_virtual)
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "virtual_state",
+                                "gamepad": state,
+                                "message": "Sanal kontrolcu ayrildi",
+                            }
+                        )
+                    )
+                elif mtype == "virtual_connect":
+                    state = await asyncio.to_thread(rt.gamepad.connect_virtual)
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "virtual_state",
+                                "gamepad": state,
+                                "message": "Sanal kontrolcu baglandi",
+                            }
+                        )
+                    )
                 elif mtype == "sys_stats_req":
                     snap = await asyncio.to_thread(get_system_snapshot)
                     await websocket.send_text(json.dumps({"type": "sys_stats", "data": snap}))
@@ -1159,6 +1219,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 rt.cancel_phone_fs_pending("Telefon baglantisi kesildi.")
                 rt.gamepad.reset_neutral()
                 rt.input.release_all_modifiers()
+                rt.input.release_held_keys()
                 await asyncio.to_thread(rt.camera.stop)
                 rt.state.set_disconnected()
 

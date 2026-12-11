@@ -1101,6 +1101,7 @@ fun RemoteDesktopScreen(
     if (showSettings) {
         TouchpadSettingsSheet(
             config = tpConfig,
+            showCursorMap = false,
             onConfigChange = { next ->
                 tpConfig = next
                 client.saveTouchpadConfig(next)

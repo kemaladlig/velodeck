@@ -133,6 +133,14 @@ class ScreenEngine:
     def get_monitors(self) -> list[dict[str, int]]:
         if mss is None:
             return []
+        # Opening an mss session is expensive (GDI handles); the dashboard polls
+        # build_status() at 20 Hz on the asyncio loop, so reuse the cache for a
+        # couple of seconds. Monitor hot-plug still shows up within that window.
+        with self._lock:
+            cached = list(self._monitors_cache)
+            fresh = bool(cached) and (time.monotonic() - self._monitors_cache_ts) < 2.0
+        if fresh:
+            return cached
         try:
             with _open_mss() as sct:
                 return self._extract_monitors(sct)

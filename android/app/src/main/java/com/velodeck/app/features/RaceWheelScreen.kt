@@ -79,6 +79,7 @@ import com.velodeck.app.core.SteeringMath
 import com.velodeck.app.core.SteeringSensor
 import com.velodeck.app.core.XInputButtons
 import com.velodeck.app.ui.components.VeloActionToast
+import com.velodeck.app.ui.components.VeloVirtualPadToggle
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -126,6 +127,7 @@ fun RaceWheelScreen(
     val brakeRef = remember { mutableFloatStateOf(0f) }
     val buttonMask = remember { AtomicInteger(0) }
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
+    val virtualPadConnected by client.virtualPadConnected.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -324,6 +326,14 @@ fun RaceWheelScreen(
                                 tint = VeloColors.TextPrimary
                             )
                         }
+                        VeloVirtualPadToggle(
+                            connected = virtualPadConnected,
+                            onToggle = { next ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                client.setVirtualPadConnected(next)
+                                toastMessage = if (next) "Sanal kol bağlanıyor" else "Sanal kol ayrıldı"
+                            }
+                        )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = VeloColors.Surface,

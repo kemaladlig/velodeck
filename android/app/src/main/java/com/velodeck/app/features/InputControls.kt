@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.MonitorInfo
 import com.velodeck.app.core.TouchpadConfig
 import com.velodeck.app.ui.theme.VeloColors
 
@@ -256,6 +257,8 @@ private fun KeyActionChip(label: String, onClick: () -> Unit) {
 @Composable
 fun TouchpadSettingsSheet(
     config: TouchpadConfig,
+    monitors: List<MonitorInfo> = emptyList(),
+    showCursorMap: Boolean = false,
     onConfigChange: (TouchpadConfig) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -326,6 +329,49 @@ fun TouchpadSettingsSheet(
                     checked = config.naturalScroll,
                     onCheckedChange = { onConfigChange(config.copy(naturalScroll = it)) }
                 )
+            }
+
+            if (showCursorMap) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PC İmleç Haritası", style = MaterialTheme.typography.bodyMedium)
+                        Text("Gerçek fare imlecinin ekrandaki yerini canlı gösterir.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = config.showRemoteCursor,
+                        onCheckedChange = { onConfigChange(config.copy(showRemoteCursor = it)) }
+                    )
+                }
+
+                if (config.showRemoteCursor && monitors.size > 1) {
+                    Text("İmleç Monitörü", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        monitors.forEach { mon ->
+                            val active = config.cursorMonitor == mon.index
+                            Surface(
+                                onClick = { onConfigChange(config.copy(cursorMonitor = mon.index)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "M${mon.index} · ${mon.width}×${mon.height}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) VeloColors.Cyan else VeloColors.TextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Text(

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
@@ -59,6 +60,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +79,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,11 +96,13 @@ import com.velodeck.app.core.CustomControllerLayout
 import com.velodeck.app.core.CustomControllerMath
 import com.velodeck.app.core.CustomControllerPresets
 import com.velodeck.app.core.CustomWidget
+import com.velodeck.app.core.KeyboardKeyCatalog
 import com.velodeck.app.core.CustomWidgetType
 import com.velodeck.app.core.DEFAULT_PEDAL_STEPS
 import com.velodeck.app.core.PedalMode
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.SliderBehavior
+import com.velodeck.app.core.SteerButtonMode
 import com.velodeck.app.core.SteeringMath
 import com.velodeck.app.core.WidgetAccent
 import com.velodeck.app.core.WidgetBinding
@@ -105,9 +111,12 @@ import com.velodeck.app.core.WidgetShape
 import com.velodeck.app.core.XInputButtons
 import com.velodeck.app.core.ZoneMode
 import com.velodeck.app.ui.components.VeloActionToast
+import com.velodeck.app.ui.components.VeloVirtualPadToggle
 import com.velodeck.app.ui.theme.VeloColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -134,6 +143,7 @@ fun CustomControllerScreen(
     onBack: () -> Unit
 ) {
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
+    val virtualPadConnected by client.virtualPadConnected.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -152,6 +162,10 @@ fun CustomControllerScreen(
     }
 
     var editMode by remember { mutableStateOf(false) }
+    // Play-mode HUD auto-hide: the top bar shows briefly when entering play,
+    // then disappears so it neither covers the canvas nor catches stray
+    // thumbs mid-race. A tiny top-edge handle brings it back on tap.
+    var hudVisible by remember { mutableStateOf(true) }
     var selectedWidgetId by remember { mutableStateOf<String?>(null) }
     var showAddPalette by remember { mutableStateOf(false) }
     var showLayoutManager by remember { mutableStateOf(false) }
@@ -169,6 +183,10 @@ fun CustomControllerScreen(
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
 
     val outputs = remember { mutableStateMapOf<String, WidgetOutput>() }
+
+    // Key specs ("shift+w") currently held by KEY_BUTTON widgets, so leaving
+    // play mode / disposing the screen can release them all on the PC.
+    val heldCustomKeys = remember { mutableSetOf<String>() }
 
     val latestLayouts by rememberUpdatedState(layouts)
     val latestActiveId by rememberUpdatedState(activeLayout.id)
@@ -201,6 +219,8 @@ fun CustomControllerScreen(
     }
 
     fun clearAllOutputsAndNeutral() {
+        heldCustomKeys.toList().forEach { spec -> client.sendKeyboardHold(spec, "up") }
+        heldCustomKeys.clear()
         outputs.clear()
         client.sendBinaryControl(Protocol.packRace(0f, 0f, 0f, 0))
         client.sendBinaryControl(Protocol.packGamepad(0f, 0f, 0f, 0f, 0f, 0f, 0))
@@ -221,6 +241,10 @@ fun CustomControllerScreen(
         if (editMode) {
             editMode = false
             selectedWidgetId = null
+            return@BackHandler
+        }
+        if (hudVisible) {
+            hudVisible = false
             return@BackHandler
         }
         val now = System.currentTimeMillis()
@@ -252,6 +276,18 @@ fun CustomControllerScreen(
         if (!editMode) {
             selectedWidgetId = null
             showInspector = false
+        }
+    }
+
+    // Entering play mode briefly shows the HUD, then it auto-hides. Tapping the
+    // top-edge handle re-shows it for another few seconds.
+    LaunchedEffect(editMode) {
+        if (!editMode) hudVisible = true
+    }
+    LaunchedEffect(editMode, hudVisible) {
+        if (!editMode && hudVisible) {
+            delay(3500)
+            hudVisible = false
         }
     }
 
@@ -292,7 +328,8 @@ fun CustomControllerScreen(
             .fillMaxSize()
             .background(VeloColors.Canvas)
     ) {
-        // Compact Studio / HUD Top Bar
+        // Compact Studio / HUD Top Bar (hidden while playing; see hudVisible)
+        if (editMode || hudVisible) {
         Surface(
             color = VeloColors.Surface,
             border = BorderStroke(1.dp, VeloColors.BorderStrong),
@@ -366,6 +403,18 @@ fun CustomControllerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
                 ) {
+                    VeloVirtualPadToggle(
+                        connected = virtualPadConnected,
+                        onToggle = { next ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            client.setVirtualPadConnected(next)
+                            toastMsg = if (next) {
+                                "Sanal kontrolcü bağlanıyor"
+                            } else {
+                                "Sanal kontrolcü ayrıldı"
+                            }
+                        }
+                    )
                     if (editMode) {
                         Surface(
                             onClick = { showAddPalette = true },
@@ -496,6 +545,7 @@ fun CustomControllerScreen(
                     }
                 }
             }
+        }
         }
 
         // Main Interactive Controller / Studio Canvas
@@ -655,7 +705,7 @@ fun CustomControllerScreen(
                 ) {
                     Text("Tuval boş", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Üstten 'Düzenle' -> '+ Ekle' ile buton, kaydırak, alan veya pedal ekle.",
+                        "'Düzenle' -> '+ Ekle' ile buton, kaydırak, alan, pedal veya klavye tuşu ekle.",
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.TextSecondary
                     )
@@ -685,6 +735,15 @@ fun CustomControllerScreen(
                             selected = isSelected,
                             output = outputs[widget.id] ?: WidgetOutput(),
                             onOutputChange = { next -> outputs[widget.id] = next },
+                            onKeyboardKey = { spec, down ->
+                                if (down) {
+                                    heldCustomKeys.add(spec)
+                                    client.sendKeyboardHold(spec, "down")
+                                } else {
+                                    heldCustomKeys.remove(spec)
+                                    client.sendKeyboardHold(spec, "up")
+                                }
+                            },
                             onHaptic = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                         )
 
@@ -748,6 +807,27 @@ fun CustomControllerScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = VeloColors.Amber
                     )
+                }
+            }
+
+            if (!editMode && !hudVisible) {
+                // Tiny top-edge handle: the only way back to the HUD while
+                // playing, small enough to never catch a stray racing thumb.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .size(width = 56.dp, height = 22.dp)
+                        .clickable { hudVisible = true }
+                        .semantics { contentDescription = "Üst menüyü göster" },
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.TextSecondary.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(width = 36.dp, height = 5.dp)
+                    ) {}
                 }
             }
         }
@@ -837,6 +917,12 @@ fun CustomControllerScreen(
                                         label = "D-PAD", x = 0.38f, y = 0.28f, w = 0.18f, h = 0.42f,
                                         shape = WidgetShape.RECT, accent = WidgetAccent.NEUTRAL
                                     )
+                                    CustomWidgetType.KEY_BUTTON -> CustomWidget(
+                                        id = newId, type = wType, binding = defaultBinding,
+                                        label = "W", x = 0.42f, y = 0.38f, w = 0.14f, h = 0.24f,
+                                        shape = WidgetShape.RECT, accent = WidgetAccent.AMBER,
+                                        keyboardKey = "w"
+                                    )
                                 }
                                 val clamped = CustomControllerMath.clampWidget(created, gridSnap = activeLayout.gridSnap)
                                 updateActiveLayout { it.copy(widgets = it.widgets + clamped) }
@@ -872,6 +958,15 @@ fun CustomControllerScreen(
             val clamped = CustomControllerMath.clampWidget(newWidget, gridSnap = activeLayout.gridSnap)
             updateActiveLayout { l -> l.copy(widgets = l.widgets.map { if (it.id == clamped.id) clamped else it }) }
         }
+        // Keep the caption in sync with the chosen key unless the user typed a custom one.
+        fun keyCaptionFor(old: CustomWidget, newKey: String, newMods: String): String {
+            val oldDisplay = CustomControllerMath.keyboardDisplay(old)
+            return if (old.label == oldDisplay || old.label.isBlank()) {
+                KeyboardKeyCatalog.displaySpec(newKey, newMods)
+            } else {
+                old.label
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = { showInspector = false },
             sheetState = sheetState,
@@ -900,7 +995,11 @@ fun CustomControllerScreen(
                                 sensitivity = 1.0f,
                                 deadzone = 0.04f,
                                 stepped = false,
-                                steerStrength = 1.0f
+                                steerStrength = 1.0f,
+                                steerMode = SteerButtonMode.ARCADE,
+                                steerRampMs = 450,
+                                keyboardKey = "w",
+                                keyboardMods = ""
                             )
                         )
                         toastMsg = "Eleman varsayılana sıfırlandı"
@@ -952,6 +1051,32 @@ fun CustomControllerScreen(
                 when (cur.type) {
                     CustomWidgetType.BUTTON -> {
                         if (cur.binding.isSteerButton) {
+                            Text("Dönüş Davranışı", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                SteerButtonMode.entries.forEach { mode ->
+                                    val active = cur.steerMode == mode
+                                    Surface(
+                                        onClick = { patchWidget(cur.copy(steerMode = mode)) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                                    ) {
+                                        Text(
+                                            text = mode.label,
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = cur.steerMode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = VeloColors.TextSecondary
+                            )
                             Column {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Dönüş Gücü", style = MaterialTheme.typography.bodyMedium)
@@ -963,6 +1088,20 @@ fun CustomControllerScreen(
                                     valueRange = 0.25f..1.0f,
                                     colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
                                 )
+                            }
+                            if (cur.steerMode == SteerButtonMode.PROGRESSIVE) {
+                                Column {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Rampa Süresi", style = MaterialTheme.typography.bodySmall)
+                                        Text("${cur.steerRampMs} ms", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
+                                    }
+                                    Slider(
+                                        value = cur.steerRampMs.toFloat(),
+                                        onValueChange = { patchWidget(cur.copy(steerRampMs = it.roundToInt())) },
+                                        valueRange = 120f..1500f,
+                                        colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
+                                    )
+                                }
                             }
                         } else {
                             Row(
@@ -976,6 +1115,94 @@ fun CustomControllerScreen(
                                 }
                                 Switch(checked = cur.toggleMode, onCheckedChange = { patchWidget(cur.copy(toggleMode = it)) })
                             }
+                        }
+                    }
+                    CustomWidgetType.KEY_BUTTON -> {
+                        Text("Klavye Tuşu", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                        Text(
+                            text = "Şu an: ${CustomControllerMath.keyboardDisplay(cur)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = VeloColors.Cyan
+                        )
+                        Text("Değiştiriciler (Ctrl/Shift/Alt/Win)", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            KeyboardKeyCatalog.modifiers.forEach { mod ->
+                                val active = KeyboardKeyCatalog.modsList(cur.keyboardMods).contains(mod.wire)
+                                Surface(
+                                    onClick = {
+                                        val nextMods = KeyboardKeyCatalog.normalizeMods(
+                                            KeyboardKeyCatalog.modsList(cur.keyboardMods).toMutableSet()
+                                                .apply { if (active) remove(mod.wire) else add(mod.wire) }
+                                                .joinToString(",")
+                                        )
+                                        patchWidget(
+                                            cur.copy(
+                                                keyboardMods = nextMods,
+                                                label = keyCaptionFor(cur, cur.keyboardKey, nextMods)
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                    border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                                ) {
+                                    Text(
+                                        text = mod.label,
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text("Tuş", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                        KeyboardKeyCatalog.keys.chunked(6).forEach { rowKeys ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                rowKeys.forEach { opt ->
+                                    val active = cur.keyboardKey == opt.wire
+                                    Surface(
+                                        onClick = {
+                                            patchWidget(
+                                                cur.copy(
+                                                    keyboardKey = opt.wire,
+                                                    label = keyCaptionFor(cur, opt.wire, cur.keyboardMods)
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                                    ) {
+                                        Text(
+                                            text = opt.label,
+                                            textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                            modifier = Modifier.padding(vertical = 7.dp)
+                                        )
+                                    }
+                                }
+                                repeat(6 - rowKeys.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                        Text(
+                            text = "Harf, rakam, F tuşları ve özel tuşlardan birini seçin; değiştiricilerle Shift+W gibi kombinasyonlar kurulur.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Kilitlemeli Mod (Toggle)", style = MaterialTheme.typography.bodyMedium)
+                                Text("Açıkken basılınca kilitli kalır, tekrar basınca bırakır", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                            }
+                            Switch(checked = cur.toggleMode, onCheckedChange = { patchWidget(cur.copy(toggleMode = it)) })
                         }
                     }
                     CustomWidgetType.SLIDER -> {
@@ -1572,11 +1799,20 @@ private fun RenderCustomWidget(
     selected: Boolean,
     output: WidgetOutput,
     onOutputChange: (WidgetOutput) -> Unit,
+    onKeyboardKey: (String, Boolean) -> Unit = { _, _ -> },
     onHaptic: () -> Unit
 ) {
     val accent = accentColor(widget.accent)
     val shape = composeShape(widget.shape)
     val curWidget by rememberUpdatedState(widget)
+    val scope = rememberCoroutineScope()
+    var steerRampJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(editMode) {
+        onDispose {
+            steerRampJob?.cancel()
+            steerRampJob = null
+        }
+    }
 
     when (widget.type) {
         CustomWidgetType.BUTTON -> {
@@ -1595,7 +1831,14 @@ private fun RenderCustomWidget(
                     .fillMaxSize()
                     .then(
                         if (!editMode) {
-                            Modifier.pointerInput(widget.id, widget.binding, widget.toggleMode, widget.steerStrength) {
+                            Modifier.pointerInput(
+                                widget.id,
+                                widget.binding,
+                                widget.toggleMode,
+                                widget.steerStrength,
+                                widget.steerMode,
+                                widget.steerRampMs
+                            ) {
                                 awaitEachGesture {
                                     var wasDown = false
                                     var toggled = output.buttonMask != 0
@@ -1609,11 +1852,29 @@ private fun RenderCustomWidget(
                                                 if (!wasDown) {
                                                     wasDown = true
                                                     onHaptic()
+                                                    steerRampJob?.cancel()
+                                                    val s = curWidget.steerStrength.coerceIn(0.25f, 1.0f)
+                                                    val sign = if (binding == WidgetBinding.STEER_LEFT) -1f else 1f
+                                                    if (curWidget.steerMode == SteerButtonMode.PROGRESSIVE) {
+                                                        val startedAt = System.currentTimeMillis()
+                                                        val rampMs = curWidget.steerRampMs.coerceIn(120, 1500)
+                                                        steerRampJob = scope.launch {
+                                                            while (isActive) {
+                                                                val frac = CustomControllerMath.steerRampFraction(
+                                                                    elapsedMs = System.currentTimeMillis() - startedAt,
+                                                                    rampMs = rampMs
+                                                                )
+                                                                onOutputChange(WidgetOutput(x = sign * s * frac))
+                                                                delay(16)
+                                                            }
+                                                        }
+                                                    } else {
+                                                        onOutputChange(WidgetOutput(x = sign * s))
+                                                    }
                                                 }
-                                                val s = curWidget.steerStrength.coerceIn(0.25f, 1.0f)
-                                                val xVal = if (binding == WidgetBinding.STEER_LEFT) -s else s
-                                                onOutputChange(WidgetOutput(x = xVal))
                                             } else {
+                                                steerRampJob?.cancel()
+                                                steerRampJob = null
                                                 onOutputChange(WidgetOutput())
                                                 break
                                             }
@@ -1671,6 +1932,108 @@ private fun RenderCustomWidget(
                             color = if (active) accent else VeloColors.TextSecondary
                         )
                     }
+                }
+            }
+        }
+
+        CustomWidgetType.KEY_BUTTON -> {
+            var pressed by remember(widget.id) { mutableStateOf(false) }
+            Surface(
+                shape = shape,
+                color = if (pressed) accent.copy(alpha = 0.28f) else VeloColors.Surface,
+                border = BorderStroke(
+                    width = if (selected) 2.2.dp else if (pressed) 2.dp else 1.2.dp,
+                    color = if (selected) VeloColors.Cyan else if (pressed) accent else VeloColors.BorderStrong
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!editMode) {
+                            Modifier.pointerInput(
+                                widget.id,
+                                widget.keyboardKey,
+                                widget.keyboardMods,
+                                widget.toggleMode
+                            ) {
+                                awaitEachGesture {
+                                    var gestureDown = false
+                                    try {
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            val downNow = ev.changes.any { it.pressed }
+                                            ev.changes.forEach { it.consume() }
+                                            val spec = CustomControllerMath.keyboardSpec(curWidget)
+                                            if (curWidget.toggleMode) {
+                                                if (downNow && !gestureDown) {
+                                                    gestureDown = true
+                                                    onHaptic()
+                                                    if (pressed) {
+                                                        onKeyboardKey(spec, false)
+                                                        pressed = false
+                                                    } else {
+                                                        onKeyboardKey(spec, true)
+                                                        pressed = true
+                                                    }
+                                                } else if (!downNow) {
+                                                    break
+                                                }
+                                            } else {
+                                                if (downNow && !gestureDown) {
+                                                    gestureDown = true
+                                                    onHaptic()
+                                                    pressed = true
+                                                    onKeyboardKey(spec, true)
+                                                } else if (!downNow) {
+                                                    if (gestureDown) {
+                                                        onKeyboardKey(spec, false)
+                                                    }
+                                                    gestureDown = false
+                                                    pressed = false
+                                                    break
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        // Gesture cancelled (widget removed / finger slid away):
+                                        // never leave a key stuck down on the PC.
+                                        if (gestureDown && !curWidget.toggleMode) {
+                                            onKeyboardKey(CustomControllerMath.keyboardSpec(curWidget), false)
+                                            pressed = false
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = widget.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (pressed) accent else VeloColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (widget.toggleMode) {
+                            if (pressed) "AÇIK" else "KİLİT"
+                        } else {
+                            CustomControllerMath.keyboardDisplay(widget)
+                        },
+                        fontSize = 9.sp,
+                        color = if (pressed) accent else VeloColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

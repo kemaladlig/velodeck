@@ -72,6 +72,9 @@
     autostartFeedback: document.getElementById("autostart-feedback"),
     vigemBadge: document.getElementById("vigem-badge"),
     vigemNote: document.getElementById("vigem-note"),
+    btnPadConnect: document.getElementById("btn-pad-connect"),
+    btnPadDisconnect: document.getElementById("btn-pad-disconnect"),
+    padLinkNote: document.getElementById("pad-link-note"),
     labelPedalBrake: document.getElementById("label-pedal-brake"),
     labelPedalThrottle: document.getElementById("label-pedal-throttle"),
     raceDriverBtns: Array.from(document.querySelectorAll("[data-race-driver]")),
@@ -679,6 +682,17 @@
     const raceDriver = gp.race_driver || "xinput";
     const vjoy = gp.vjoy || {};
     const bindHelper = gp.bind_helper || {};
+    const padSuspended = Boolean(gp.suspended);
+
+    if (els.btnPadConnect && els.btnPadDisconnect) {
+      els.btnPadConnect.setAttribute("aria-pressed", padSuspended ? "false" : "true");
+      els.btnPadDisconnect.setAttribute("aria-pressed", padSuspended ? "true" : "false");
+    }
+    if (els.padLinkNote) {
+      els.padLinkNote.textContent = padSuspended
+        ? "Sanal denetleyici ayrıldı: oyunlar cihazı görmüyor, girdiler yok sayılıyor."
+        : "Sanal denetleyici bağlı: telefon girdileri oyuna aktarılıyor.";
+    }
 
     for (const btn of els.raceDriverBtns) {
       btn.setAttribute("aria-pressed", String(btn.dataset.raceDriver === raceDriver));
@@ -695,7 +709,11 @@
     }
 
     if (raceDriver === "vjoy") {
-      if (!vjoy.dll_found) {
+      if (padSuspended) {
+        els.vigemBadge.textContent = "Ayrıldı";
+        els.vigemBadge.className = "badge badge-amber";
+        els.vigemNote.textContent = "vJoy direksiyon sanal cihazı ayrıldı; Bağlı'ya basınca yeniden takılır.";
+      } else if (!vjoy.dll_found) {
         els.vigemBadge.textContent = "vJoy Eksik";
         els.vigemBadge.className = "badge badge-err";
         els.vigemNote.textContent = vjoy.error || "vJoy sürücüsü kurulu değil.";
@@ -731,7 +749,11 @@
       if (els.vjoyActionBox) els.vjoyActionBox.hidden = true;
       if (els.forzaBindHelper) els.forzaBindHelper.hidden = true;
 
-      if (gp.error) {
+      if (padSuspended) {
+        els.vigemBadge.textContent = "Ayrıldı";
+        els.vigemBadge.className = "badge badge-amber";
+        els.vigemNote.textContent = "Sanal Xbox 360 kolu elle ayrıldı; oyunlar cihazı görmüyor.";
+      } else if (gp.error) {
         els.vigemBadge.textContent = "Hata";
         els.vigemBadge.className = "badge badge-err";
         els.vigemNote.textContent = gp.error;
@@ -992,6 +1014,19 @@
   });
 
   document.getElementById("btn-reset-pad").addEventListener("click", () => postJson("/api/gamepad/reset"));
+
+  if (els.btnPadDisconnect) {
+    els.btnPadDisconnect.addEventListener("click", async () => {
+      await postJson("/api/gamepad/disconnect");
+      fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
+    });
+  }
+  if (els.btnPadConnect) {
+    els.btnPadConnect.addEventListener("click", async () => {
+      await postJson("/api/gamepad/connect");
+      fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
+    });
+  }
 
   for (const btn of els.raceDriverBtns) {
     btn.addEventListener("click", async () => {

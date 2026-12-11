@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -230,6 +232,34 @@ fun VeloScreenHeader(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             content = trailing
         )
+    }
+}
+
+@Composable
+fun VeloVirtualPadToggle(
+    connected: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = { onToggle(!connected) },
+        shape = RoundedCornerShape(12.dp),
+        color = if (connected) VeloColors.EmeraldMuted else VeloColors.CrimsonMuted,
+        border = BorderStroke(1.dp, if (connected) VeloColors.Emerald else VeloColors.Crimson),
+        modifier = modifier.size(44.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (connected) Icons.Rounded.LinkOff else Icons.Rounded.Link,
+                contentDescription = if (connected) {
+                    "Sanal kontrolcüyü ayır"
+                } else {
+                    "Sanal kontrolcüyü bağla"
+                },
+                tint = if (connected) VeloColors.Emerald else VeloColors.Crimson,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

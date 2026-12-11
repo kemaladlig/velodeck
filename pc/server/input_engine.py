@@ -47,13 +47,18 @@ VK_CONTROL = 0x11
 VK_LWIN = 0x5B
 VK_SHIFT = 0x10
 VK_SNAPSHOT = 0x2C
-VK_DELETE = 0x2E
-VK_HOME = 0x24
+VK_SPACE = 0x20
+VK_PRIOR = 0x21  # Page Up
+VK_NEXT = 0x22  # Page Down
 VK_END = 0x23
+VK_HOME = 0x24
 VK_LEFT = 0x25
 VK_UP = 0x26
 VK_RIGHT = 0x27
 VK_DOWN = 0x28
+VK_INSERT = 0x2D
+VK_DELETE = 0x2E
+VK_CAPITAL = 0x14
 VK_F4 = 0x73
 VK_F5 = 0x74
 VK_F11 = 0x7A
@@ -150,13 +155,42 @@ SAFE_KEYS: dict[str, int] = {
     "escape": VK_ESCAPE,
     "home": VK_HOME,
     "end": VK_END,
+    "space": VK_SPACE,
+    "pageup": VK_PRIOR,
+    "pagedown": VK_NEXT,
+    "insert": VK_INSERT,
+    "capslock": VK_CAPITAL,
+    "minus": 0xBD,
+    "equal": 0xBB,
+    "comma": 0xBC,
+    "period": 0xBE,
+    "slash": 0xBF,
+    "backslash": 0xDC,
+    "semicolon": 0xBA,
+    "apostrophe": 0xDE,
+    "lbracket": 0xDB,
+    "rbracket": 0xDD,
+    "grave": 0xC0,
     "f5": VK_F5,
     "f11": VK_F11,
     "ctrl": VK_CONTROL,
     "alt": VK_MENU,
     "shift": VK_SHIFT,
     "win": VK_LWIN,
+    "vol_mute": VK_VOLUME_MUTE,
+    "vol_down": VK_VOLUME_DOWN,
+    "vol_up": VK_VOLUME_UP,
+    "media_next": VK_MEDIA_NEXT_TRACK,
+    "media_prev": VK_MEDIA_PREV_TRACK,
+    "media_play": VK_MEDIA_PLAY_PAUSE,
+    "printscreen": VK_SNAPSHOT,
 }
+# Letters, digits, F1-F12, and numpad digits so custom-controller keyboard
+# buttons can mimic arbitrary keys (WASD racing layouts, F5, Shift+W, ...).
+SAFE_KEYS.update({chr(ord("a") + i): 0x41 + i for i in range(26)})
+SAFE_KEYS.update({str(i): 0x30 + i for i in range(10)})
+SAFE_KEYS.update({f"f{i}": 0x70 + i - 1 for i in range(1, 13)})
+SAFE_KEYS.update({f"numpad{i}": 0x60 + i for i in range(10)})
 
 MODIFIER_VKS = frozenset({VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN})
 
@@ -278,6 +312,9 @@ class InputEngine:
         self._last_action = ""
         self._last_error = 0
         self._held_modifiers: set[int] = set()
+        # Held key specs from custom-controller keyboard buttons ("shift+w" ->
+        # (VK_SHIFT, VK_W) in press order) so press/release stay paired.
+        self._held_combos: dict[str, tuple[int, ...]] = {}
         self._running = True
         self._timer_active = False
         if IS_WINDOWS and _timeBeginPeriod is not None:
@@ -291,6 +328,7 @@ class InputEngine:
 
     def close(self) -> None:
         self.release_all_modifiers()
+        self.release_held_keys()
         with self._lock:
             self._running = False
             self._pending_x = 0.0
@@ -527,6 +565,91 @@ class InputEngine:
                     self._held_modifiers.discard(vk)
             self._send(items, f"key:{key_name}:{action}")
         return True
+
+    @staticmethod
+    def _parse_key_spec(spec: str) -> tuple[str, tuple[int, ...]] | None:
+        """Parse "shift+w"-style specs into (normalized spec, VK codes in press order)."""
+        tokens = [t.strip().lower() for t in str(spec or "").split("+")]
+        tokens = [t for t in tokens if t]
+        if not tokens or len(tokens) > 4:
+            return None
+        vks: list[int] = []
+        unique: list[str] = []
+        for token in tokens:
+            vk = SAFE_KEYS.get(token)
+            if vk is None:
+                return None
+            if vk in vks:
+                continue
+            vks.append(vk)
+            unique.append(token)
+        return "+".join(unique), tuple(vks)
+
+    def key_combo_action(self, spec: str, action: str = "tap") -> bool:
+        """Hold/release an arbitrary key spec (e.g. "w", "shift+w", "ctrl+f5").
+
+        Validation is allowlist-based via SAFE_KEYS; unknown tokens and specs
+        with more than 4 keys are rejected. Duplicate "down" events are
+        ignored so touch-repeat cannot stack key-downs.
+        """
+        parsed = self._parse_key_spec(spec)
+        if parsed is None:
+            return False
+        norm, vks = parsed
+        act = str(action or "tap").strip().lower()
+        if act not in ("down", "up", "tap"):
+            return False
+        with self._lock:
+            if act == "down":
+                if norm in self._held_combos:
+                    return True
+                items = [INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, 0, 0, 0)) for vk in vks]
+                self._send(items, f"key_hold:{norm}:down")
+                self._held_combos[norm] = vks
+                for vk in vks:
+                    if vk in MODIFIER_VKS:
+                        self._held_modifiers.add(vk)
+                return True
+            if act == "up":
+                held = self._held_combos.pop(norm, None)
+                if held is None:
+                    return True
+                items = [
+                    INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0))
+                    for vk in reversed(held)
+                ]
+                self._send(items, f"key_hold:{norm}:up")
+                remaining = {vk for combo in self._held_combos.values() for vk in combo}
+                for vk in held:
+                    if vk in MODIFIER_VKS and vk not in remaining:
+                        self._held_modifiers.discard(vk)
+                return True
+            items = [INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, 0, 0, 0)) for vk in vks]
+            items.extend(
+                INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0))
+                for vk in reversed(vks)
+            )
+            self._send(items, f"key_combo:{norm}")
+            return True
+
+    def release_held_keys(self) -> None:
+        """Release every key/combo currently held via key_combo_action()."""
+        with self._lock:
+            if not self._held_combos:
+                return
+            items: list[INPUT] = []
+            held_vks: list[int] = []
+            for vks in reversed(list(self._held_combos.values())):
+                items.extend(
+                    INPUT(type=INPUT_KEYBOARD, ki=KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0))
+                    for vk in reversed(vks)
+                )
+                held_vks.extend(vks)
+            self._held_combos.clear()
+            for vk in held_vks:
+                if vk in MODIFIER_VKS:
+                    self._held_modifiers.discard(vk)
+            self._send(items, "key_hold:release_all")
 
     def release_all_modifiers(self) -> None:
         with self._lock:

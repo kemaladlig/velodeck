@@ -256,6 +256,11 @@ class VJoyWheel:
         self._cont_pov_count = 0
         self._disc_pov_count = 0
         self._last_error = ""
+        # Last full probe() result + timestamp; get_live_state() (20 Hz dashboard
+        # polling) reuses it for a couple of seconds instead of re-inspecting the
+        # device (~20 native calls) on every status build.
+        self._probe_cache: dict[str, object] | None = None
+        self._probe_ts: float = 0.0
         if self._dll is not None:
             self._bind_signatures(self._dll)
 
@@ -448,14 +453,29 @@ class VJoyWheel:
             "error": err,
         }
 
-    def probe(self) -> dict[str, object]:
-        """Inspect vJoy availability, driver status, and configured axes without modifying OS state."""
+    def probe(self, max_age_s: float = 0.0) -> dict[str, object]:
+        """Inspect vJoy availability, driver status, and configured axes without modifying OS state.
+
+        With ``max_age_s > 0`` a recently cached result is returned instead of
+        re-running the full device inspection (the ``acquired`` flag is always
+        refreshed from live state). Explicit callers that need ground truth
+        keep the default fresh probe.
+        """
         with self._lock:
+            if (
+                max_age_s > 0
+                and self._probe_cache is not None
+                and (time.monotonic() - self._probe_ts) < max_age_s
+            ):
+                cached = dict(self._probe_cache)
+                cached["axes"] = list(self._probe_cache.get("axes") or [])  # type: ignore[arg-type]
+                cached["acquired"] = self._acquired
+                return cached
             dll = self._load_dll_locked()
             if dll is None:
                 cfg_exe = find_vjoy_config_exe(self._dll_path)
                 err = self._last_error or "vJoy surucusu kurulu degil (vJoyInterface.dll bulunamadi)."
-                return {
+                result: dict[str, object] = {
                     "dll_found": False,
                     "driver_enabled": False,
                     "acquired": False,
@@ -466,8 +486,17 @@ class VJoyWheel:
                     "can_configure": cfg_exe is not None,
                     "error": err,
                 }
+                self._cache_probe_locked(result)
+                return result
             _, info = self._inspect_device_locked(dll)
+            self._cache_probe_locked(info)
             return info
+
+    def _cache_probe_locked(self, info: dict[str, object]) -> None:
+        cached = dict(info)
+        cached["axes"] = list(info.get("axes") or [])  # type: ignore[arg-type]
+        self._probe_cache = cached
+        self._probe_ts = time.monotonic()
 
     def _build_position_locked(
         self,
@@ -513,6 +542,15 @@ class VJoyWheel:
         return pos
 
     def _ensure_acquired_locked(self) -> bool:
+        # Fast path: once acquired, skip the full device inspection. Re-inspecting
+        # on every 60 Hz packet (~20 native driver calls per packet, on the asyncio
+        # loop) was the main source of lag spikes during play. A failed UpdateVJD
+        # clears _acquired, which falls back to the slow path below. One cheap
+        # vJoyEnabled() call keeps mid-session driver disables detectable.
+        if self._acquired and self._dll is not None:
+            if bool(self._dll.vJoyEnabled()):
+                return True
+            self._acquired = False
         dll = self._load_dll_locked()
         if dll is None:
             self._acquired = False
