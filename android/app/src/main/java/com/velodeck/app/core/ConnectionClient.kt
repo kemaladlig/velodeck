@@ -424,6 +424,13 @@ class ConnectionClient(context: Context) {
         sendInputSettings(cfg)
     }
 
+    fun useMiniRemoteKeyboard(): Boolean =
+        prefs.getBoolean("remote_mini_keyboard", true)
+
+    fun setMiniRemoteKeyboard(enabled: Boolean) {
+        prefs.edit().putBoolean("remote_mini_keyboard", enabled).apply()
+    }
+
     private fun parseCurveJson(arr: JSONArray?, fallback: List<Float> = DEFAULT_CUSTOM_CURVE): List<Float> {
         if (arr == null || arr.length() != 4) return fallback
         val list = List(4) { i -> arr.optDouble(i, fallback[i].toDouble()).toFloat() }

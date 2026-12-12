@@ -97,6 +97,7 @@ import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.ScreenMath
 import com.velodeck.app.core.ViewportMetrics
 import com.velodeck.app.ui.components.VeloActionToast
+import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -428,7 +429,7 @@ fun RemoteDesktopScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(VeloColors.Canvas)
+            .veloScreenBackground(VeloColors.Cobalt)
     ) {
         val density = LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)

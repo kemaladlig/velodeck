@@ -30,6 +30,7 @@ Local-only, ad-free Android + Windows 11 PC companion suite (Steering Wheel, Xbo
 
 ## Guardrails
 
+- Android screens use `VeloDeckTheme`, `VeloColors`, and shared components from `ui/components`. Apply `VeloBackdrop` or `veloScreenBackground` to each screen root; use `VeloScreenHeader`, `VeloGlassCard`, and `VeloSectionLabel` where the interaction model fits. Full-screen controller surfaces may stay immersive, but must share the same tokens.
 - Never force Windows auto-start silently; only register `HKCU\...\Run` when the user opts in via the installer prompt, PC UI, or tray toggle.
 - Always reset virtual Xbox 360 inputs to neutral on disconnect or mode change.
 - Keep all tokens and wire protocol constants aligned with `protocol/schema.md`.

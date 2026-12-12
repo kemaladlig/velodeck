@@ -112,6 +112,7 @@ import com.velodeck.app.core.XInputButtons
 import com.velodeck.app.core.ZoneMode
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.components.VeloVirtualPadToggle
+import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -326,7 +327,7 @@ fun CustomControllerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(VeloColors.Canvas)
+            .veloScreenBackground(VeloColors.Violet)
     ) {
         // Compact Studio / HUD Top Bar (hidden while playing; see hudVisible)
         if (editMode || hudVisible) {

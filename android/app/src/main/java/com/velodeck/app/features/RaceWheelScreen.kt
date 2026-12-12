@@ -80,6 +80,7 @@ import com.velodeck.app.core.SteeringSensor
 import com.velodeck.app.core.XInputButtons
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.components.VeloVirtualPadToggle
+import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -286,7 +287,7 @@ fun RaceWheelScreen(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(VeloColors.Canvas)
+                .veloScreenBackground(VeloColors.Cyan)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Bottom

@@ -47,6 +47,7 @@ import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.XInputButtons
 import com.velodeck.app.ui.components.VeloVirtualPadToggle
+import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -95,7 +96,7 @@ fun GamepadScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(VeloColors.Canvas)
+            .veloScreenBackground(VeloColors.Cyan)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {

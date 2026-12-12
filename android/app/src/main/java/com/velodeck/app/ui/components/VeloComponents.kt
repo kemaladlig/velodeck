@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -63,28 +64,30 @@ fun VeloBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(VeloColors.CanvasDeep, VeloColors.Canvas)
-                )
-            )
+        modifier = modifier.fillMaxSize().veloScreenBackground(accent)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = 0.11f), Color.Transparent),
-                    center = Offset(size.width * 0.5f, 0f),
-                    radius = size.maxDimension * 0.68f
-                ),
-                radius = size.maxDimension * 0.68f,
-                center = Offset(size.width * 0.5f, 0f)
-            )
-        }
         content()
     }
 }
+
+fun Modifier.veloScreenBackground(accent: Color = VeloColors.Cyan): Modifier =
+    this.drawBehind {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(VeloColors.CanvasDeep, VeloColors.Canvas)
+            )
+        )
+        val glowRadius = size.maxDimension * 0.68f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(accent.copy(alpha = 0.11f), Color.Transparent),
+                center = Offset(size.width * 0.5f, 0f),
+                radius = glowRadius
+            ),
+            radius = glowRadius,
+            center = Offset(size.width * 0.5f, 0f)
+        )
+    }
 
 @Composable
 fun VeloBrandBadge(

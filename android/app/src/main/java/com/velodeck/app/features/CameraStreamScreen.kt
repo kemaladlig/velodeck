@@ -81,6 +81,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.ConnectionStatus
+import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
@@ -286,7 +287,7 @@ fun CameraStreamScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VeloColors.Canvas)
+            .veloScreenBackground(VeloColors.Emerald)
     ) {
         if (!hasCameraPerm) {
             Column(

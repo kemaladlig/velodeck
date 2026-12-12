@@ -80,6 +80,7 @@ import com.velodeck.app.core.PhoneFileProvider
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.components.VeloBrandBadge
 import com.velodeck.app.ui.components.VeloGlassCard
+import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 
@@ -148,7 +149,7 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(VeloColors.Canvas)
+            .veloScreenBackground(VeloColors.Cyan)
     ) {
         Column(
             modifier = Modifier
