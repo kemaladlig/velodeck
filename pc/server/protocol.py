@@ -15,7 +15,7 @@ GAMEPAD_STRUCT = struct.Struct("<BhhhhHHH")
 MOUSE_MOVE_STRUCT = struct.Struct("<Bhh")
 UDP_PING_STRUCT = struct.Struct("<BI")
 
-VALID_MODES = frozenset({"home", "race", "gamepad", "custom_pad", "touchpad", "camera", "screen", "files", "macros", "monitor", "mixer"})
+VALID_MODES = frozenset({"home", "race", "gamepad", "custom_pad", "touchpad", "camera", "pc_media", "screen", "files", "macros", "monitor", "mixer"})
 
 
 def clamp_float(value: float, low: float, high: float) -> float:

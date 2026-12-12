@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -536,6 +537,13 @@ private fun homeModuleCatalog() = listOf(
         "PC & Media Control"
     ),
     HomeModule(
+        DeckMode.PC_MEDIA,
+        "PC Camera & Mic",
+        "View laptop cam & audio",
+        Icons.Rounded.Mic,
+        "PC & Media Control"
+    ),
+    HomeModule(
         DeckMode.FILES,
         "Files",
         "Transfer files",
@@ -826,6 +834,7 @@ private fun homeModeLabel(mode: DeckMode): String = when (mode) {
     DeckMode.TOUCHPAD -> "Touchpad"
     DeckMode.SCREEN -> "Remote Screen"
     DeckMode.CAMERA -> "Virtual Camera"
+    DeckMode.PC_MEDIA -> "PC Camera & Mic"
     DeckMode.FILES -> "Files"
     DeckMode.MACROS -> "Macro Deck"
     DeckMode.MONITOR -> "System Monitor"

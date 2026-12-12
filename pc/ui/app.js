@@ -26,6 +26,9 @@
     if (targetTab.id === "tab-touchpad") {
       loadAudioMixer();
     }
+    if (targetTab.id === "tab-camera") {
+      loadPcMediaOutputs();
+    }
   }
 
   for (const tab of tabs) {
@@ -115,6 +118,16 @@
     toggleCamPreview: document.getElementById("toggle-cam-preview"),
     camPreviewImg: document.getElementById("cam-preview-img"),
     camPreviewEmpty: document.getElementById("cam-preview-empty"),
+    mediaLiveBanner: document.getElementById("media-live-banner"),
+    mediaLiveText: document.getElementById("media-live-text"),
+    btnMediaStopGlobal: document.getElementById("btn-media-stop-global"),
+    pcMediaBadge: document.getElementById("pc-media-badge"),
+    togglePcMediaAllow: document.getElementById("toggle-pc-media-allow"),
+    pcMediaCamStatus: document.getElementById("pc-media-cam-status"),
+    pcMediaMicStatus: document.getElementById("pc-media-mic-status"),
+    pcMediaPhoneMicStatus: document.getElementById("pc-media-phonemic-status"),
+    btnPcMediaStop: document.getElementById("btn-pc-media-stop"),
+    selectPhoneMicOutput: document.getElementById("select-phone-mic-output"),
     racePresetBadge: document.getElementById("race-preset-badge"),
     presetBtns: Array.from(document.querySelectorAll("[data-preset]")),
     customPresetRow: document.getElementById("custom-preset-row"),
@@ -897,6 +910,64 @@
     if (!cam.active && !els.camPreviewImg.hidden) {
       els.camPreviewImg.hidden = true;
       els.camPreviewEmpty.hidden = false;
+    }
+
+    const pm = data.pc_media || {};
+    const pmAllowed = Boolean(pm.allow_remote_media);
+    const pmCamActive = Boolean(pm.camera_active);
+    const pmMicActive = Boolean(pm.mic_active);
+    const pmPhoneMicActive = Boolean(pm.phone_mic_active);
+    const pmAnyActive = pmCamActive || pmMicActive || pmPhoneMicActive;
+
+    if (els.mediaLiveBanner) {
+      els.mediaLiveBanner.hidden = !pmAnyActive;
+      if (pmAnyActive && els.mediaLiveText) {
+        const activeParts = [];
+        if (pmCamActive) activeParts.push("PC Camera");
+        if (pmMicActive) activeParts.push("PC Mic");
+        if (pmPhoneMicActive) activeParts.push("Phone Mic -> PC");
+        els.mediaLiveText.textContent = `Live remote media active: ${activeParts.join(" · ")}`;
+      }
+    }
+    if (els.pcMediaBadge) {
+      els.pcMediaBadge.textContent = pmAnyActive ? "Live" : (pmAllowed ? "Allowed" : "Disabled");
+      els.pcMediaBadge.className = pmAnyActive ? "badge badge-amber" : (pmAllowed ? "badge badge-ok" : "badge");
+    }
+    if (els.togglePcMediaAllow && document.activeElement !== els.togglePcMediaAllow) {
+      els.togglePcMediaAllow.checked = pmAllowed;
+    }
+    if (els.pcMediaCamStatus) {
+      els.pcMediaCamStatus.textContent = pm.camera_error
+        ? `Error: ${pm.camera_error}`
+        : pmCamActive
+          ? `Live (${Number(pm.camera_fps || 0).toFixed(0)} fps)`
+          : (pm.cv2_available === false ? "OpenCV unavailable" : "Idle");
+      els.pcMediaCamStatus.classList.toggle("err", Boolean(pm.camera_error));
+    }
+    if (els.pcMediaMicStatus) {
+      els.pcMediaMicStatus.textContent = pm.mic_error
+        ? `Error: ${pm.mic_error}`
+        : pmMicActive
+          ? `Live (level ${Math.round((pm.mic_level || 0) * 100)}%)`
+          : "Idle";
+      els.pcMediaMicStatus.classList.toggle("err", Boolean(pm.mic_error));
+    }
+    if (els.pcMediaPhoneMicStatus) {
+      els.pcMediaPhoneMicStatus.textContent = pm.phone_mic_error
+        ? `Error: ${pm.phone_mic_error}`
+        : pmPhoneMicActive
+          ? `Receiving -> ${pm.phone_mic_output_name || "Default"}`
+          : "Idle";
+      els.pcMediaPhoneMicStatus.classList.toggle("err", Boolean(pm.phone_mic_error));
+    }
+    if (els.btnPcMediaStop) {
+      els.btnPcMediaStop.disabled = !pmAnyActive;
+    }
+    if (els.selectPhoneMicOutput && document.activeElement !== els.selectPhoneMicOutput && pm.phone_mic_output_index !== undefined) {
+      const targetVal = String(pm.phone_mic_output_index);
+      if (Array.from(els.selectPhoneMicOutput.options).some((opt) => opt.value === targetVal)) {
+        els.selectPhoneMicOutput.value = targetVal;
+      }
     }
   }
 
@@ -1960,10 +2031,65 @@
     }
   }, 3000);
 
+  async function loadPcMediaOutputs() {
+    if (!els.selectPhoneMicOutput) return;
+    try {
+      const res = await fetch("/api/pc-media/outputs");
+      const data = await res.json();
+      const opts = [
+        { value: "-1", label: "Default Windows Output" },
+        ...(data.outputs || []).map((o) => ({
+          value: String(o.index),
+          label: o.is_virtual_cable ? `${o.name} (Virtual Cable)` : o.name,
+        })),
+      ];
+      els.selectPhoneMicOutput.replaceChildren(
+        ...opts.map((o) => {
+          const el = document.createElement("option");
+          el.value = o.value;
+          el.textContent = o.label;
+          return el;
+        })
+      );
+      if (data.selected_index !== undefined) {
+        const selected = String(data.selected_index);
+        if (opts.some((o) => o.value === selected)) {
+          els.selectPhoneMicOutput.value = selected;
+        }
+      }
+    } catch {
+      // ignore transient error
+    }
+  }
+
+  if (els.togglePcMediaAllow) {
+    els.togglePcMediaAllow.addEventListener("change", () => {
+      postJson("/api/pc-media/permission", { allowed: Boolean(els.togglePcMediaAllow.checked) })
+        .catch(() => {});
+    });
+  }
+
+  const stopAllPcMedia = () => postJson("/api/pc-media/stop", {}).catch(() => {});
+  if (els.btnPcMediaStop) {
+    els.btnPcMediaStop.addEventListener("click", stopAllPcMedia);
+  }
+  if (els.btnMediaStopGlobal) {
+    els.btnMediaStopGlobal.addEventListener("click", stopAllPcMedia);
+  }
+
+  if (els.selectPhoneMicOutput) {
+    els.selectPhoneMicOutput.addEventListener("change", () => {
+      const idx = Number.parseInt(els.selectPhoneMicOutput.value, 10);
+      postJson("/api/pc-media/output", { index: Number.isNaN(idx) ? -1 : idx })
+        .catch(() => {});
+    });
+  }
+
   fetch("/api/status")
     .then((r) => r.json())
     .then(applyStatus)
     .catch(() => {});
+  loadPcMediaOutputs();
   refreshAdbDevices();
   connectDashboardWs();
 })();

@@ -89,7 +89,7 @@ Client -> Server: `{"type": "ping", "ts": 1733610000123}`
 Server -> Client: `{"type": "pong", "ts": 1733610000123}`
 
 ### Mode Switching
-- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "custom_pad" | "touchpad" | "camera" | "screen" | "files" | "macros" | "monitor" | "mixer"}`
+- Mode Switching: `{"type": "mode", "mode": "home" | "race" | "gamepad" | "custom_pad" | "touchpad" | "camera" | "pc_media" | "screen" | "files" | "macros" | "monitor" | "mixer"}`
 - Switching away from `race`, `gamepad`, or `custom_pad` immediately resets virtual Xbox 360 / vJoy axes/buttons to neutral.
 
 ### Compact Binary Packets (Little-Endian, 100 Hz Zero-GC Streaming)
@@ -178,3 +178,10 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1}`, as well as 1-byte binary `0x06` (`ACK`) or `{"type":"ack"}` messages for credit-based flow control (up to 2 frames in flight to eliminate TCP bufferbloat).
 - Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor (still backwards-compatible with plain `0xFF 0xD8` JPEG). Unchanged desktop frames are skipped between 0.75s keyframes while `VC` cursor packets continue uninterrupted.
 - Between frames the server also sends a 7-byte cursor packet `b"VC" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535) + uint8(flags)` at up to ~120 Hz, only when the value changes. `flags` bit 0 = cursor visible (shown by Windows and inside the selected monitor). Clients route `VC` packets outside the latest-frame-wins frame queue and render the overlay from them; the `VS` header is a fallback for clients/servers without `VC`.
+
+## 6. PC Camera & Microphone Remote Access (`/ws/pc-camera`, `/ws/pc-audio`, `/ws/phone-mic`)
+
+- Opt-in privacy gate on PC Dashboard (`POST /api/pc-media/permission`, `POST /api/pc-media/stop`, `GET/POST /api/pc-media/outputs`) and token-authenticated device discovery (`GET /api/pc-media/devices`).
+- `/ws/pc-camera?token=<session_token>` — Requires `allow_remote_media == true` (`4403` otherwise). Client sends config JSON (`camera_index`, `width`, `height`, `fps`, `quality`); server streams `b"PM" + uint8(flags) + uint8(0)` + JPEG bytes.
+- `/ws/pc-audio?token=<session_token>` — Requires `allow_remote_media == true` (`4403` otherwise). Client sends config JSON (`mic_index`, `sample_rate`); server streams `b"PA" + uint16(sample_rate_hz / 100) + uint16(level_0_65535)` + 16-bit mono PCM bytes.
+- `/ws/phone-mic?token=<session_token>` — Client streams 24 kHz 16-bit mono PCM bytes from phone microphone to the selected PC playback/VB-Cable device.

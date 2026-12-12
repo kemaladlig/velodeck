@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -97,6 +98,9 @@ class ConnectionClient(context: Context) {
     private val controlWs = AtomicReference<WebSocket?>(null)
     private val cameraWs = AtomicReference<WebSocket?>(null)
     private val screenWs = AtomicReference<WebSocket?>(null)
+    private val pcCameraWs = AtomicReference<WebSocket?>(null)
+    private val pcAudioWs = AtomicReference<WebSocket?>(null)
+    private val phoneMicWs = AtomicReference<WebSocket?>(null)
     private val udpExecutor = Executors.newSingleThreadExecutor()
     private val udpSocketRef = AtomicReference<DatagramSocket?>(null)
 
@@ -2008,6 +2012,203 @@ class ConnectionClient(context: Context) {
         _screenStreamState.value = ScreenStreamState.IDLE
     }
 
+    suspend fun fetchPcMediaDevices(): Result<PcMediaInventory> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (sessionToken.isBlank() || currentHost.isBlank()) {
+                error("Not connected to PC")
+            }
+            val req = Request.Builder()
+                .url("${baseHttpUrl()}/api/pc-media/devices")
+                .header("x-velodeck-token", sessionToken)
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    error("HTTP ${resp.code}")
+                }
+                val raw = resp.body?.string().orEmpty()
+                val obj = JSONObject(raw)
+                fun parseList(key: String): List<PcMediaDevice> {
+                    val arr = obj.optJSONArray(key) ?: return emptyList()
+                    return buildList(arr.length()) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            add(
+                                PcMediaDevice(
+                                    index = item.optInt("index", i),
+                                    name = item.optString("name", "Device $i"),
+                                    isVirtualCable = item.optBoolean("is_virtual_cable", false)
+                                )
+                            )
+                        }
+                    }
+                }
+                PcMediaInventory(
+                    allowed = obj.optBoolean("allowed", false),
+                    cameras = parseList("cameras"),
+                    mics = parseList("mics"),
+                    outputs = parseList("outputs")
+                )
+            }
+        }
+    }
+
+    fun startPcCameraStream(
+        cameraIndex: Int,
+        width: Int,
+        height: Int,
+        fps: Int,
+        quality: Int,
+        onFrame: (ByteArray) -> Unit,
+        onClosed: (Int, String) -> Unit
+    ) {
+        stopPcCameraStream()
+        if (sessionToken.isBlank() || currentHost.isBlank()) {
+            onClosed(1000, "Not connected")
+            return
+        }
+        val req = Request.Builder()
+            .url("ws://$currentHost:$currentPort/ws/pc-camera?token=$sessionToken")
+            .build()
+        val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val cfg = JSONObject()
+                    .put("camera_index", cameraIndex)
+                    .put("width", width)
+                    .put("height", height)
+                    .put("fps", fps)
+                    .put("quality", quality)
+                webSocket.send(cfg.toString())
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (pcCameraWs.get() === webSocket) {
+                    onFrame(bytes.toByteArray())
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (pcCameraWs.get() === webSocket) {
+                    pcCameraWs.set(null)
+                    onClosed(code, reason)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (pcCameraWs.get() === webSocket) {
+                    pcCameraWs.set(null)
+                    val code = response?.code ?: 1006
+                    onClosed(code, t.localizedMessage ?: "Camera stream closed")
+                }
+            }
+        })
+        pcCameraWs.set(ws)
+    }
+
+    fun updatePcCameraConfig(cameraIndex: Int, width: Int, height: Int, fps: Int, quality: Int) {
+        val cfg = JSONObject()
+            .put("camera_index", cameraIndex)
+            .put("width", width)
+            .put("height", height)
+            .put("fps", fps)
+            .put("quality", quality)
+        pcCameraWs.get()?.send(cfg.toString())
+    }
+
+    fun stopPcCameraStream() {
+        pcCameraWs.getAndSet(null)?.close(1000, "PC camera stopped")
+    }
+
+    fun startPcAudioStream(
+        micIndex: Int,
+        sampleRate: Int = 24000,
+        onPacket: (ByteArray) -> Unit,
+        onClosed: (Int, String) -> Unit
+    ) {
+        stopPcAudioStream()
+        if (sessionToken.isBlank() || currentHost.isBlank()) {
+            onClosed(1000, "Not connected")
+            return
+        }
+        val req = Request.Builder()
+            .url("ws://$currentHost:$currentPort/ws/pc-audio?token=$sessionToken")
+            .build()
+        val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                val cfg = JSONObject()
+                    .put("mic_index", micIndex)
+                    .put("sample_rate", sampleRate)
+                webSocket.send(cfg.toString())
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (pcAudioWs.get() === webSocket) {
+                    onPacket(bytes.toByteArray())
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (pcAudioWs.get() === webSocket) {
+                    pcAudioWs.set(null)
+                    onClosed(code, reason)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (pcAudioWs.get() === webSocket) {
+                    pcAudioWs.set(null)
+                    val code = response?.code ?: 1006
+                    onClosed(code, t.localizedMessage ?: "PC microphone stream closed")
+                }
+            }
+        })
+        pcAudioWs.set(ws)
+    }
+
+    fun stopPcAudioStream() {
+        pcAudioWs.getAndSet(null)?.close(1000, "PC mic stopped")
+    }
+
+    fun startPhoneMicStream(onClosed: (Int, String) -> Unit) {
+        stopPhoneMicStream()
+        if (sessionToken.isBlank() || currentHost.isBlank()) {
+            onClosed(1000, "Not connected")
+            return
+        }
+        val req = Request.Builder()
+            .url("ws://$currentHost:$currentPort/ws/phone-mic?token=$sessionToken")
+            .build()
+        val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (phoneMicWs.get() === webSocket) {
+                    phoneMicWs.set(null)
+                    onClosed(code, reason)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (phoneMicWs.get() === webSocket) {
+                    phoneMicWs.set(null)
+                    val code = response?.code ?: 1006
+                    onClosed(code, t.localizedMessage ?: "Phone mic stream closed")
+                }
+            }
+        })
+        phoneMicWs.set(ws)
+    }
+
+    fun sendPhoneMicPcm(buffer: ByteArray, length: Int): Boolean {
+        val ws = phoneMicWs.get() ?: return false
+        if (ws.queueSize() > 48L * 1024L) {
+            return false
+        }
+        return ws.send(buffer.toByteString(0, length))
+    }
+
+    fun stopPhoneMicStream() {
+        phoneMicWs.getAndSet(null)?.close(1000, "Phone mic stopped")
+    }
+
     private fun cleanupSockets() {
         pingJob?.cancel()
         pingJob = null
@@ -2026,6 +2227,9 @@ class ConnectionClient(context: Context) {
         udpPort = 0
         cameraWs.getAndSet(null)?.close(1000, "Disconnected")
         screenWs.getAndSet(null)?.close(1000, "Disconnected")
+        pcCameraWs.getAndSet(null)?.close(1000, "Disconnected")
+        pcAudioWs.getAndSet(null)?.close(1000, "Disconnected")
+        phoneMicWs.getAndSet(null)?.close(1000, "Disconnected")
         _screenStreamState.value = ScreenStreamState.IDLE
         controlWs.set(null)
         sessionToken = ""

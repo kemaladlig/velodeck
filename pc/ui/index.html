@@ -43,11 +43,19 @@
       </div>
     </div>
 
+    <div class="media-live-banner" id="media-live-banner" hidden role="status" aria-live="polite">
+      <div class="media-live-left">
+        <span class="media-live-dot" aria-hidden="true"></span>
+        <span id="media-live-text">PC camera/microphone is currently accessed by phone.</span>
+      </div>
+      <button type="button" class="btn btn-danger btn-sm" id="btn-media-stop-global">Stop Access</button>
+    </div>
+
     <nav class="tablist" role="tablist" aria-label="VeloDeck Modules">
       <button type="button" role="tab" id="tab-connect" aria-selected="true" tabindex="0">Overview</button>
       <button type="button" role="tab" id="tab-wheel" aria-selected="false" tabindex="-1">Wheel &amp; Gamepad</button>
       <button type="button" role="tab" id="tab-touchpad" aria-selected="false" tabindex="-1">Sound, Touchpad &amp; Macros</button>
-      <button type="button" role="tab" id="tab-camera" aria-selected="false" tabindex="-1">Virtual Camera</button>
+      <button type="button" role="tab" id="tab-camera" aria-selected="false" tabindex="-1">Camera &amp; Audio</button>
       <button type="button" role="tab" id="tab-phone-files" aria-selected="false" tabindex="-1">Phone Files</button>
     </nav>
 
@@ -523,6 +531,49 @@
             </div>
           </article>
         </div>
+
+        <article class="card pc-media-card" id="pc-media-card">
+          <div class="card-head">
+            <div>
+              <h2>PC Camera &amp; Microphone Access</h2>
+              <p class="muted">Allow the paired phone to view your laptop webcam, listen to the PC mic, or route the phone mic back to PC audio.</p>
+            </div>
+            <span class="badge" id="pc-media-badge">Disabled</span>
+          </div>
+
+          <div class="check-list">
+            <label class="check-row">
+              <span>Allow phone to access PC camera &amp; microphone</span>
+              <input type="checkbox" id="toggle-pc-media-allow">
+            </label>
+          </div>
+
+          <dl class="kv-grid">
+            <div>
+              <dt>PC Camera</dt>
+              <dd id="pc-media-cam-status">Idle</dd>
+            </div>
+            <div>
+              <dt>PC Microphone</dt>
+              <dd id="pc-media-mic-status">Idle</dd>
+            </div>
+            <div>
+              <dt>Phone Mic -&gt; PC</dt>
+              <dd id="pc-media-phonemic-status">Idle</dd>
+            </div>
+          </dl>
+
+          <div class="field-row">
+            <label for="select-phone-mic-output">Phone Mic Playback Device</label>
+            <select class="media-select" id="select-phone-mic-output">
+              <option value="-1">Default Windows Output</option>
+            </select>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="btn btn-danger btn-sm" id="btn-pc-media-stop" disabled>Stop All Streams</button>
+          </div>
+        </article>
       </section>
 
       <!-- PANEL 5: PHONE FILES -->

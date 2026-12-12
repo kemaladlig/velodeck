@@ -39,6 +39,16 @@ from .input_engine import (
     trigger_system_action,
 )
 from .paired_devices import PairedDeviceStore
+from .pc_media_engine import (
+    PcMediaEngine,
+    WinmmMicStream,
+    WinmmSpeakerStream,
+    compute_pcm16_rms,
+    list_pc_cameras,
+    list_pc_mics,
+    list_pc_outputs,
+    pack_pc_audio_chunk,
+)
 from .protocol import (
     PKT_GAMEPAD,
     PKT_MOUSE_MOVE,
@@ -149,6 +159,14 @@ class ApplyUpdateRequest(BaseModel):
     download_url: str
 
 
+class PcMediaPermissionRequest(BaseModel):
+    allowed: bool
+
+
+class PcMediaOutputRequest(BaseModel):
+    index: int
+
+
 class VeloDeckRuntime:
     """Container holding session state and hardware engines for clean lifecycle management."""
 
@@ -164,12 +182,16 @@ class VeloDeckRuntime:
         self.gamepad = GamepadEngine()
         self.input = InputEngine()
         self.camera = CameraEngine()
+        self.pc_media = PcMediaEngine()
         self.screen = ScreenEngine()
         self.telemetry = TelemetryEngine()
         self.audio_mixer = AudioMixer()
         self.active_control_ws: WebSocket | None = None
         self.active_camera_ws: WebSocket | None = None
         self.active_screen_ws: WebSocket | None = None
+        self.active_pc_cam_ws: WebSocket | None = None
+        self.active_pc_audio_ws: WebSocket | None = None
+        self.active_phone_mic_ws: WebSocket | None = None
         self.dashboard_clients: set[WebSocket] = set()
         self.on_show_window: Callable[[], None] | None = None
         self.on_request_exit: Callable[[], None] | None = None
@@ -236,6 +258,7 @@ class VeloDeckRuntime:
             "gamepad": self.gamepad.get_live_state(),
             "input": self.input.get_stats(),
             "camera": self.camera.get_stats(),
+            "pc_media": self.pc_media.get_stats(),
             "screen": self.screen.get_stats(),
             "monitors": self.screen.get_monitors(),
             "telemetry": self.telemetry.get_status(),
@@ -246,6 +269,7 @@ class VeloDeckRuntime:
         self.screen.set_active(False)
         self.telemetry.close()
         self.camera.stop()
+        self.pc_media.stop_all()
         self.gamepad.close()
         self.input.close()
 
@@ -652,6 +676,62 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         hdr = request.headers.get("x-velodeck-token", "")
         if not rt.state.verify_token(hdr or token):
             raise HTTPException(status_code=401, detail="Unauthorized request")
+
+    async def _close_ws_safe(ws: WebSocket | None, code: int = 1000, reason: str = "") -> None:
+        if ws is None:
+            return
+        try:
+            await ws.close(code=code, reason=reason)
+        except Exception:
+            pass
+
+    @app.post("/api/pc-media/permission")
+    async def api_pc_media_permission(request: Request, body: PcMediaPermissionRequest) -> JSONResponse:
+        _require_local(request)
+        allowed = rt.pc_media.set_allowed(body.allowed)
+        if not allowed:
+            await _close_ws_safe(rt.active_pc_cam_ws, code=4403, reason="Access revoked on PC")
+            await _close_ws_safe(rt.active_pc_audio_ws, code=4403, reason="Access revoked on PC")
+        return JSONResponse({"ok": True, "pc_media": rt.pc_media.get_stats()})
+
+    @app.post("/api/pc-media/stop")
+    async def api_pc_media_stop(request: Request) -> JSONResponse:
+        _require_local(request)
+        await _close_ws_safe(rt.active_pc_cam_ws, code=1000, reason="Stopped from PC")
+        await _close_ws_safe(rt.active_pc_audio_ws, code=1000, reason="Stopped from PC")
+        await _close_ws_safe(rt.active_phone_mic_ws, code=1000, reason="Stopped from PC")
+        rt.pc_media.stop_all()
+        return JSONResponse({"ok": True, "pc_media": rt.pc_media.get_stats()})
+
+    @app.get("/api/pc-media/outputs")
+    async def api_pc_media_outputs(request: Request) -> JSONResponse:
+        _require_local(request)
+        outputs = await asyncio.to_thread(list_pc_outputs)
+        return JSONResponse({
+            "outputs": outputs,
+            "selected_index": rt.pc_media.get_phone_mic_output(),
+        })
+
+    @app.post("/api/pc-media/output")
+    async def api_pc_media_output_set(request: Request, body: PcMediaOutputRequest) -> JSONResponse:
+        _require_local(request)
+        idx = rt.pc_media.set_phone_mic_output(body.index)
+        return JSONResponse({"ok": True, "selected_index": idx, "pc_media": rt.pc_media.get_stats()})
+
+    @app.get("/api/pc-media/devices")
+    async def api_pc_media_devices(request: Request, token: str = Query(default="")) -> JSONResponse:
+        _require_token(request, token)
+        if not rt.pc_media.is_allowed():
+            return JSONResponse({"allowed": False, "cameras": [], "mics": [], "outputs": []})
+        cams = await asyncio.to_thread(list_pc_cameras)
+        mics = await asyncio.to_thread(list_pc_mics)
+        outs = await asyncio.to_thread(list_pc_outputs)
+        return JSONResponse({
+            "allowed": True,
+            "cameras": cams,
+            "mics": mics,
+            "outputs": outs,
+        })
 
     @app.get("/api/files/roots")
     async def api_files_roots(request: Request, token: str = Query(default="")) -> JSONResponse:
@@ -1102,6 +1182,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             rt.input.release_held_keys()
                         if mode != "camera" and rt.camera.get_stats()["active"]:
                             await asyncio.to_thread(rt.camera.stop)
+                        if mode != "pc_media":
+                            await _close_ws_safe(rt.active_pc_cam_ws, code=1000, reason="Mode changed")
+                            await _close_ws_safe(rt.active_pc_audio_ws, code=1000, reason="Mode changed")
+                            await _close_ws_safe(rt.active_phone_mic_ws, code=1000, reason="Mode changed")
                         rt.state.active_mode = mode
                 elif mtype == "race":
                     rt.gamepad.update_race(parse_race_json(data))
@@ -1299,6 +1383,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 rt.input.release_all_modifiers()
                 rt.input.release_held_keys()
                 await asyncio.to_thread(rt.camera.stop)
+                await _close_ws_safe(rt.active_pc_cam_ws, code=1000, reason="Control disconnected")
+                await _close_ws_safe(rt.active_pc_audio_ws, code=1000, reason="Control disconnected")
+                await _close_ws_safe(rt.active_phone_mic_ws, code=1000, reason="Control disconnected")
+                rt.pc_media.stop_all()
                 rt.state.set_disconnected()
 
     @app.websocket("/ws/camera")
@@ -1328,6 +1416,199 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             if rt.active_camera_ws is websocket:
                 rt.active_camera_ws = None
                 await asyncio.to_thread(rt.camera.stop)
+
+    @app.websocket("/ws/pc-camera")
+    async def ws_pc_camera(websocket: WebSocket, token: str = Query(default="")) -> None:
+        if not rt.state.verify_token(token):
+            await websocket.close(code=4401, reason="Invalid session token")
+            return
+        if not rt.pc_media.is_allowed():
+            await websocket.close(code=4403, reason="PC camera/mic access is disabled on PC")
+            return
+        await websocket.accept()
+        prev = rt.active_pc_cam_ws
+        rt.active_pc_cam_ws = websocket
+        if prev is not None and prev is not websocket:
+            await _close_ws_safe(prev, code=4409, reason="Replaced by new PC camera stream")
+
+        cfg = {"camera_index": 0, "width": 640, "height": 480, "fps": 24, "quality": 72}
+        stop_event = asyncio.Event()
+        thread_stop = threading.Event()
+        loop = asyncio.get_running_loop()
+        frame_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=1)
+
+        def _offer(frame: bytes) -> None:
+            if frame_queue.full():
+                try:
+                    frame_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                frame_queue.put_nowait(frame)
+            except asyncio.QueueFull:
+                pass
+
+        async def _recv_cfg() -> None:
+            try:
+                while not stop_event.is_set():
+                    raw = await websocket.receive_text()
+                    data = json.loads(raw)
+                    if isinstance(data, dict):
+                        for k in ("camera_index", "width", "height", "fps", "quality"):
+                            if k in data:
+                                cfg[k] = int(data[k])
+            except Exception:
+                stop_event.set()
+                thread_stop.set()
+
+        recv_task = asyncio.create_task(_recv_cfg())
+        cap_thread = threading.Thread(
+            target=rt.pc_media.capture_camera_loop,
+            args=(thread_stop, cfg, lambda b: loop.call_soon_threadsafe(_offer, b)),
+            name="VeloDeckPcCam",
+            daemon=True,
+        )
+        cap_thread.start()
+        try:
+            while not stop_event.is_set():
+                if not rt.pc_media.is_allowed():
+                    await websocket.close(code=4403, reason="Access revoked on PC")
+                    break
+                try:
+                    pkt = await asyncio.wait_for(frame_queue.get(), timeout=0.4)
+                except asyncio.TimeoutError:
+                    if not cap_thread.is_alive():
+                        break
+                    continue
+                await asyncio.wait_for(websocket.send_bytes(pkt), timeout=2.0)
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            stop_event.set()
+            thread_stop.set()
+            recv_task.cancel()
+            cap_thread.join(timeout=1.5)
+            if rt.active_pc_cam_ws is websocket:
+                rt.active_pc_cam_ws = None
+                rt.pc_media.set_camera_state(False)
+
+    @app.websocket("/ws/pc-audio")
+    async def ws_pc_audio(websocket: WebSocket, token: str = Query(default="")) -> None:
+        if not rt.state.verify_token(token):
+            await websocket.close(code=4401, reason="Invalid session token")
+            return
+        if not rt.pc_media.is_allowed():
+            await websocket.close(code=4403, reason="PC camera/mic access is disabled on PC")
+            return
+        await websocket.accept()
+        prev = rt.active_pc_audio_ws
+        rt.active_pc_audio_ws = websocket
+        if prev is not None and prev is not websocket:
+            await _close_ws_safe(prev, code=4409, reason="Replaced by new PC audio stream")
+
+        loop = asyncio.get_running_loop()
+        stop_event = asyncio.Event()
+        audio_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=12)
+        mic_stream: WinmmMicStream | None = None
+        sample_rate = 24000
+        mic_index = 0
+
+        def _enqueue_audio(pcm: bytes, level: float) -> None:
+            rt.pc_media.set_mic_state(True, index=mic_index, level=level)
+            pkt = pack_pc_audio_chunk(pcm, sample_rate_hz=sample_rate, peak_0_1=level)
+            if audio_queue.full():
+                try:
+                    audio_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                audio_queue.put_nowait(pkt)
+            except asyncio.QueueFull:
+                pass
+
+        def _start_mic(idx: int, rate: int) -> None:
+            nonlocal mic_stream, mic_index, sample_rate
+            if mic_stream is not None:
+                mic_stream.stop()
+            mic_index = idx
+            sample_rate = rate
+            mic_stream = WinmmMicStream(device_index=idx, sample_rate=rate, chunk_ms=20, on_chunk=lambda p, lvl: loop.call_soon_threadsafe(_enqueue_audio, p, lvl))
+            mic_stream.start()
+            rt.pc_media.set_mic_state(True, index=idx, level=0.0, error=mic_stream.error)
+
+        async def _recv_cfg() -> None:
+            try:
+                while not stop_event.is_set():
+                    raw = await websocket.receive_text()
+                    data = json.loads(raw)
+                    if isinstance(data, dict):
+                        idx = max(0, int(data.get("mic_index", mic_index)))
+                        rate = max(8000, min(48000, int(data.get("sample_rate", sample_rate))))
+                        _start_mic(idx, rate)
+            except Exception:
+                stop_event.set()
+
+        _start_mic(0, 24000)
+        recv_task = asyncio.create_task(_recv_cfg())
+        try:
+            while not stop_event.is_set():
+                if not rt.pc_media.is_allowed():
+                    await websocket.close(code=4403, reason="Access revoked on PC")
+                    break
+                try:
+                    pkt = await asyncio.wait_for(audio_queue.get(), timeout=0.4)
+                except asyncio.TimeoutError:
+                    if mic_stream and mic_stream.error:
+                        rt.pc_media.set_mic_state(False, index=mic_index, error=mic_stream.error)
+                        break
+                    continue
+                await asyncio.wait_for(websocket.send_bytes(pkt), timeout=2.0)
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            stop_event.set()
+            recv_task.cancel()
+            if mic_stream is not None:
+                await asyncio.to_thread(mic_stream.stop)
+            if rt.active_pc_audio_ws is websocket:
+                rt.active_pc_audio_ws = None
+                rt.pc_media.set_mic_state(False, index=mic_index, level=0.0)
+
+    @app.websocket("/ws/phone-mic")
+    async def ws_phone_mic(websocket: WebSocket, token: str = Query(default="")) -> None:
+        if not rt.state.verify_token(token):
+            await websocket.close(code=4401, reason="Invalid session token")
+            return
+        await websocket.accept()
+        prev = rt.active_phone_mic_ws
+        rt.active_phone_mic_ws = websocket
+        if prev is not None and prev is not websocket:
+            await _close_ws_safe(prev, code=4409, reason="Replaced by new phone mic stream")
+
+        speaker = WinmmSpeakerStream(device_index=rt.pc_media.get_phone_mic_output(), sample_rate=24000)
+        speaker.start()
+        rt.pc_media.set_phone_mic_state(True, output_name=speaker.device_name, level=0.0, error=speaker.error)
+        try:
+            while True:
+                msg = await websocket.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                pcm = msg.get("bytes")
+                if pcm:
+                    speaker.write(pcm)
+                    rt.pc_media.set_phone_mic_state(
+                        True,
+                        output_name=speaker.device_name,
+                        level=compute_pcm16_rms(pcm),
+                        error=speaker.error,
+                    )
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            await asyncio.to_thread(speaker.stop)
+            if rt.active_phone_mic_ws is websocket:
+                rt.active_phone_mic_ws = None
+                rt.pc_media.set_phone_mic_state(False, output_name="", level=0.0)
 
     @app.websocket("/ws/screen")
     async def ws_screen(websocket: WebSocket, token: str = Query(default="")) -> None:

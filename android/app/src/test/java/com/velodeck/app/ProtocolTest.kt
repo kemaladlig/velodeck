@@ -110,4 +110,33 @@ class ProtocolTest {
         assertEquals(Protocol.PKT_UDP_PING, buf.get())
         assertEquals(0x12345678, buf.int)
     }
+
+    @Test
+    fun parsePcCameraFrameReadsHeaderAndPayload() {
+        val raw = byteArrayOf('P'.code.toByte(), 'M'.code.toByte(), 0x01, 0x00, 0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+        val parsed = Protocol.parsePcCameraFrame(raw)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.flags)
+        assertEquals(4, parsed.jpegOffset)
+        assertEquals(3, parsed.jpegLength)
+        assertNull(Protocol.parsePcCameraFrame(byteArrayOf('V'.code.toByte(), 'S'.code.toByte(), 0, 0, 0)))
+    }
+
+    @Test
+    fun parsePcAudioPacketReadsRateLevelAndOffset() {
+        val buf = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put('P'.code.toByte())
+        buf.put('A'.code.toByte())
+        buf.putShort(240.toShort()) // 24000 Hz
+        buf.putShort(32767.toShort())
+        buf.putShort(1000.toShort())
+        buf.putShort((-1000).toShort())
+        val parsed = Protocol.parsePcAudioPacket(buf.array())
+        assertNotNull(parsed)
+        assertEquals(24000, parsed!!.sampleRateHz)
+        assertEquals(32767f / 65535f, parsed.level, 1e-4f)
+        assertEquals(6, parsed.pcmOffset)
+        assertEquals(4, parsed.pcmLength)
+        assertNull(Protocol.parsePcAudioPacket(byteArrayOf('P'.code.toByte(), 'A'.code.toByte(), 0, 0, 0, 0)))
+    }
 }

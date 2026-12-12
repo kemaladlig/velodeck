@@ -2175,3 +2175,81 @@ def test_ws_input_settings_precision_and_screen_ack(monkeypatch) -> None:
                 assert got_frame
     finally:
         rt.shutdown()
+
+
+def test_pc_media_binary_packers_and_rms() -> None:
+    from server.pc_media_engine import (
+        compute_pcm16_rms,
+        pack_pc_audio_chunk,
+        pack_pc_camera_frame,
+    )
+
+    cam_pkt = pack_pc_camera_frame(b"\xff\xd8\xff", flags=2)
+    assert cam_pkt == b"PM\x02\x00\xff\xd8\xff"
+
+    aud_pkt = pack_pc_audio_chunk(b"\x00\x01\x02\x03", sample_rate_hz=24000, peak_0_1=0.5)
+    magic, rate_div_100, level_u16 = struct.unpack("<2sHH", aud_pkt[:6])
+    assert magic == b"PA"
+    assert rate_div_100 == 240
+    assert level_u16 == 32768
+    assert aud_pkt[6:] == b"\x00\x01\x02\x03"
+
+    assert compute_pcm16_rms(b"\x00\x00" * 16) == 0.0
+    loud = struct.pack("<8h", *([16384] * 8))
+    rms = compute_pcm16_rms(loud)
+    assert 0.9 <= rms <= 1.0
+
+
+def test_pc_media_permissions_and_ws_guards(tmp_path) -> None:
+    import pytest as _pytest
+    from starlette.websockets import WebSocketDisconnect
+    from server.pc_media_engine import PcMediaEngine
+
+    rt = VeloDeckRuntime(SessionState(pin="123456", token="tok-media"))
+    rt.gamepad = _StubGamepadEngine()
+    rt.pc_media = PcMediaEngine(settings_path=tmp_path / "pc_media_settings.json")
+    app = create_app(rt)
+    local_client = TestClient(app)
+    lan_client = TestClient(app, client=("192.168.1.99", 54321))
+    try:
+        assert rt.pc_media.is_allowed() is False
+        # Localhost-only guards on control APIs
+        assert lan_client.post("/api/pc-media/permission", json={"allowed": True}).status_code == 403
+        assert lan_client.post("/api/pc-media/stop", json={}).status_code == 403
+        assert lan_client.get("/api/pc-media/outputs").status_code == 403
+        assert lan_client.post("/api/pc-media/output", json={"index": -1}).status_code == 403
+
+        # Phone inventory endpoint requires valid token
+        assert lan_client.get("/api/pc-media/devices").status_code == 401
+        inv_disabled = lan_client.get("/api/pc-media/devices", headers={"x-velodeck-token": "tok-media"})
+        assert inv_disabled.status_code == 200
+        assert inv_disabled.json()["allowed"] is False
+        assert inv_disabled.json()["cameras"] == []
+
+        # Disabled state rejects PC camera & mic WebSockets with 4403
+        for ws_path in ("/ws/pc-camera?token=tok-media", "/ws/pc-audio?token=tok-media"):
+            with _pytest.raises(WebSocketDisconnect) as exc_info:
+                with local_client.websocket_connect(ws_path) as ws:
+                    ws.receive_bytes()
+            assert exc_info.value.code == 4403
+
+        # Bad token rejects with 4401
+        for ws_path in ("/ws/pc-camera?token=wrong", "/ws/phone-mic?token=wrong"):
+            with _pytest.raises(WebSocketDisconnect) as exc_info:
+                with local_client.websocket_connect(ws_path) as ws:
+                    ws.receive_bytes()
+            assert exc_info.value.code == 4401
+
+        # Opt-in toggle persists and updates status
+        res = local_client.post("/api/pc-media/permission", json={"allowed": True})
+        assert res.status_code == 200
+        assert res.json()["pc_media"]["allow_remote_media"] is True
+        status = local_client.get("/api/status").json()
+        assert status["pc_media"]["allow_remote_media"] is True
+
+        # Localhost can toggle back off cleanly
+        res_off = local_client.post("/api/pc-media/permission", json={"allowed": False})
+        assert res_off.status_code == 200
+        assert res_off.json()["pc_media"]["allow_remote_media"] is False
+    finally:
+        rt.shutdown()

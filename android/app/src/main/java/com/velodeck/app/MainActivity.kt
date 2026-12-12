@@ -57,6 +57,7 @@ import com.velodeck.app.features.FileTransferScreen
 import com.velodeck.app.features.GamepadScreen
 import com.velodeck.app.features.HomeScreen
 import com.velodeck.app.features.MacroDeckScreen
+import com.velodeck.app.features.PcMediaScreen
 import com.velodeck.app.features.RaceWheelScreen
 import com.velodeck.app.features.RemoteDesktopScreen
 import com.velodeck.app.features.SystemMonitorScreen
@@ -221,6 +222,17 @@ fun VeloDeckApp() {
                 client = client,
                 onBack = {
                     client.stopCameraStream()
+                    returnHome()
+                }
+            )
+        }
+        composable("pc_media") {
+            PcMediaScreen(
+                client = client,
+                onBack = {
+                    client.stopPcCameraStream()
+                    client.stopPcAudioStream()
+                    client.stopPhoneMicStream()
                     returnHome()
                 }
             )

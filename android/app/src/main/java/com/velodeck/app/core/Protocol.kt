@@ -148,8 +148,35 @@ enum class DeckMode(val wireName: String) {
     FILES("files"),
     MACROS("macros"),
     MONITOR("monitor"),
-    MIXER("mixer")
+    MIXER("mixer"),
+    PC_MEDIA("pc_media")
 }
+
+data class PcMediaDevice(
+    val index: Int,
+    val name: String,
+    val isVirtualCable: Boolean = false
+)
+
+data class PcMediaInventory(
+    val allowed: Boolean = false,
+    val cameras: List<PcMediaDevice> = emptyList(),
+    val mics: List<PcMediaDevice> = emptyList(),
+    val outputs: List<PcMediaDevice> = emptyList()
+)
+
+data class PcCameraFrame(
+    val jpegOffset: Int,
+    val jpegLength: Int,
+    val flags: Int
+)
+
+data class PcAudioPacket(
+    val sampleRateHz: Int,
+    val level: Float,
+    val pcmOffset: Int,
+    val pcmLength: Int
+)
 
 enum class ScreenStreamState {
     IDLE,
@@ -267,5 +294,27 @@ object Protocol {
         val cy = (buf.short.toInt() and 0xFFFF) / 65535f
         val flags = buf.get().toInt() and 0xFF
         return CursorPacket(cx, cy, (flags and 0x01) != 0)
+    }
+
+    /** Parses the `PM` header frame streamed from `/ws/pc-camera`. */
+    fun parsePcCameraFrame(bytes: ByteArray): PcCameraFrame? {
+        if (bytes.size <= 4 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'M'.code.toByte()) return null
+        val flags = bytes[2].toInt() and 0xFF
+        return PcCameraFrame(jpegOffset = 4, jpegLength = bytes.size - 4, flags = flags)
+    }
+
+    /** Parses the 6-byte `PA` PCM16 chunk streamed from `/ws/pc-audio`. */
+    fun parsePcAudioPacket(bytes: ByteArray): PcAudioPacket? {
+        if (bytes.size <= 6 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'A'.code.toByte()) return null
+        val buf = ByteBuffer.wrap(bytes, 2, 4).order(ByteOrder.LITTLE_ENDIAN)
+        val rateDiv100 = buf.short.toInt() and 0xFFFF
+        val levelU16 = buf.short.toInt() and 0xFFFF
+        val sampleRate = (rateDiv100 * 100).coerceIn(8000, 48000)
+        return PcAudioPacket(
+            sampleRateHz = sampleRate,
+            level = levelU16 / 65535f,
+            pcmOffset = 6,
+            pcmLength = bytes.size - 6
+        )
     }
 }
