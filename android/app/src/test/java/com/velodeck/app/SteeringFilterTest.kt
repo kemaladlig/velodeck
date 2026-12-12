@@ -1,5 +1,6 @@
 package com.velodeck.app
 
+import com.velodeck.app.core.GamepadMotionTarget
 import com.velodeck.app.core.PedalMode
 import com.velodeck.app.core.RaceButtonCatalog
 import com.velodeck.app.core.RaceButtonDefaults
@@ -8,6 +9,7 @@ import com.velodeck.app.core.RaceLayout
 import com.velodeck.app.core.RacePresets
 import com.velodeck.app.core.SteeringConfig
 import com.velodeck.app.core.SteeringMath
+import com.velodeck.app.core.SteeringSensorSource
 import com.velodeck.app.core.XInputButtons
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -211,5 +213,34 @@ class SteeringFilterTest {
         val decoded = RaceButtonDefaults.decodeSlots(encoded)
         assertEquals(2, decoded.size)
         assertEquals("L3", RaceButtonCatalog.shortLabelFor(XInputButtons.LEFT_THUMB))
+    }
+
+    @Test
+    fun sensorSourcesAndGyroIntegrationMapCleanly() {
+        assertEquals(SteeringSensorSource.GYROSCOPE, SteeringSensorSource.fromWire("gyroscope"))
+        assertEquals(SteeringSensorSource.AUTO, SteeringSensorSource.fromWire("unknown"))
+        assertEquals(GamepadMotionTarget.RIGHT_STICK_XY, GamepadMotionTarget.fromWire("rxy"))
+        assertEquals(GamepadMotionTarget.LEFT_STICK_X, GamepadMotionTarget.fromWire(null))
+
+        // Deadband ignores micro drift
+        assertEquals(0f, SteeringMath.integrateGyroRollDeg(0f, 0.005f, 0.02f), 1e-5f)
+        // Turning clockwise (-Z rad/s) integrates to positive right roll
+        val rolled = SteeringMath.integrateGyroRollDeg(0f, -1.0f, 0.05f)
+        assertEquals(Math.toDegrees(0.05).toFloat(), rolled, 1e-3f)
+        assertEquals(180f, SteeringMath.integrateGyroRollDeg(179f, -5.0f, 0.05f), 1e-5f)
+
+        val pNorm = SteeringMath.integrateGyroPitchDeg(0f, 1.0f, 0.05f, isReverseLandscape = false)
+        val pRev = SteeringMath.integrateGyroPitchDeg(0f, 1.0f, 0.05f, isReverseLandscape = true)
+        assertEquals(-pNorm, pRev, 1e-4f)
+
+        // Pitch extraction from rotation matrix and accelerometer
+        val rad = Math.toRadians(30.0)
+        val mat = FloatArray(9).apply {
+            this[6] = 0f
+            this[7] = cos(rad).toFloat()
+            this[8] = sin(rad).toFloat()
+        }
+        assertEquals(30f, SteeringMath.extractPitchAngleDeg(mat), 1e-3f)
+        assertEquals(30f, SteeringMath.extractAccelPitchAngleDeg(cos(rad).toFloat(), 0f, sin(rad).toFloat()), 1e-3f)
     }
 }

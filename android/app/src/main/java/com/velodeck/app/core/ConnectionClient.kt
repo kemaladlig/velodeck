@@ -439,6 +439,38 @@ class ConnectionClient(context: Context) {
         prefs.edit().putString("custom_pad_active_id", id).apply()
     }
 
+    fun loadGamepadMotionConfig(): GamepadMotionConfig {
+        val cfg = SteeringConfig(
+            sensitivity = prefs.getFloat("gp_motion_sens", 1.0f).coerceIn(0.5f, 2.0f),
+            maxAngleDeg = prefs.getFloat("gp_motion_max_angle", 50f).coerceIn(25f, 90f),
+            deadzone = prefs.getFloat("gp_motion_deadzone", 0.04f).coerceIn(0f, 0.20f),
+            linearity = prefs.getFloat("gp_motion_linearity", 1.25f).coerceIn(0.7f, 2.5f),
+            smoothing = prefs.getFloat("gp_motion_smoothing", 0.22f).coerceIn(0f, 0.65f),
+            invert = prefs.getBoolean("gp_motion_invert", false),
+            sensorSource = SteeringSensorSource.fromWire(prefs.getString("gp_motion_sensor", SteeringSensorSource.AUTO.wireName))
+        )
+        return GamepadMotionConfig(
+            enabled = prefs.getBoolean("gp_motion_enabled", false),
+            target = GamepadMotionTarget.fromWire(prefs.getString("gp_motion_target", GamepadMotionTarget.LEFT_STICK_X.wireName)),
+            steering = cfg
+        )
+    }
+
+    fun saveGamepadMotionConfig(motion: GamepadMotionConfig) {
+        val s = motion.steering
+        prefs.edit()
+            .putBoolean("gp_motion_enabled", motion.enabled)
+            .putString("gp_motion_target", motion.target.wireName)
+            .putString("gp_motion_sensor", s.sensorSource.wireName)
+            .putFloat("gp_motion_sens", s.sensitivity.coerceIn(0.5f, 2.0f))
+            .putFloat("gp_motion_max_angle", s.maxAngleDeg.coerceIn(25f, 90f))
+            .putFloat("gp_motion_deadzone", s.deadzone.coerceIn(0f, 0.20f))
+            .putFloat("gp_motion_linearity", s.linearity.coerceIn(0.7f, 2.5f))
+            .putFloat("gp_motion_smoothing", s.smoothing.coerceIn(0f, 0.65f))
+            .putBoolean("gp_motion_invert", s.invert)
+            .apply()
+    }
+
     fun loadTouchpadConfig(): TouchpadConfig = TouchpadConfig(
         mouseSens = prefs.getFloat("tp_mouse_sens", 1.1f).coerceIn(0.4f, 3.0f),
         scrollSens = prefs.getFloat("tp_scroll_sens", 1.0f).coerceIn(0.3f, 3.0f),
@@ -502,7 +534,8 @@ class ConnectionClient(context: Context) {
             smoothing = prefs.getFloat("race_smoothing", 0.25f).coerceIn(0f, 0.65f),
             invert = prefs.getBoolean("race_invert", false),
             customCurveEnabled = prefs.getBoolean("race_custom_curve_enabled", false),
-            customCurve = parseCurvePrefsString(prefs.getString("race_custom_curve", null))
+            customCurve = parseCurvePrefsString(prefs.getString("race_custom_curve", null)),
+            sensorSource = SteeringSensorSource.fromWire(prefs.getString("race_sensor_source", SteeringSensorSource.AUTO.wireName))
         )
         return RaceProfile(
             presetId = prefs.getString("race_preset", "forza_race") ?: "forza_race",
@@ -532,6 +565,7 @@ class ConnectionClient(context: Context) {
             .putString("race_pedal_steps", sanitizedSteps.joinToString(","))
             .putString("race_layout", profile.layout.wireName)
             .putString("race_button_slots_json", encodedSlots)
+            .putString("race_sensor_source", profile.steering.sensorSource.wireName)
             .apply()
         if (syncToPc) {
             sendRaceSettings(
@@ -568,6 +602,9 @@ class ConnectionClient(context: Context) {
         if (preset.profile.buttonSlots.isNotEmpty()) {
             obj.put("button_slots", RaceButtonDefaults.encodeSlots(preset.profile.buttonSlots))
         }
+        if (s.sensorSource != SteeringSensorSource.AUTO) {
+            obj.put("sensor_source", s.sensorSource.wireName)
+        }
         return obj
     }
 
@@ -587,7 +624,8 @@ class ConnectionClient(context: Context) {
             smoothing = obj.optDouble("smoothing", 0.25).toFloat().coerceIn(0f, 0.65f),
             invert = obj.optBoolean("invert", false),
             customCurveEnabled = obj.optBoolean("custom_curve_enabled", false),
-            customCurve = parseCurveJson(obj.optJSONArray("custom_curve"))
+            customCurve = parseCurveJson(obj.optJSONArray("custom_curve")),
+            sensorSource = SteeringSensorSource.fromWire(obj.optString("sensor_source", SteeringSensorSource.AUTO.wireName))
         )
         val subtitle = if (cfg.customCurveEnabled) "Custom curve" else "Saved custom profile"
         val slotsRaw = obj.optString("button_slots", "")
@@ -878,7 +916,8 @@ class ConnectionClient(context: Context) {
                                     smoothing = obj.optDouble("smoothing", base.steering.smoothing.toDouble()).toFloat().coerceIn(0f, 0.65f),
                                     invert = obj.optBoolean("invert", base.steering.invert),
                                     customCurveEnabled = obj.optBoolean("custom_curve_enabled", base.steering.customCurveEnabled),
-                                    customCurve = parseCurveJson(obj.optJSONArray("custom_curve"), base.steering.customCurve)
+                                    customCurve = parseCurveJson(obj.optJSONArray("custom_curve"), base.steering.customCurve),
+                                    sensorSource = base.steering.sensorSource
                                 ),
                                 pedalMode = PedalMode.fromWire(obj.optString("pedal_mode", base.pedalMode.wireName)),
                                 pedalSteps = if (obj.has("pedal_steps")) parsePedalStepsJson(obj.optJSONArray("pedal_steps")) else base.pedalSteps,

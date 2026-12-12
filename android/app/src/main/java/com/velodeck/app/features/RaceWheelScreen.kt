@@ -153,7 +153,7 @@ fun RaceWheelScreen(
 
     val applyLocalProfile = { next: RaceProfile ->
         profile = next
-        sensor.config = next.steering
+        sensor.updateConfig(next.steering)
         client.saveRaceProfile(next, syncToPc = true)
     }
 
@@ -182,7 +182,7 @@ fun RaceWheelScreen(
     }
 
     DisposableEffect(Unit) {
-        sensor.config = profile.steering
+        sensor.updateConfig(profile.steering)
         sensor.start()
         onDispose {
             sensor.stop()
@@ -232,7 +232,7 @@ fun RaceWheelScreen(
         client.sendRaceSettings(profile)
         client.remoteRaceProfile.collect { remote ->
             profile = remote
-            sensor.config = remote.steering
+            sensor.updateConfig(remote.steering)
         }
     }
 

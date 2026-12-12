@@ -165,6 +165,49 @@ object CurveTemplates {
     )
 }
 
+enum class SteeringSensorSource(
+    val wireName: String,
+    val shortLabel: String,
+    val subtitle: String,
+    val androidSensorType: Int
+) {
+    AUTO("auto", "Auto (Best)", "Game Rotation → Rotation → Gravity → Accel", -1),
+    GAME_ROTATION_VECTOR("game_rotation", "Game Rotation", "Gyro + Accel fusion (no magnetic drift)", Sensor.TYPE_GAME_ROTATION_VECTOR),
+    ROTATION_VECTOR("rotation_vector", "Rotation (9-Axis)", "Gyro + Accel + Compass orientation", Sensor.TYPE_ROTATION_VECTOR),
+    GYROSCOPE("gyroscope", "Raw Gyroscope", "Lowest-lag turn rate (tap Center if drift)", Sensor.TYPE_GYROSCOPE),
+    GRAVITY("gravity", "Gravity Tilt", "Smooth gravity vector (ignores hand jolts)", Sensor.TYPE_GRAVITY),
+    ACCELEROMETER("accelerometer", "Accelerometer", "Raw tilt (works without gyroscope)", Sensor.TYPE_ACCELEROMETER),
+    GEOMAGNETIC_ROTATION_VECTOR("geomagnetic", "Geomagnetic", "Compass + Accel fusion (no gyro needed)", Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR);
+
+    companion object {
+        fun fromWire(value: String?): SteeringSensorSource =
+            entries.firstOrNull { it.wireName == value } ?: AUTO
+    }
+}
+
+data class SensorCapability(
+    val source: SteeringSensorSource,
+    val available: Boolean,
+    val hardwareName: String,
+    val maxHz: Int
+)
+
+enum class GamepadMotionTarget(
+    val wireName: String,
+    val label: String,
+    val is2D: Boolean
+) {
+    LEFT_STICK_X("lx", "Left Stick X (Steer)", false),
+    LEFT_STICK_XY("lxy", "Left Stick X + Y", true),
+    RIGHT_STICK_X("rx", "Right Stick X (Look)", false),
+    RIGHT_STICK_XY("rxy", "Right Stick X + Y", true);
+
+    companion object {
+        fun fromWire(value: String?): GamepadMotionTarget =
+            entries.firstOrNull { it.wireName == value } ?: LEFT_STICK_X
+    }
+}
+
 data class SteeringConfig(
     val sensitivity: Float = 1.0f,
     val maxAngleDeg: Float = 55f,
@@ -173,7 +216,19 @@ data class SteeringConfig(
     val smoothing: Float = 0.25f,
     val invert: Boolean = false,
     val customCurveEnabled: Boolean = false,
-    val customCurve: List<Float> = DEFAULT_CUSTOM_CURVE
+    val customCurve: List<Float> = DEFAULT_CUSTOM_CURVE,
+    val sensorSource: SteeringSensorSource = SteeringSensorSource.AUTO
+)
+
+data class GamepadMotionConfig(
+    val enabled: Boolean = false,
+    val target: GamepadMotionTarget = GamepadMotionTarget.LEFT_STICK_X,
+    val steering: SteeringConfig = SteeringConfig(
+        maxAngleDeg = 50f,
+        deadzone = 0.04f,
+        linearity = 1.25f,
+        smoothing = 0.22f
+    )
 )
 
 data class RaceProfile(
@@ -327,6 +382,48 @@ object SteeringMath {
         return Math.toDegrees(atan2(-upScreenRight.toDouble(), perp)).toFloat()
     }
 
+    /** Pitch angle (forward/back tilt in degrees) from a remapped 3x3 rotation matrix. */
+    fun extractPitchAngleDeg(remappedMatrix: FloatArray): Float {
+        if (remappedMatrix.size < 9) return 0f
+        val zOut = remappedMatrix[8].toDouble()
+        val plane = hypot(remappedMatrix[6].toDouble(), remappedMatrix[7].toDouble()).coerceAtLeast(1e-4)
+        return Math.toDegrees(atan2(zOut, plane)).toFloat()
+    }
+
+    /** Pitch angle (forward/back tilt in degrees) from raw gravity/accelerometer axes. */
+    fun extractAccelPitchAngleDeg(ax: Float, ay: Float, az: Float): Float {
+        val plane = hypot(ax.toDouble(), ay.toDouble()).coerceAtLeast(1e-4)
+        return Math.toDegrees(atan2(az.toDouble(), plane)).toFloat()
+    }
+
+    /** Integrate raw gyroscope Z-axis angular velocity into wheel roll degrees with drift deadband. */
+    fun integrateGyroRollDeg(
+        currentDeg: Float,
+        gzRadPerSec: Float,
+        dtSec: Float,
+        deadbandRadPerSec: Float = 0.015f
+    ): Float {
+        if (abs(gzRadPerSec) < deadbandRadPerSec) return currentDeg
+        val dt = dtSec.coerceIn(0.001f, 0.05f)
+        val deltaDeg = Math.toDegrees((gzRadPerSec * dt).toDouble()).toFloat()
+        return (currentDeg - deltaDeg).coerceIn(-180f, 180f)
+    }
+
+    /** Integrate raw gyroscope Y-axis angular velocity into pitch degrees with drift deadband. */
+    fun integrateGyroPitchDeg(
+        currentDeg: Float,
+        wyRadPerSec: Float,
+        dtSec: Float,
+        isReverseLandscape: Boolean,
+        deadbandRadPerSec: Float = 0.015f
+    ): Float {
+        val rate = if (isReverseLandscape) -wyRadPerSec else wyRadPerSec
+        if (abs(rate) < deadbandRadPerSec) return currentDeg
+        val dt = dtSec.coerceIn(0.001f, 0.05f)
+        val deltaDeg = Math.toDegrees((rate * dt).toDouble()).toFloat()
+        return (currentDeg + deltaDeg).coerceIn(-180f, 180f)
+    }
+
     fun sanitizeCustomCurve(points: List<Float>): List<Float> {
         if (points.size != 4 || points.any { it.isNaN() || it.isInfinite() }) {
             return DEFAULT_CUSTOM_CURVE
@@ -473,13 +570,34 @@ class SteeringSensor(
     var config: SteeringConfig = SteeringConfig()
 
     @Volatile
+    private var isRunning: Boolean = false
+
+    @Volatile
+    private var registeredSensorType: Int = -1
+
+    @Volatile
     private var centerAngleDeg: Float? = null
+
+    @Volatile
+    private var centerPitchDeg: Float? = null
 
     @Volatile
     private var latestRawDeg: Float = 0f
 
     @Volatile
+    private var latestRawPitchDeg: Float = 0f
+
+    @Volatile
     private var filteredSteer: Float = 0f
+
+    @Volatile
+    private var filteredPitch: Float = 0f
+
+    @Volatile
+    private var gyroRollDeg: Float = 0f
+
+    @Volatile
+    private var gyroPitchDeg: Float = 0f
 
     @Volatile
     private var lastTimestampNs: Long = 0L
@@ -487,63 +605,99 @@ class SteeringSensor(
     private val _steerValue = MutableStateFlow(0f)
     val steerValue: StateFlow<Float> = _steerValue.asStateFlow()
 
+    private val _pitchValue = MutableStateFlow(0f)
+    val pitchValue: StateFlow<Float> = _pitchValue.asStateFlow()
+
     private val _wheelAngleDeg = MutableStateFlow(0f)
     val wheelAngleDeg: StateFlow<Float> = _wheelAngleDeg.asStateFlow()
 
     private val _rawRelativeDeg = MutableStateFlow(0f)
     val rawRelativeDeg: StateFlow<Float> = _rawRelativeDeg.asStateFlow()
 
+    private val _activeSensorLabel = MutableStateFlow("Auto")
+    val activeSensorLabel: StateFlow<String> = _activeSensorLabel.asStateFlow()
+
     val hasGyro: Boolean = rotationSensor != null
 
+    private fun resolveBestFallbackSensor(): Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: accelSensor
+
+    private fun resolveSensor(source: SteeringSensorSource): Sensor? {
+        if (source == SteeringSensorSource.AUTO) return resolveBestFallbackSensor()
+        return sensorManager.getDefaultSensor(source.androidSensorType) ?: resolveBestFallbackSensor()
+    }
+
+    fun queryCapabilities(): List<SensorCapability> =
+        SteeringSensorSource.entries.map { src ->
+            val sensorObj = if (src == SteeringSensorSource.AUTO) {
+                resolveBestFallbackSensor()
+            } else {
+                sensorManager.getDefaultSensor(src.androidSensorType)
+            }
+            val maxHz = if (sensorObj != null && sensorObj.minDelay > 0) {
+                (1_000_000 / sensorObj.minDelay).coerceIn(1, 1000)
+            } else {
+                0
+            }
+            SensorCapability(
+                source = src,
+                available = sensorObj != null,
+                hardwareName = sensorObj?.name ?: "Not available",
+                maxHz = maxHz
+            )
+        }
+
+    fun updateConfig(next: SteeringConfig) {
+        val targetSensor = resolveSensor(next.sensorSource)
+        val targetType = targetSensor?.type ?: -1
+        config = next
+        if (isRunning && targetType != registeredSensorType) {
+            sensorManager.unregisterListener(this)
+            start()
+        }
+    }
+
     fun start() {
+        isRunning = true
         centerAngleDeg = null
+        centerPitchDeg = null
         filteredSteer = 0f
+        filteredPitch = 0f
+        gyroRollDeg = 0f
+        gyroPitchDeg = 0f
         lastTimestampNs = 0L
-        val activeSensor = rotationSensor ?: accelSensor
+        val activeSensor = resolveSensor(config.sensorSource)
+        registeredSensorType = activeSensor?.type ?: -1
+        _activeSensorLabel.value = activeSensor?.name ?: "No Sensor"
         if (activeSensor != null) {
-            // SENSOR_DELAY_GAME is only ~50 Hz nominal (and some OEMs batch/throttle
-            // it further), which makes the gauge judder against a 60 Hz display.
             // Request 200 Hz explicitly; the hardware caps it at its real rate.
             sensorManager.registerListener(this, activeSensor, 5_000, 0)
         }
     }
 
     fun stop() {
+        isRunning = false
+        registeredSensorType = -1
         sensorManager.unregisterListener(this)
         _steerValue.value = 0f
+        _pitchValue.value = 0f
         _wheelAngleDeg.value = 0f
         _rawRelativeDeg.value = 0f
     }
 
     fun calibrateCenter() {
         centerAngleDeg = latestRawDeg
+        centerPitchDeg = latestRawPitchDeg
+        gyroRollDeg = 0f
+        gyroPitchDeg = 0f
+        filteredSteer = 0f
+        filteredPitch = 0f
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        val rawDeg = when (event.sensor.type) {
-            Sensor.TYPE_GAME_ROTATION_VECTOR,
-            Sensor.TYPE_ROTATION_VECTOR -> {
-                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                val rot = displayRotationProvider()
-                val (axisX, axisY) = when (rot) {
-                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
-                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
-                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
-                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
-                }
-                SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
-                SteeringMath.extractWheelAngleDeg(remappedMatrix)
-            }
-            Sensor.TYPE_ACCELEROMETER -> {
-                val ax = event.values[0]
-                val ay = event.values[1]
-                val az = event.values[2]
-                val rot = displayRotationProvider()
-                SteeringMath.extractAccelWheelAngleDeg(ax, ay, az, rot == Surface.ROTATION_270)
-            }
-            else -> return
-        }
-
         val dtSec = if (lastTimestampNs == 0L) {
             0.016f
         } else {
@@ -551,16 +705,65 @@ class SteeringSensor(
         }
         lastTimestampNs = event.timestamp
 
-        latestRawDeg = rawDeg
-        val center = centerAngleDeg ?: rawDeg.also { centerAngleDeg = it }
-        val relDeg = SteeringMath.normalizeAngleDiff(rawDeg - center)
+        val rot = displayRotationProvider()
+        val isRevLandscape = rot == Surface.ROTATION_270
+        val isGyro = event.sensor.type == Sensor.TYPE_GYROSCOPE
+
+        val (rawRoll, rawPitch) = when (event.sensor.type) {
+            Sensor.TYPE_GAME_ROTATION_VECTOR,
+            Sensor.TYPE_ROTATION_VECTOR,
+            Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> {
+                SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                val (axisX, axisY) = when (rot) {
+                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                }
+                SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
+                SteeringMath.extractWheelAngleDeg(remappedMatrix) to
+                    SteeringMath.extractPitchAngleDeg(remappedMatrix)
+            }
+            Sensor.TYPE_GRAVITY,
+            Sensor.TYPE_ACCELEROMETER -> {
+                val ax = event.values[0]
+                val ay = event.values[1]
+                val az = event.values[2]
+                SteeringMath.extractAccelWheelAngleDeg(ax, ay, az, isRevLandscape) to
+                    SteeringMath.extractAccelPitchAngleDeg(ax, ay, az)
+            }
+            Sensor.TYPE_GYROSCOPE -> {
+                gyroRollDeg = SteeringMath.integrateGyroRollDeg(gyroRollDeg, event.values[2], dtSec)
+                gyroPitchDeg = SteeringMath.integrateGyroPitchDeg(gyroPitchDeg, event.values[1], dtSec, isRevLandscape)
+                gyroRollDeg to gyroPitchDeg
+            }
+            else -> return
+        }
+
+        latestRawDeg = rawRoll
+        latestRawPitchDeg = rawPitch
+
+        val relDeg: Float
+        val relPitch: Float
+        if (isGyro) {
+            relDeg = rawRoll
+            relPitch = rawPitch
+        } else {
+            val center = centerAngleDeg ?: rawRoll.also { centerAngleDeg = it }
+            val centerP = centerPitchDeg ?: rawPitch.also { centerPitchDeg = it }
+            relDeg = SteeringMath.normalizeAngleDiff(rawRoll - center)
+            relPitch = SteeringMath.normalizeAngleDiff(rawPitch - centerP)
+        }
         _rawRelativeDeg.value = relDeg
 
-        val target = SteeringMath.mapAngleToSteer(relDeg, config)
-        filteredSteer = SteeringMath.adaptiveSmooth(filteredSteer, target, dtSec, config.smoothing)
-
+        val targetSteer = SteeringMath.mapAngleToSteer(relDeg, config)
+        filteredSteer = SteeringMath.adaptiveSmooth(filteredSteer, targetSteer, dtSec, config.smoothing)
         _steerValue.value = filteredSteer
         _wheelAngleDeg.value = filteredSteer * config.maxAngleDeg
+
+        val targetPitch = SteeringMath.mapAngleToSteer(relPitch, config)
+        filteredPitch = SteeringMath.adaptiveSmooth(filteredPitch, targetPitch, dtSec, config.smoothing)
+        _pitchValue.value = filteredPitch
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

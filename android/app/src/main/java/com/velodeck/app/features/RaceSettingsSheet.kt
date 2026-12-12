@@ -104,6 +104,7 @@ fun RaceSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val cfg = profile.steering
+    val sensorCapabilities = remember(sensor) { sensor.queryCapabilities() }
     val activeCustom = remember(profile.presetId, customPresets) {
         customPresets.firstOrNull { it.id == profile.presetId }
     }
@@ -181,7 +182,10 @@ fun RaceSettingsSheet(
                         onClick = {
                             onProfileChange(
                                 preset.profile.copy(
-                                    steering = preset.profile.steering.copy(invert = cfg.invert)
+                                    steering = preset.profile.steering.copy(
+                                        invert = cfg.invert,
+                                        sensorSource = cfg.sensorSource
+                                    )
                                 )
                             )
                         }
@@ -273,6 +277,16 @@ fun RaceSettingsSheet(
                 sensor = sensor,
                 onConfigChange = updateSteering,
                 onDraggingChange = { isDraggingCurve = it }
+            )
+
+            SensorSourcePicker(
+                selected = cfg.sensorSource,
+                capabilities = sensorCapabilities,
+                sensor = sensor,
+                showLiveMeter = false,
+                onSelect = { nextSource ->
+                    updateSteering(cfg.copy(sensorSource = nextSource))
+                }
             )
 
             SettingSlider(
