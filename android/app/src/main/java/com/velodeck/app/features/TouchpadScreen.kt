@@ -350,27 +350,27 @@ fun TouchpadScreen(
                 MouseHoldBar("Right Click", "right", client, Modifier.weight(1f))
             }
 
-            if (showKeyboard) {
-                PcKeyboardBar(
-                    client = client,
-                    onClose = { showKeyboard = false }
-                )
-            } else {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MacroChip("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, Modifier.weight(1f)) { client.sendKeyCombo("vol_down") }
-                    MacroChip("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f)) { client.sendKeyCombo("vol_mute") }
-                    MacroChip("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, Modifier.weight(1f)) { client.sendKeyCombo("vol_up") }
-                    MacroChip("Alt+Tab", Icons.Rounded.SwapHoriz, Modifier.weight(1f)) { client.sendKeyCombo("alt_tab") }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MacroChip("Previous", Icons.Rounded.FastRewind, Modifier.weight(1f)) { client.sendKeyCombo("media_prev") }
-                    MacroChip("Play", Icons.Rounded.PlayArrow, Modifier.weight(1f)) { client.sendKeyCombo("media_play") }
-                    MacroChip("Next", Icons.Rounded.FastForward, Modifier.weight(1f)) { client.sendKeyCombo("media_next") }
-                    MacroChip("Desktop", Icons.Rounded.DesktopWindows, Modifier.weight(1f)) { client.sendKeyCombo("win_d") }
-                    MacroChip("Screen", Icons.Rounded.ScreenshotMonitor, Modifier.weight(1f)) { client.sendKeyCombo("screenshot") }
-                }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MacroChip("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, Modifier.weight(1f)) { client.sendKeyCombo("vol_down") }
+                MacroChip("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f)) { client.sendKeyCombo("vol_mute") }
+                MacroChip("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, Modifier.weight(1f)) { client.sendKeyCombo("vol_up") }
+                MacroChip("Alt+Tab", Icons.Rounded.SwapHoriz, Modifier.weight(1f)) { client.sendKeyCombo("alt_tab") }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MacroChip("Previous", Icons.Rounded.FastRewind, Modifier.weight(1f)) { client.sendKeyCombo("media_prev") }
+                MacroChip("Play", Icons.Rounded.PlayArrow, Modifier.weight(1f)) { client.sendKeyCombo("media_play") }
+                MacroChip("Next", Icons.Rounded.FastForward, Modifier.weight(1f)) { client.sendKeyCombo("media_next") }
+                MacroChip("Desktop", Icons.Rounded.DesktopWindows, Modifier.weight(1f)) { client.sendKeyCombo("win_d") }
+                MacroChip("Screen", Icons.Rounded.ScreenshotMonitor, Modifier.weight(1f)) { client.sendKeyCombo("screenshot") }
             }
         }
+
+        PcKeyboardBar(
+            client = client,
+            visible = showKeyboard,
+            onClose = { showKeyboard = false },
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     if (showSettings) {

@@ -17,13 +17,13 @@
         </div>
         <div>
           <h1>VeloDeck</h1>
-          <p class="subtitle" id="pc-host-label">Local Control Center</p>
+          <p class="subtitle" id="pc-host-label">PC Control Center</p>
         </div>
       </div>
 
       <div class="status-cluster">
-        <span class="pill pill-mono tabular" id="app-version-pill">v1.5.3</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="btn-check-update">Update</button>
+        <span class="pill pill-mono tabular" id="app-version-pill">v1.5.4</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-check-update">Check for updates</button>
         <div class="pill" id="conn-pill" data-state="idle">
           <span class="dot" aria-hidden="true"></span>
           <span id="conn-text">Waiting for connection</span>
@@ -44,7 +44,7 @@
     </div>
 
     <nav class="tablist" role="tablist" aria-label="VeloDeck Modules">
-      <button type="button" role="tab" id="tab-connect" aria-selected="true" tabindex="0">Connection</button>
+      <button type="button" role="tab" id="tab-connect" aria-selected="true" tabindex="0">Overview</button>
       <button type="button" role="tab" id="tab-wheel" aria-selected="false" tabindex="-1">Wheel &amp; Gamepad</button>
       <button type="button" role="tab" id="tab-touchpad" aria-selected="false" tabindex="-1">Sound, Touchpad &amp; Macros</button>
       <button type="button" role="tab" id="tab-camera" aria-selected="false" tabindex="-1">Virtual Camera</button>
@@ -54,12 +54,13 @@
     <main class="panels">
       <!-- PANEL 1: CONNECTION -->
       <section role="tabpanel" id="panel-connect" aria-labelledby="tab-connect" tabindex="0">
-        <div class="grid-2">
-          <article class="card qr-card">
-            <div class="card-head">
-              <h2>Pair over Wi-Fi</h2>
+        <div class="grid-2 connection-grid" id="connection-grid" data-state="idle">
+          <details class="card qr-card" id="pairing-options" open>
+            <summary class="card-head">
+              <h2 id="pairing-title">Pair over Wi-Fi</h2>
               <span class="badge">5 GHz recommended</span>
-            </div>
+              <span class="disclosure-chevron" aria-hidden="true"></span>
+            </summary>
             <div class="qr-frame">
               <div class="qr-wrap">
                 <img id="qr-img" src="/api/qr.png" alt="VeloDeck QR Pairing Code" width="196" height="196">
@@ -78,30 +79,10 @@
             <div class="meta-row">
               <span>Address: <strong class="tabular" id="lan-addr">-</strong></span>
             </div>
-          </article>
+          </details>
 
           <div class="stack">
-            <article class="card">
-              <div class="card-head">
-                <h2>USB Cable Bridge (ADB)</h2>
-                <span class="badge badge-amber">~2–5 ms</span>
-              </div>
-              <p class="muted">
-                Plug in your phone with USB debugging on and set up a zero-latency bridge in one tap.
-              </p>
-              <div id="adb-device-list" class="device-box">
-                <span class="muted">Scanning USB devices...</span>
-              </div>
-              <div class="btn-row">
-                <button type="button" class="btn btn-primary" id="btn-adb-connect">Connect USB (ADB)</button>
-                <button type="button" class="btn btn-secondary" id="btn-adb-refresh">Refresh</button>
-                <button type="button" class="btn btn-secondary" id="btn-adb-tools" hidden>Install ADB</button>
-                <button type="button" class="btn btn-secondary" id="btn-adb-apk" hidden>Install APK</button>
-              </div>
-              <p class="feedback" id="adb-feedback" role="status" aria-live="polite"></p>
-            </article>
-
-            <article class="card">
+            <article class="card session-card">
               <div class="card-head">
                 <h2>Active Session</h2>
                 <span class="badge" id="mode-badge">Idle</span>
@@ -126,13 +107,34 @@
               </dl>
             </article>
 
+            <details class="card" id="adb-options" open>
+              <summary class="card-head">
+                <h2>USB Cable Bridge (ADB)</h2>
+                <span class="badge badge-amber">~2–5 ms</span>
+                <span class="disclosure-chevron" aria-hidden="true"></span>
+              </summary>
+              <p class="muted">
+                Connect your phone by USB with debugging enabled for a low-latency bridge.
+              </p>
+              <div id="adb-device-list" class="device-box">
+                <span class="muted">Scanning USB devices...</span>
+              </div>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary" id="btn-adb-connect">Connect USB (ADB)</button>
+                <button type="button" class="btn btn-secondary" id="btn-adb-refresh">Refresh</button>
+                <button type="button" class="btn btn-secondary" id="btn-adb-tools" hidden>Install ADB</button>
+                <button type="button" class="btn btn-secondary" id="btn-adb-apk" hidden>Install APK</button>
+              </div>
+              <p class="feedback" id="adb-feedback" role="status" aria-live="polite"></p>
+            </details>
+
             <article class="card">
               <div class="card-head">
                 <h2>Startup &amp; Trusted Devices</h2>
                 <span class="badge badge-ok">Local Security</span>
               </div>
               <p class="muted">
-                The panel and PIN are reachable only from this PC; 5 wrong PIN attempts lock it for 60 s. A paired phone reconnects with one tap.
+                The dashboard and PIN are available only on this PC. Five incorrect PIN attempts lock new pairing for 60 seconds. Trusted phones can reconnect with one tap.
               </p>
               <div id="paired-device-list" class="device-box">
                 <span class="muted">No trusted devices saved yet.</span>

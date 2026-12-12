@@ -12,6 +12,12 @@ from server import adb_bridge, custom_presets, gamepad_engine, paired_devices
 from server.app import VeloDeckRuntime, create_app
 from server.config import SessionState
 from server.gamepad_engine import GamepadEngine, apply_steering_curve
+from server.input_engine import (
+    InputEngine,
+    MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEUP,
+    MOUSEEVENTF_RIGHTUP,
+)
 from server.protocol import PKT_RACE
 
 
@@ -57,10 +63,12 @@ def test_ws_auth_rejects_bad_pin() -> None:
             ws.receive_json()
 
 
-def test_ws_auth_ping_race_and_disconnect_resets() -> None:
+def test_ws_auth_ping_race_and_disconnect_resets(monkeypatch) -> None:
     stub = _StubGamepadEngine()
     rt = VeloDeckRuntime(SessionState(pin="654321", token="tok-xyz"))
     rt.gamepad = stub
+    released_mouse: list[bool] = []
+    monkeypatch.setattr(rt.input, "release_held_mouse_buttons", lambda: released_mouse.append(True))
     app = create_app(rt)
     client = TestClient(app)
 
@@ -89,6 +97,29 @@ def test_ws_auth_ping_race_and_disconnect_resets() -> None:
 
     assert rt.state.connected is False
     assert stub.reset_count >= 1
+    assert released_mouse == [True]
+
+
+def test_release_held_mouse_buttons_releases_only_buttons_still_down(monkeypatch) -> None:
+    import threading
+
+    engine = InputEngine.__new__(InputEngine)
+    engine._lock = threading.Lock()
+    engine._held_mouse_buttons = set()
+    sent: list[tuple[list, str]] = []
+    monkeypatch.setattr(engine, "_send", lambda items, label="": sent.append((items, label)))
+
+    engine.mouse_click("right", "down")
+    engine.mouse_click("middle", "down")
+    engine.mouse_click("middle", "up")
+    engine.move_mouse_abs(0.5, 0.5, action="down")
+    engine.release_held_mouse_buttons()
+
+    assert engine._held_mouse_buttons == set()
+    assert sent[-1][1] == "mouse:release_all"
+    assert {item.mi.dwFlags for item in sent[-1][0]} == {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP}
+    engine.release_held_mouse_buttons()
+    assert sent[-1][0] == []
 
 
 def test_rest_status_and_qr() -> None:

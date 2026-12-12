@@ -56,9 +56,39 @@ class ScreenMathTest {
         val (dx1, dy1) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 1.0f, zoom = 1.0f)
         val (dx3, dy3) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 3.0f, zoom = 1.0f)
         val (dxZoom, _) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 3.0f, zoom = 4.0f)
+        val (dxPrecise, _) = ScreenMath.scaleRelativeDelta(10f, -10f, density = 3.0f, zoom = 1.0f, precisionMode = true)
         assertTrue(dx1 > dx3)
         assertEquals(-dx3, dy3, 1e-4f)
         assertEquals(dx3 * 0.5f, dxZoom, 1e-4f)
+        assertEquals(dx3 * 0.45f, dxPrecise, 1e-4f)
+    }
+
+    @Test
+    fun zoomPanKeepsPointUnderPinchCentroidStable() {
+        val vp = ScreenMath.computeViewport(boxW = 2400f, boxH = 1080f, imgW = 1920, imgH = 1080)
+        val centroidX = 860f
+        val centroidY = 410f
+        val oldPanX = -120f
+        val oldPanY = 35f
+        val ratio = 1.5f
+        val (newPanX, newPanY) = ScreenMath.zoomPanAroundCentroid(
+            panX = oldPanX,
+            panY = oldPanY,
+            centroidX = centroidX,
+            centroidY = centroidY,
+            panDeltaX = 0f,
+            panDeltaY = 0f,
+            zoomRatio = ratio,
+            zoom = 2f,
+            vp = vp
+        )
+        val oldZoom = 2f / ratio
+        val oldPointX = (centroidX - vp.boxW / 2f - oldPanX) / oldZoom + vp.boxW / 2f
+        val oldPointY = (centroidY - vp.boxH / 2f - oldPanY) / oldZoom + vp.boxH / 2f
+        val newScreenX = (oldPointX - vp.boxW / 2f) * 2f + vp.boxW / 2f + newPanX
+        val newScreenY = (oldPointY - vp.boxH / 2f) * 2f + vp.boxH / 2f + newPanY
+        assertEquals(centroidX, newScreenX, 1e-3f)
+        assertEquals(centroidY, newScreenY, 1e-3f)
     }
 
     @Test

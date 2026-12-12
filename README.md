@@ -9,7 +9,7 @@ A wireless/wired control hub that connects your phone (Android) to your PC (Wind
 - **Custom Home Dashboard:** Pin favorite modules to Quick Access, hide modules you do not use, and reorder pinned shortcuts; preferences are saved on the phone.
 - **Optional Racing Extras:** Paddle shifting with the physical volume keys, Forza UDP 5300 live telemetry HUD (RPM LEDs + gear + speed) and redline/ABS haptics.
 - **Xbox 360 Gamepad:** Dual analog sticks, D-pad, analog triggers and full button support.
-- **Remote Screen, Touchpad & Macro Deck:** Multi-monitor live screen stream, 144 Hz smoothed mouse, Unicode text input (Turkish characters supported), media/system shortcuts, two-way clipboard sync and a scheduled PC shutdown.
+- **Remote Screen, Touchpad & Macro Deck:** Multi-monitor live screen stream, automatic reconnect with stuck-input reset, 144 Hz smoothed mouse, precision mode, Unicode text input (Turkish characters supported), media/system shortcuts, two-way clipboard sync and a scheduled PC shutdown.
 - **System Monitor (Optional):** CPU, RAM, NVIDIA GPU, disk, network speed and top memory processes.
 - **Unlimited Virtual Camera & Phone File Explorer:** 720p/1080p 30-60 FPS **OBS Virtual Camera** streaming and unlimited two-way file transfer.
 

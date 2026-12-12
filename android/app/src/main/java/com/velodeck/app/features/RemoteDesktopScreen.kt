@@ -23,18 +23,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
@@ -65,6 +68,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -81,8 +85,10 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
@@ -99,6 +105,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlinx.coroutines.flow.collect
 
 private const val LOCAL_CURSOR_HOLD_MS = 160L
 
@@ -149,7 +156,10 @@ fun RemoteDesktopScreen(
     // Default to Cursor (Fare) mode with live vector cursor for small desktop controls
     var touchMode by remember { mutableStateOf(false) }
     var followZoomMode by remember { mutableStateOf(FollowZoomMode.OFF) }
-    var streamPreset by remember { mutableStateOf(StreamPreset.HD_30) }
+    var streamPreset by rememberSaveable { mutableStateOf(StreamPreset.HD_30) }
+    var autoQuality by rememberSaveable { mutableStateOf(true) }
+    var precisionMode by rememberSaveable { mutableStateOf(false) }
+    var controlsOnLeft by rememberSaveable { mutableStateOf(false) }
     var showHud by remember { mutableStateOf(true) }
     var showKeyboard by remember { mutableStateOf(false) }
     var showQuickBar by remember { mutableStateOf(false) }
@@ -163,6 +173,10 @@ fun RemoteDesktopScreen(
     var isDraggingVisual by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     val monitors by client.monitors.collectAsStateWithLifecycle()
+    val pingMs by client.pingMs.collectAsStateWithLifecycle()
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+    val currentStreamPreset by rememberUpdatedState(streamPreset)
 
     BackHandler {
         if (showKeyboard) {
@@ -189,6 +203,63 @@ fun RemoteDesktopScreen(
         if (toastMessage != null) {
             delay(1700)
             toastMessage = null
+        }
+    }
+
+    LaunchedEffect(client, clipboard) {
+        client.remoteClipboard.collect { text ->
+            if (text.isNotEmpty()) {
+                clipboard.setText(AnnotatedString(text))
+                toastMessage = "PC clipboard copied to phone"
+            } else {
+                toastMessage = "PC clipboard is empty"
+            }
+        }
+    }
+
+    LaunchedEffect(autoQuality) {
+        var highLatencySince = 0L
+        var lowLatencySince = 0L
+        var lastAdjustmentAt = 0L
+        while (true) {
+            delay(1500)
+            if (!autoQuality) continue
+            val rtt = client.pingMs.value
+            if (rtt <= 0) continue
+            if (rtt >= 180) {
+                if (highLatencySince == 0L) highLatencySince = System.currentTimeMillis()
+                lowLatencySince = 0L
+            } else if (rtt <= 80) {
+                if (lowLatencySince == 0L) lowLatencySince = System.currentTimeMillis()
+                highLatencySince = 0L
+            } else {
+                highLatencySince = 0L
+                lowLatencySince = 0L
+            }
+
+            val now = System.currentTimeMillis()
+            if (now - lastAdjustmentAt < 12_000L) continue
+            val direction = when {
+                highLatencySince != 0L && now - highLatencySince >= 4_500L -> -1
+                lowLatencySince != 0L && now - lowLatencySince >= 9_000L -> 1
+                else -> 0
+            }
+            if (direction == 0) continue
+
+            val presets = StreamPreset.entries
+            val currentIndex = presets.indexOf(currentStreamPreset)
+            val nextIndex = (currentIndex + direction).coerceIn(presets.indices)
+            if (nextIndex != currentIndex) {
+                streamPreset = presets[nextIndex]
+                lastAdjustmentAt = now
+                toastMessage = if (direction < 0) {
+                    "High latency — stream reduced to ${streamPreset.label}"
+                } else {
+                    "Connection stable — stream raised to ${streamPreset.label}"
+                }
+            }
+            highLatencySince = 0L
+            lowLatencySince = 0L
         }
     }
 
@@ -230,7 +301,6 @@ fun RemoteDesktopScreen(
 
     val frameChannel = remember { Channel<ByteArray>(Channel.CONFLATED) }
     var activeBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    val pingMs by client.pingMs.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         client.sendInputSettings(tpConfig)
@@ -400,6 +470,10 @@ fun RemoteDesktopScreen(
             val latestRenderPanY by rememberUpdatedState(renderPanY)
             val latestMonitors by rememberUpdatedState(monitors)
             val latestSens by rememberUpdatedState(tpConfig.mouseSens)
+            val latestZoom by rememberUpdatedState(zoom)
+            val latestPanX by rememberUpdatedState(panX)
+            val latestPanY by rememberUpdatedState(panY)
+            val latestPrecisionMode by rememberUpdatedState(precisionMode)
 
             Box(
                 modifier = Modifier
@@ -586,7 +660,7 @@ fun RemoteDesktopScreen(
                                         multiTotalPan += hypot(pan.x, pan.y)
 
                                         if (state == ScreenGestureState.MULTI_UNDECIDED) {
-                                            if (pinchAccum > 0.08f || (multiTotalPan > moveSlopPx * 1.2f && zoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
+                                            if (pinchAccum > 0.08f || (multiTotalPan > moveSlopPx * 1.2f && latestZoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
                                                 state = ScreenGestureState.MULTI_ZOOM_PAN
                                             } else if (multiTotalPan > moveSlopPx * 1.2f) {
                                                 state = ScreenGestureState.MULTI_SCROLL
@@ -604,7 +678,7 @@ fun RemoteDesktopScreen(
                                                 }
                                             }
                                             ScreenGestureState.MULTI_ZOOM_PAN -> {
-                                                val prevZoom = zoom
+                                                val prevZoom = latestZoom
                                                 val newZoom = (prevZoom * z).coerceIn(1f, 4f)
                                                 if (latestFollowZoomMode != FollowZoomMode.OFF) {
                                                     zoom = newZoom
@@ -621,16 +695,18 @@ fun RemoteDesktopScreen(
                                                         panY = py
                                                     }
                                                 } else {
-                                                    val (nextPanX, nextPanY) = if (abs(newZoom - prevZoom) > 0.001f) {
-                                                        val cx = vp.boxW / 2f
-                                                        val cy = vp.boxH / 2f
-                                                        val ratio = newZoom / prevZoom
-                                                        val rawX = (centroid.x - cx) * (1f - ratio) + panX * ratio + pan.x
-                                                        val rawY = (centroid.y - cy) * (1f - ratio) + panY * ratio + pan.y
-                                                        ScreenMath.clampPan(rawX, rawY, vp, newZoom)
-                                                    } else {
-                                                        ScreenMath.clampPan(panX + pan.x, panY + pan.y, vp, newZoom)
-                                                    }
+                                                    val ratio = newZoom / prevZoom
+                                                    val (nextPanX, nextPanY) = ScreenMath.zoomPanAroundCentroid(
+                                                        panX = latestPanX,
+                                                        panY = latestPanY,
+                                                        centroidX = centroid.x,
+                                                        centroidY = centroid.y,
+                                                        panDeltaX = pan.x,
+                                                        panDeltaY = pan.y,
+                                                        zoomRatio = ratio,
+                                                        zoom = newZoom,
+                                                        vp = vp
+                                                    )
                                                     zoom = newZoom
                                                     panX = nextPanX
                                                     panY = nextPanY
@@ -682,14 +758,14 @@ fun RemoteDesktopScreen(
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         client.sendMouseClick("left", "down")
                                         val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
-                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, zoom
+                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, latestZoom, latestPrecisionMode
                                         )
                                         client.sendMouseMoveFast(sdx, sdy)
                                     } else {
                                         state = ScreenGestureState.SINGLE_MOVE
                                         isDraggingVisual = latestDragLocked
                                         val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
-                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, zoom
+                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, latestZoom, latestPrecisionMode
                                         )
                                         client.sendMouseMoveFast(sdx, sdy)
                                     }
@@ -714,7 +790,7 @@ fun RemoteDesktopScreen(
                                     ScreenGestureState.DOUBLE_TAP_DRAG -> {
                                         if (abs(dx) > 0.1f || abs(dy) > 0.1f) {
                                             val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
-                                                dx, dy, latestDensity, zoom
+                                                dx, dy, latestDensity, latestZoom, latestPrecisionMode
                                             )
                                             pendingRelDx += sdx
                                             pendingRelDy += sdy
@@ -739,17 +815,17 @@ fun RemoteDesktopScreen(
                                                 pendingRelDy = 0f
                                             }
                                         }
-                                        if (zoom > 1.05f && latestFollowZoomMode == FollowZoomMode.OFF) {
+                                        if (latestZoom > 1.05f && latestFollowZoomMode == FollowZoomMode.OFF) {
                                             val (cx, cy) = ScreenMath.normalizedToScreen(
-                                                cursorX, cursorY, vp, zoom, panX, panY
+                                                cursorX, cursorY, vp, latestZoom, latestPanX, latestPanY
                                             )
-                                            var rawPanX = panX
-                                            var rawPanY = panY
+                                            var rawPanX = latestPanX
+                                            var rawPanY = latestPanY
                                             if (cx < edgeMarginPx) rawPanX += (edgeMarginPx - cx) * 0.25f
                                             if (cx > vp.boxW - edgeMarginPx) rawPanX -= (cx - (vp.boxW - edgeMarginPx)) * 0.25f
                                             if (cy < edgeMarginPx) rawPanY += (edgeMarginPx - cy) * 0.25f
                                             if (cy > vp.boxH - edgeMarginPx) rawPanY -= (cy - (vp.boxH - edgeMarginPx)) * 0.25f
-                                            val (clampedX, clampedY) = ScreenMath.clampPan(rawPanX, rawPanY, vp, zoom)
+                                            val (clampedX, clampedY) = ScreenMath.clampPan(rawPanX, rawPanY, vp, latestZoom)
                                             panX = clampedX
                                             panY = clampedY
                                         }
@@ -802,7 +878,9 @@ fun RemoteDesktopScreen(
                     .align(Alignment.TopCenter)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -824,9 +902,9 @@ fun RemoteDesktopScreen(
                             }
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             toastMessage = if (touchMode) {
-                                "Touch: tap and drag directly"
+                                "Touch: tap to click · drag to select"
                             } else {
-                                "Mouse: drag the cursor, tap = click"
+                                "Mouse: move · tap left · hold right · two-finger scroll/pinch"
                             }
                         },
                         shape = RoundedCornerShape(999.dp),
@@ -901,7 +979,8 @@ fun RemoteDesktopScreen(
                         onClick = {
                             val entries = StreamPreset.entries
                             streamPreset = entries[(streamPreset.ordinal + 1) % entries.size]
-                            toastMessage = "Stream: ${streamPreset.label}"
+                            autoQuality = false
+                            toastMessage = "Manual stream: ${streamPreset.label}"
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = VeloColors.Surface
@@ -910,7 +989,23 @@ fun RemoteDesktopScreen(
                             text = streamPreset.label,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             style = MaterialTheme.typography.bodySmall,
-                            color = VeloColors.Amber
+                            color = if (autoQuality) VeloColors.Emerald else VeloColors.Amber
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            autoQuality = !autoQuality
+                            toastMessage = if (autoQuality) "Automatic stream quality on" else "Manual stream quality"
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (autoQuality) VeloColors.Emerald.copy(alpha = 0.18f) else VeloColors.Surface,
+                        border = if (autoQuality) BorderStroke(1.dp, VeloColors.Emerald.copy(alpha = 0.6f)) else null
+                    ) {
+                        Text(
+                            text = "Auto",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (autoQuality) VeloColors.Emerald else VeloColors.TextSecondary
                         )
                     }
                     Surface(
@@ -951,6 +1046,26 @@ fun RemoteDesktopScreen(
                             modifier = Modifier.size(17.dp)
                         )
                     }
+                    Surface(
+                        onClick = {
+                            precisionMode = !precisionMode
+                            toastMessage = if (precisionMode) {
+                                "Precision mouse on — slower, finer movement"
+                            } else {
+                                "Precision mouse off"
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (precisionMode) VeloColors.CyanMuted else VeloColors.Surface,
+                        border = if (precisionMode) BorderStroke(1.dp, VeloColors.Cyan) else null
+                    ) {
+                        Text(
+                            text = if (precisionMode) "Precise" else "Normal",
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (precisionMode) VeloColors.Cyan else VeloColors.TextSecondary
+                        )
+                    }
                     IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Rounded.Tune, contentDescription = "Settings", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
                     }
@@ -965,7 +1080,11 @@ fun RemoteDesktopScreen(
                     Text(
                         text = "${pingMs}ms",
                         style = MaterialTheme.typography.bodySmall,
-                        color = VeloColors.Emerald,
+                        color = when {
+                            pingMs >= 250 -> VeloColors.Crimson
+                            pingMs >= 120 -> VeloColors.Amber
+                            else -> VeloColors.Emerald
+                        },
                         modifier = Modifier.padding(horizontal = 3.dp)
                     )
                     IconButton(onClick = { showHud = false }, modifier = Modifier.size(34.dp)) {
@@ -1000,7 +1119,8 @@ fun RemoteDesktopScreen(
                     .align(Alignment.TopCenter)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1033,6 +1153,31 @@ fun RemoteDesktopScreen(
                     IconButton(onClick = { client.sendSystemAction("lock_pc") }, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Lock, contentDescription = "Lock PC", tint = VeloColors.Crimson, modifier = Modifier.size(18.dp))
                     }
+                    IconButton(
+                        onClick = {
+                            val text = clipboard.getText()?.text
+                            when {
+                                text.isNullOrEmpty() -> toastMessage = "Phone clipboard is empty"
+                                text.length > 16_384 -> toastMessage = "Clipboard text exceeds 16 KB"
+                                else -> {
+                                    client.sendClipboardText(text)
+                                    toastMessage = "Phone clipboard sent to PC"
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Send phone clipboard to PC", tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            client.requestClipboardText()
+                            toastMessage = "Requesting PC clipboard…"
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = "Copy PC clipboard to phone", tint = VeloColors.Amber, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -1046,13 +1191,26 @@ fun RemoteDesktopScreen(
                 modifier = Modifier
                     .safeDrawingPadding()
                     .padding(12.dp)
-                    .align(Alignment.BottomEnd)
+                    .align(if (controlsOnLeft) Alignment.BottomStart else Alignment.BottomEnd)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = {
+                            controlsOnLeft = !controlsOnLeft
+                            toastMessage = if (controlsOnLeft) "Mouse controls moved left" else "Mouse controls moved right"
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.SwapHoriz,
+                            contentDescription = if (controlsOnLeft) "Move mouse controls right" else "Move mouse controls left",
+                            tint = VeloColors.Cyan
+                        )
+                    }
                     HoldMouseButton(label = "Left", client = client)
                     Surface(
                         onClick = {
@@ -1065,7 +1223,7 @@ fun RemoteDesktopScreen(
                         shape = RoundedCornerShape(999.dp),
                         color = if (dragLocked) VeloColors.AmberMuted else VeloColors.Surface,
                         border = BorderStroke(1.dp, if (dragLocked) VeloColors.Amber else VeloColors.Border),
-                        modifier = Modifier.height(36.dp)
+                        modifier = Modifier.height(44.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp),
@@ -1093,7 +1251,7 @@ fun RemoteDesktopScreen(
                         shape = RoundedCornerShape(999.dp),
                         color = VeloColors.Surface,
                         border = BorderStroke(1.dp, VeloColors.Border),
-                        modifier = Modifier.height(36.dp)
+                        modifier = Modifier.height(44.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -1134,16 +1292,15 @@ fun RemoteDesktopScreen(
             }
         }
 
-        if (showKeyboard) {
-            PcKeyboardBar(
-                client = client,
-                onClose = { showKeyboard = false },
-                modifier = Modifier
-                    .safeDrawingPadding()
-                    .imePadding()
-                    .align(Alignment.BottomCenter)
-            )
-        }
+        PcKeyboardBar(
+            client = client,
+            visible = showKeyboard,
+            onClose = { showKeyboard = false },
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .align(Alignment.BottomCenter)
+        )
     }
 
     if (showSettings) {
@@ -1170,7 +1327,7 @@ private fun HoldMouseButton(
         color = if (pressed) VeloColors.CyanMuted else VeloColors.Surface,
         border = BorderStroke(1.dp, if (pressed) VeloColors.Cyan else VeloColors.Border),
         modifier = Modifier
-            .height(36.dp)
+            .height(44.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     while (true) {

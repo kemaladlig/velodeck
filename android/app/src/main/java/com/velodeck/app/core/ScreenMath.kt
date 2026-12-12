@@ -84,6 +84,25 @@ object ScreenMath {
         return panX.coerceIn(-maxPanX, maxPanX) to panY.coerceIn(-maxPanY, maxPanY)
     }
 
+    fun zoomPanAroundCentroid(
+        panX: Float,
+        panY: Float,
+        centroidX: Float,
+        centroidY: Float,
+        panDeltaX: Float,
+        panDeltaY: Float,
+        zoomRatio: Float,
+        zoom: Float,
+        vp: ViewportMetrics
+    ): Pair<Float, Float> {
+        val ratio = zoomRatio.coerceAtLeast(0.01f)
+        val cx = vp.boxW / 2f
+        val cy = vp.boxH / 2f
+        val nextX = (centroidX - cx) * (1f - ratio) + panX * ratio + panDeltaX
+        val nextY = (centroidY - cy) * (1f - ratio) + panY * ratio + panDeltaY
+        return clampPan(nextX, nextY, vp, zoom)
+    }
+
     fun panToCenterCursor(
         nx: Float,
         ny: Float,
@@ -102,9 +121,12 @@ object ScreenMath {
         dxPx: Float,
         dyPx: Float,
         density: Float,
-        zoom: Float
+        zoom: Float,
+        precisionMode: Boolean = false
     ): Pair<Float, Float> {
-        val factor = (2.2f / density.coerceIn(0.75f, 5f)) / sqrt(zoom.coerceIn(1f, 4f))
+        val precisionScale = if (precisionMode) 0.45f else 1f
+        val factor = (2.2f / density.coerceIn(0.75f, 5f)) /
+            sqrt(zoom.coerceIn(1f, 4f)) * precisionScale
         return (dxPx * factor) to (dyPx * factor)
     }
 

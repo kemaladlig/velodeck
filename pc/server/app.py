@@ -1226,6 +1226,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 rt.active_control_ws = None
                 rt.cancel_phone_fs_pending("Phone connection lost.")
                 rt.gamepad.reset_neutral()
+                rt.input.release_held_mouse_buttons()
                 rt.input.release_all_modifiers()
                 rt.input.release_held_keys()
                 await asyncio.to_thread(rt.camera.stop)

@@ -53,6 +53,10 @@
     btnDismissUpdate: document.getElementById("btn-dismiss-update"),
     connPill: document.getElementById("conn-pill"),
     connText: document.getElementById("conn-text"),
+    connectionGrid: document.getElementById("connection-grid"),
+    pairingOptions: document.getElementById("pairing-options"),
+    pairingTitle: document.getElementById("pairing-title"),
+    adbOptions: document.getElementById("adb-options"),
     pingPill: document.getElementById("ping-pill"),
     pingText: document.getElementById("ping-text"),
     qrImg: document.getElementById("qr-img"),
@@ -625,6 +629,16 @@
 
     const wasPhoneConnected = phoneConnected;
     phoneConnected = Boolean(data.connected);
+    if (phoneConnected !== wasPhoneConnected) {
+      els.connectionGrid.dataset.state = phoneConnected ? "connected" : "idle";
+      if (!phoneConnected || !els.pairingOptions.contains(document.activeElement)) {
+        els.pairingOptions.open = !phoneConnected;
+      }
+      if (!phoneConnected || !els.adbOptions.contains(document.activeElement)) {
+        els.adbOptions.open = !phoneConnected;
+      }
+      els.pairingTitle.textContent = phoneConnected ? "Pair another device" : "Pair over Wi-Fi";
+    }
     if (!phoneConnected) {
       phoneFsLoadedForConn = false;
       els.phoneFsBadge.textContent = "No Connection";

@@ -3,7 +3,7 @@ package com.velodeck.app.features
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -63,7 +63,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -79,11 +78,8 @@ import com.velodeck.app.core.ConnectionStatus
 import com.velodeck.app.core.DeckMode
 import com.velodeck.app.core.PhoneFileProvider
 import com.velodeck.app.ui.components.VeloActionToast
-import com.velodeck.app.ui.components.VeloBackdrop
 import com.velodeck.app.ui.components.VeloBrandBadge
 import com.velodeck.app.ui.components.VeloGlassCard
-import com.velodeck.app.ui.components.VeloSectionLabel
-import com.velodeck.app.ui.components.VeloStatusPill
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.delay
 
@@ -100,7 +96,6 @@ private data class HomeModule(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
-    val accent: Color,
     val group: String
 )
 
@@ -150,242 +145,266 @@ fun HomeScreen(
         }
     }
 
-    VeloBackdrop(accent = VeloColors.Cyan) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
-                    .verticalScroll(homeScroll)
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VeloColors.Canvas)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                .verticalScroll(homeScroll)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        VeloBrandBadge(size = 40.dp)
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = "VeloDeck",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = connected?.pcName ?: "PC Connected",
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        VeloStatusPill(
-                            text = "${connected?.transport?.uppercase() ?: "LAN"} • $pingMs ms",
-                            dotColor = VeloColors.Emerald,
-                            pulsing = true
+                    VeloBrandBadge(size = 36.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "VeloDeck",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
                         )
-                        Surface(
-                            onClick = { showHomeCustomization = true },
-                            shape = RoundedCornerShape(12.dp),
-                            color = VeloColors.Elevated,
-                            border = BorderStroke(1.dp, VeloColors.BorderStrong),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Customize Home",
-                                    tint = VeloColors.TextPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = { showDisconnectConfirm = true },
-                            shape = RoundedCornerShape(12.dp),
-                            color = VeloColors.CrimsonMuted,
-                            border = BorderStroke(1.dp, VeloColors.Crimson.copy(alpha = 0.45f)),
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PowerSettingsNew,
-                                    contentDescription = "Disconnect",
-                                    tint = VeloColors.Crimson,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "PC control center",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-
-                if (phoneFsPermRequested && !PhoneFileProvider.hasStoragePermission(context)) {
-                    StorageAccessBanner(
-                        onlyWhenMissing = true,
-                        onGranted = { client.clearPhoneFsPermissionRequest() }
-                    )
-                }
-
-                val resume = resumeMode
-                if (resume != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
-                        onClick = { onOpenMode(resume) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = VeloColors.CyanMuted,
-                        border = BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
+                        onClick = { showHomeCustomization = true },
+                        shape = RoundedCornerShape(11.dp),
+                        color = VeloColors.Surface,
+                        border = BorderStroke(1.dp, VeloColors.Border),
+                        modifier = Modifier.size(44.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = VeloColors.Cyan,
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "Customize Home",
+                                tint = VeloColors.TextSecondary,
                                 modifier = Modifier.size(20.dp)
                             )
-                            Text(
-                                text = "Resume",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = VeloColors.Cyan
-                            )
-                            Text(
-                                text = homeModeLabel(resume),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VeloColors.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                        }
+                    }
+                    Surface(
+                        onClick = { showDisconnectConfirm = true },
+                        shape = RoundedCornerShape(11.dp),
+                        color = VeloColors.Surface,
+                        border = BorderStroke(1.dp, VeloColors.Border),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = VeloColors.Cyan,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = "Disconnect",
+                                tint = VeloColors.TextSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
-                        }
-                    }
-                }
-
-                if (favoriteModules.isNotEmpty()) {
-                    VeloSectionLabel("Quick Access")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        favoriteModules.forEach { module ->
-                            ModuleCard(
-                                title = module.title,
-                                subtitle = module.subtitle,
-                                icon = module.icon,
-                                accent = module.accent,
-                                modifier = Modifier
-                                    .width(156.dp)
-                                    .height(118.dp),
-                                onClick = { onOpenMode(module.mode) }
-                            )
-                        }
-                    }
-                }
-
-                listOf("Games & Driving", "PC & Media Control", "Tools & System").forEach { group ->
-                    val groupModules = visibleModules.filter {
-                        it.group == group && it.mode.wireName !in dashboardSettings.favoriteModes
-                    }
-                    if (groupModules.isNotEmpty()) {
-                        VeloSectionLabel(group)
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            groupModules.chunked(2).forEach { rowModules ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    rowModules.forEach { module ->
-                                        ModuleCard(
-                                            title = module.title,
-                                            subtitle = module.subtitle,
-                                            icon = module.icon,
-                                            accent = module.accent,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(118.dp),
-                                            onClick = { onOpenMode(module.mode) }
-                                        )
-                                    }
-                                    if (rowModules.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                VeloSectionLabel("Quick PC Control")
-
-                VeloGlassCard(cornerRadius = 18.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QuickDockButton("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, VeloColors.Cyan, Modifier.weight(1f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            client.sendKeyCombo("vol_down")
-                            toastMsg = "Volume down"
-                        }
-                        QuickDockButton("Mute", Icons.AutoMirrored.Rounded.VolumeOff, VeloColors.Amber, Modifier.weight(1f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            client.sendKeyCombo("vol_mute")
-                            toastMsg = "Mute toggled"
-                        }
-                        QuickDockButton("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, VeloColors.Cyan, Modifier.weight(1f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            client.sendKeyCombo("vol_up")
-                            toastMsg = "Volume up"
-                        }
-                        QuickDockButton("Play", Icons.Rounded.PlayArrow, VeloColors.Emerald, Modifier.weight(1f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            client.sendKeyCombo("media_play")
-                            toastMsg = "Play/pause media"
-                        }
-                        QuickDockButton("Lock", Icons.Rounded.Lock, VeloColors.Crimson, Modifier.weight(1f)) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            client.sendSystemAction("lock_pc")
-                            toastMsg = "Locking PC"
                         }
                     }
                 }
             }
 
-            VeloActionToast(
-                message = toastMsg,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                    .padding(bottom = 14.dp)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = VeloColors.Surface,
+                border = BorderStroke(1.dp, VeloColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(VeloColors.Emerald, CircleShape)
+                            )
+                            Text(
+                                text = "CONNECTED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = VeloColors.Emerald
+                            )
+                        }
+                        Text(
+                            text = connected?.pcName ?: "PC Connected",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${connected?.transport?.uppercase() ?: "LAN"}  ·  $pingMs ms latency",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Monitor,
+                        contentDescription = null,
+                        tint = VeloColors.Cyan,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            if (phoneFsPermRequested && !PhoneFileProvider.hasStoragePermission(context)) {
+                StorageAccessBanner(
+                    onlyWhenMissing = true,
+                    onGranted = { client.clearPhoneFsPermissionRequest() }
+                )
+            }
+
+            val resume = resumeMode
+            if (resume != null) {
+                Surface(
+                    onClick = { onOpenMode(resume) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = VeloColors.Surface,
+                    border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = VeloColors.Cyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Continue",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VeloColors.TextPrimary
+                        )
+                        Text(
+                            text = homeModeLabel(resume),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = VeloColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (favoriteModules.isNotEmpty()) {
+                Text(
+                    text = "Pinned shortcuts",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                HomeModuleGrid(
+                    modules = favoriteModules,
+                    onOpenMode = onOpenMode
+                )
+            }
+
+            listOf("Games & Driving", "PC & Media Control", "Tools & System").forEach { group ->
+                val groupModules = visibleModules.filter {
+                    it.group == group && it.mode.wireName !in dashboardSettings.favoriteModes
+                }
+                if (groupModules.isNotEmpty()) {
+                    Text(
+                        text = group,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    HomeModuleGrid(
+                        modules = groupModules,
+                        onOpenMode = onOpenMode
+                    )
+                }
+            }
+
+            Text(
+                text = "Quick PC controls",
+                style = MaterialTheme.typography.titleMedium
             )
+
+            VeloGlassCard(cornerRadius = 16.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    QuickDockButton("Vol -", Icons.AutoMirrored.Rounded.VolumeDown, Modifier.weight(1f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendKeyCombo("vol_down")
+                        toastMsg = "Volume down"
+                    }
+                    QuickDockButton("Mute", Icons.AutoMirrored.Rounded.VolumeOff, Modifier.weight(1f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendKeyCombo("vol_mute")
+                        toastMsg = "Mute toggled"
+                    }
+                    QuickDockButton("Vol +", Icons.AutoMirrored.Rounded.VolumeUp, Modifier.weight(1f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendKeyCombo("vol_up")
+                        toastMsg = "Volume up"
+                    }
+                    QuickDockButton("Play", Icons.Rounded.PlayArrow, Modifier.weight(1f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        client.sendKeyCombo("media_play")
+                        toastMsg = "Play/pause media"
+                    }
+                    QuickDockButton("Lock", Icons.Rounded.Lock, Modifier.weight(1f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        client.sendSystemAction("lock_pc")
+                        toastMsg = "Locking PC"
+                    }
+                }
+            }
         }
+
+        VeloActionToast(
+            message = toastMsg,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(bottom = 14.dp)
+        )
     }
 
     if (showHomeCustomization) {
@@ -430,85 +449,103 @@ fun HomeScreen(
     }
 }
 
+@Composable
+private fun HomeModuleGrid(
+    modules: List<HomeModule>,
+    onOpenMode: (DeckMode) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        modules.chunked(2).forEach { rowModules ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowModules.forEach { module ->
+                    ModuleCard(
+                        module = module,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(126.dp),
+                        onClick = { onOpenMode(module.mode) }
+                    )
+                }
+                if (rowModules.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
 private fun homeModuleCatalog() = listOf(
     HomeModule(
         DeckMode.SCREEN,
         "Remote Screen",
-        "See the PC screen • Touch & mouse control",
+        "View and control your PC",
         Icons.Rounded.Monitor,
-        VeloColors.Cyan,
         "PC & Media Control"
     ),
     HomeModule(
         DeckMode.RACE,
         "Wheel",
-        "Gyro + Pedals",
+        "Steering and pedals",
         Icons.Rounded.DirectionsCar,
-        VeloColors.Cyan,
         "Games & Driving"
     ),
     HomeModule(
         DeckMode.GAMEPAD,
         "Xbox Gamepad",
-        "Xbox 360 Layout",
+        "Virtual Xbox controller",
         Icons.Rounded.SportsEsports,
-        VeloColors.Emerald,
         "Games & Driving"
     ),
     HomeModule(
         DeckMode.CUSTOM_PAD,
         "Custom Controller",
-        "Your own buttons, sliders & pedals",
+        "Build your own controller",
         Icons.Rounded.Tune,
-        VeloColors.Violet,
         "Games & Driving"
     ),
     HomeModule(
         DeckMode.MIXER,
         "Volume Mixer",
-        "Per-app audio",
+        "Control app volumes",
         Icons.Rounded.GraphicEq,
-        VeloColors.Violet,
         "PC & Media Control"
     ),
     HomeModule(
         DeckMode.TOUCHPAD,
         "Touchpad",
-        "Mouse & Gestures",
+        "Mouse and gestures",
         Icons.Rounded.TouchApp,
-        VeloColors.Amber,
         "PC & Media Control"
     ),
     HomeModule(
         DeckMode.MACROS,
         "Macro Deck",
-        "18 Quick Shortcuts",
+        "Common PC shortcuts",
         Icons.Rounded.Bolt,
-        VeloColors.Cyan,
         "PC & Media Control"
     ),
     HomeModule(
         DeckMode.CAMERA,
         "Virtual Camera",
-        "1080p 60 FPS",
+        "Use your phone as a webcam",
         Icons.Rounded.Videocam,
-        VeloColors.Crimson,
         "PC & Media Control"
     ),
     HomeModule(
         DeckMode.FILES,
         "Files",
-        "Unlimited Transfer",
+        "Transfer files",
         Icons.Rounded.FolderOpen,
-        VeloColors.Cobalt,
         "Tools & System"
     ),
     HomeModule(
         DeckMode.MONITOR,
         "System Monitor",
-        "CPU • RAM • GPU",
+        "CPU, memory and GPU",
         Icons.Rounded.MonitorHeart,
-        VeloColors.Emerald,
         "Tools & System"
     )
 )
@@ -721,52 +758,59 @@ private fun HomeLayoutDialog(
 
 @Composable
 private fun ModuleCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    accent: Color,
+    module: HomeModule,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     VeloGlassCard(
         onClick = onClick,
-        accent = accent,
-        cornerRadius = 20.dp,
+        cornerRadius = 16.dp,
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(13.dp),
-                color = accent.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.36f)),
-                modifier = Modifier.size(44.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(24.dp)
-                    )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = VeloColors.Elevated,
+                    border = BorderStroke(1.dp, VeloColors.Border),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = module.icon,
+                            contentDescription = null,
+                            tint = VeloColors.Cyan,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
+                Spacer(Modifier.weight(1f))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = VeloColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    text = module.title,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = subtitle,
+                    text = module.subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -792,7 +836,6 @@ private fun homeModeLabel(mode: DeckMode): String = when (mode) {
 private fun QuickDockButton(
     label: String,
     icon: ImageVector,
-    accent: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -808,7 +851,7 @@ private fun QuickDockButton(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
         ) {
-            Icon(icon, contentDescription = label, tint = accent, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = label, tint = VeloColors.Cyan, modifier = Modifier.size(18.dp))
             Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }

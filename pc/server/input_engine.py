@@ -326,6 +326,7 @@ class InputEngine:
         self._last_action = ""
         self._last_error = 0
         self._held_modifiers: set[int] = set()
+        self._held_mouse_buttons: set[str] = set()
         # Held key specs from custom-controller keyboard buttons ("shift+w" ->
         # (VK_SHIFT, VK_W) in press order) so press/release stay paired.
         self._held_combos: dict[str, tuple[int, ...]] = {}
@@ -341,6 +342,7 @@ class InputEngine:
         self._worker.start()
 
     def close(self) -> None:
+        self.release_held_mouse_buttons()
         self.release_all_modifiers()
         self.release_held_keys()
         with self._lock:
@@ -513,6 +515,10 @@ class InputEngine:
                 self._pending_x = 0.0
                 self._pending_y = 0.0
                 self._send([move_item, btn_item], f"mouse_abs_{action}")
+                if action == "down":
+                    self._held_mouse_buttons.add("left")
+                else:
+                    self._held_mouse_buttons.discard("left")
             return
 
         if action in ("click", "right_click"):
@@ -567,6 +573,24 @@ class InputEngine:
             items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0)))
         with self._lock:
             self._send(items, f"mouse_{button}_{action}")
+            if action == "down":
+                self._held_mouse_buttons.add(button)
+            elif action == "up":
+                self._held_mouse_buttons.discard(button)
+
+    def release_held_mouse_buttons(self) -> None:
+        flags_map = {
+            "left": MOUSEEVENTF_LEFTUP,
+            "right": MOUSEEVENTF_RIGHTUP,
+            "middle": MOUSEEVENTF_MIDDLEUP,
+        }
+        with self._lock:
+            items = [
+                INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, flags_map[button], 0, 0))
+                for button in self._held_mouse_buttons
+            ]
+            self._held_mouse_buttons.clear()
+            self._send(items, "mouse:release_all")
 
     def scroll_mouse(
         self,

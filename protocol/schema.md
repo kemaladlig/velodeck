@@ -139,6 +139,7 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Mouse Move: `{"type":"mouse_move","dx":4.5,"dy":-2.0}`
 - Mouse Absolute Touch: `{"type":"mouse_abs","nx":0.5,"ny":0.5,"action":"move"|"down"|"up"|"click"|"right_click","monitor":1}`
 - Mouse Click: `{"type":"mouse_click","button":"left"|"right"|"middle","action":"click"|"down"|"up"}`
+- On control disconnect, the PC releases mouse buttons held by that remote session, as well as held keyboard keys and gamepad state.
 - Mouse Scroll: `{"type":"mouse_scroll","dx":0.0,"dy":-1.5}`
 - Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false}`
 - Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up"|"analog_down"|"stepped_3"|"digital","pedal_steps":[25,50,100],"layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`

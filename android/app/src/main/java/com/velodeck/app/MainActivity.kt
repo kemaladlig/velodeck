@@ -11,10 +11,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -37,6 +39,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -98,6 +103,7 @@ fun VeloDeckApp() {
     val client = remember { ConnectionClient(context.applicationContext) }
     val status by client.status.collectAsStateWithLifecycle()
     val navController = rememberNavController()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val currentBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = currentBackStackEntry?.destination?.route
 
@@ -105,18 +111,27 @@ fun VeloDeckApp() {
         onDispose { client.disconnect() }
     }
 
-    DisposableEffect(currentRoute, activity) {
-        if (activity != null) {
-            val (orientation, immersive, keepOn) = when (currentRoute) {
-                "connect" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, false)
-                "race", "gamepad", "custom_pad" -> Triple(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, true, true)
-                "camera" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, true, true)
-                "screen" -> Triple(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, true, true)
-                else -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, true)
-            }
-            applyScreenMode(activity, orientation, immersive, keepOn)
+    DisposableEffect(currentRoute, activity, lifecycleOwner) {
+        val (orientation, immersive, keepOn) = when (currentRoute) {
+            "connect" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, false)
+            "race", "gamepad", "custom_pad" -> Triple(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, true, true)
+            "camera" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, true, true)
+            "screen" -> Triple(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, true, true)
+            else -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, true)
         }
-        onDispose {}
+        val applyMode: () -> Unit = {
+            if (activity != null) {
+                applyScreenMode(activity, orientation, immersive, keepOn)
+            }
+        }
+        applyMode()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                applyMode()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun returnHome() {
@@ -154,10 +169,14 @@ fun VeloDeckApp() {
             navController = navController,
             startDestination = "connect",
             modifier = Modifier.fillMaxSize(),
-            enterTransition = { fadeIn(tween(150)) },
-            exitTransition = { fadeOut(tween(120)) },
-            popEnterTransition = { fadeIn(tween(150)) },
-            popExitTransition = { fadeOut(tween(120)) }
+            enterTransition = {
+                fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 32 }
+            },
+            exitTransition = { fadeOut(tween(140)) },
+            popEnterTransition = {
+                fadeIn(tween(180)) + slideInVertically(tween(180)) { -it / 32 }
+            },
+            popExitTransition = { fadeOut(tween(140)) }
         ) {
         composable("connect") {
             ConnectScreen(client = client, status = status)
@@ -262,11 +281,31 @@ fun VeloDeckApp() {
                         strokeWidth = 2.dp,
                         color = VeloColors.Amber
                     )
-                    Text(
-                        text = "Reconnecting (${reconnecting.attempt}/5)...",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = VeloColors.Amber
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Connection lost · reconnecting (${reconnecting.attempt}/5)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VeloColors.Amber
+                        )
+                        Text(
+                            text = "Mouse, keys and gamepad reset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = VeloColors.TextSecondary
+                        )
+                    }
+                    Surface(
+                        onClick = { client.cancelConnect() },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.Surface,
+                        border = BorderStroke(1.dp, VeloColors.BorderStrong)
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
                 }
             }
         }
@@ -300,4 +339,5 @@ private fun applyScreenMode(
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(WindowInsetsCompat.Type.systemBars())
     }
+    activity.window.decorView.requestApplyInsets()
 }
