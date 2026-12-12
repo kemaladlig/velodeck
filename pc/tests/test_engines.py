@@ -529,6 +529,73 @@ def test_pack_screen_frame_header() -> None:
     assert framed[6:] == b"\xff\xd8\xff"
 
 
+def test_pack_cursor_packet_layout() -> None:
+    from server.screen_engine import CURSOR_PACKET_STRUCT, pack_cursor_packet
+
+    pkt = pack_cursor_packet(0.25, -1.0, True)
+    assert len(pkt) == 7
+    magic, ux, uy, flags = CURSOR_PACKET_STRUCT.unpack(pkt)
+    assert magic == b"VC"
+    assert abs(ux / 65535.0 - 0.25) < 1e-4
+    assert uy == 0
+    assert flags == 1
+    assert CURSOR_PACKET_STRUCT.unpack(pack_cursor_packet(0.5, 0.5, False))[3] == 0
+
+
+def test_ws_screen_streams_cursor_packets(monkeypatch) -> None:
+    rt = VeloDeckRuntime(SessionState(pin="223344", token="tok-cur"))
+    rt.input.get_cursor_state = lambda _rect: (0.25, 0.75, True)  # type: ignore[method-assign]
+    monkeypatch.setattr(rt.screen, "get_monitor_rect", lambda _m=1: (0, 0, 1920, 1080))
+    client = TestClient(create_app(rt))
+    with client.websocket_connect("/ws/screen?token=tok-cur") as ws:
+        for _ in range(20):
+            data = ws.receive_bytes()
+            if data[:2] == b"VC":
+                _, ux, uy, flags = struct.unpack("<2sHHB", data)
+                assert abs(ux / 65535.0 - 0.25) < 1e-3
+                assert abs(uy / 65535.0 - 0.75) < 1e-3
+                assert flags == 1
+                break
+        else:
+            raise AssertionError("no VC cursor packet received")
+
+
+def test_extract_platform_tools_only_takes_platform_tools(tmp_path) -> None:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("platform-tools/adb.exe", "MZ")
+        zf.writestr("platform-tools/AdbWinApi.dll", "MZ")
+        zf.writestr("other/readme.txt", "x")
+    ok, _ = adb_bridge.extract_platform_tools(buf.getvalue(), tmp_path)
+    assert ok
+    assert (tmp_path / "platform-tools" / "adb.exe").is_file()
+    assert not (tmp_path / "other").exists()
+
+    evil = io.BytesIO()
+    with zipfile.ZipFile(evil, "w") as zf:
+        zf.writestr("platform-tools/../../evil.exe", "MZ")
+    ok, msg = adb_bridge.extract_platform_tools(evil.getvalue(), tmp_path / "e")
+    assert not ok and "Unsafe" in msg
+
+    no_adb = io.BytesIO()
+    with zipfile.ZipFile(no_adb, "w") as zf:
+        zf.writestr("platform-tools/fastboot.exe", "MZ")
+    ok, _ = adb_bridge.extract_platform_tools(no_adb.getvalue(), tmp_path / "n")
+    assert not ok
+
+
+def test_find_adb_prefers_bundled_tools(monkeypatch, tmp_path) -> None:
+    adb = tmp_path / "platform-tools" / "adb.exe"
+    adb.parent.mkdir(parents=True)
+    adb.write_bytes(b"MZ")
+    monkeypatch.setattr(adb_bridge.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(adb_bridge, "bundled_tools_dir", lambda: tmp_path)
+    assert adb_bridge.find_adb_executable() == str(adb)
+
+
 def test_ws_input_settings_and_key_action(monkeypatch) -> None:
     rt = VeloDeckRuntime(SessionState(pin="223344", token="tok-k"))
     rt.gamepad = _StubGamepadEngine()

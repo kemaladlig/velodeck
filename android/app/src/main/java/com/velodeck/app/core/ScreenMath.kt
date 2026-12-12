@@ -1,5 +1,7 @@
 package com.velodeck.app.core
 
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -104,5 +106,23 @@ object ScreenMath {
     ): Pair<Float, Float> {
         val factor = (2.2f / density.coerceIn(0.75f, 5f)) / sqrt(zoom.coerceIn(1f, 4f))
         return (dxPx * factor) to (dyPx * factor)
+    }
+
+    /**
+     * Frame-rate independent easing of the drawn cursor toward the latest PC-reported position.
+     * Hides Wi-Fi jitter between ~120 Hz cursor packets; large jumps (monitor switch, teleport)
+     * snap instantly instead of gliding across the screen.
+     */
+    fun smoothCursor(
+        current: Float,
+        target: Float,
+        dtSec: Float,
+        tauSec: Float = 0.014f,
+        snapDistance: Float = 0.2f
+    ): Float {
+        if (abs(target - current) >= snapDistance) return target
+        val alpha = 1f - exp(-dtSec.coerceIn(0f, 0.1f) / tauSec.coerceAtLeast(1e-4f))
+        val next = current + (target - current) * alpha
+        return if (abs(target - next) < 1e-4f) target else next
     }
 }

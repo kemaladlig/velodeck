@@ -48,7 +48,9 @@ from .protocol import (
     parse_gamepad_json,
     parse_race_json,
 )
-from .screen_engine import ScreenEngine
+from .screen_engine import ScreenEngine, pack_cursor_packet
+
+CURSOR_STREAM_INTERVAL_S = 1.0 / 120.0
 from .system_monitor import get_system_snapshot
 from .telemetry_engine import TelemetryEngine
 from .updater import apply_pc_update, check_latest_release
@@ -583,6 +585,12 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         _require_local(request)
         serial = body.serial if body else None
         ok, msg = await asyncio.to_thread(adb_bridge.connect_usb_reverse, rt.state.port, serial)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
+
+    @app.post("/api/adb/install-tools")
+    async def api_adb_install_tools(request: Request) -> JSONResponse:
+        _require_local(request)
+        ok, msg = await asyncio.to_thread(adb_bridge.install_platform_tools)
         return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
 
     @app.post("/api/adb/install-apk")
@@ -1324,17 +1332,49 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             except Exception:
                 pass
 
+        send_lock = asyncio.Lock()
+
+        async def _cursor_stream() -> None:
+            # The cursor is streamed on its own ~120 Hz cadence, decoupled from JPEG FPS and
+            # encode latency, so the phone overlay tracks the real pointer smoothly.
+            last_packet = b""
+            rect: tuple[int, int, int, int] | None = None
+            rect_monitor = -1
+            rect_at = 0.0
+            try:
+                while not stop_event.is_set():
+                    now = time.monotonic()
+                    if rect is None or rect_monitor != cfg["monitor"] or now - rect_at >= 1.0:
+                        rect_monitor = cfg["monitor"]
+                        rect = await asyncio.to_thread(rt.screen.get_monitor_rect, rect_monitor)
+                        rect_at = now
+                    nx, ny, visible = rt.input.get_cursor_state(rect)
+                    packet = pack_cursor_packet(nx, ny, visible)
+                    if packet != last_packet:
+                        last_packet = packet
+                        async with send_lock:
+                            await websocket.send_bytes(packet)
+                    await asyncio.sleep(CURSOR_STREAM_INTERVAL_S)
+            except Exception:
+                stop_event.set()
+
         cap_thread = threading.Thread(target=_capture_worker, name="VeloDeckScreen", daemon=True)
         cap_thread.start()
+        cursor_task = asyncio.create_task(_cursor_stream())
         try:
             while not stop_event.is_set():
-                jpeg = await frame_queue.get()
-                await websocket.send_bytes(jpeg)
+                try:
+                    jpeg = await asyncio.wait_for(frame_queue.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+                async with send_lock:
+                    await websocket.send_bytes(jpeg)
         except (WebSocketDisconnect, Exception):
             pass
         finally:
             stop_event.set()
             recv_task.cancel()
+            cursor_task.cancel()
             cap_thread.join(timeout=1.5)
             if rt.active_screen_ws is websocket:
                 rt.active_screen_ws = None

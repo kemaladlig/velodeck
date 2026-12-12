@@ -12,6 +12,26 @@ import java.nio.ByteOrder
 class ProtocolTest {
 
     @Test
+    fun parseCursorPacketReadsPositionAndVisibility() {
+        val buf = ByteBuffer.allocate(7).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put('V'.code.toByte())
+        buf.put('C'.code.toByte())
+        buf.putShort(16384.toShort())
+        buf.putShort(65535.toShort())
+        buf.put(0x01.toByte())
+        val parsed = Protocol.parseCursorPacket(buf.array())
+        assertNotNull(parsed)
+        assertEquals(16384 / 65535f, parsed!!.x, 1e-4f)
+        assertEquals(1f, parsed.y, 1e-4f)
+        assertEquals(true, parsed.visible)
+
+        val hidden = buf.array().copyOf().also { it[6] = 0 }
+        assertEquals(false, Protocol.parseCursorPacket(hidden)!!.visible)
+        assertNull(Protocol.parseCursorPacket(byteArrayOf('V'.code.toByte(), 'S'.code.toByte(), 0, 0, 0, 0, 0)))
+        assertNull(Protocol.parseCursorPacket(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())))
+    }
+
+    @Test
     fun packRaceProducesExpected9Bytes() {
         val bytes = Protocol.packRace(
             steer = 1f,

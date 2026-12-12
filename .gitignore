@@ -2,6 +2,7 @@
 pc/.venv/
 pc/.pytest_cache/
 pc/velodeck.log
+pc/tools/
 **/__pycache__/
 *.py[cod]
 *.upd

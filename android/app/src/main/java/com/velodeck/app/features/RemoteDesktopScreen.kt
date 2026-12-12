@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -85,6 +86,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.CursorPacket
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.ScreenMath
 import com.velodeck.app.core.ViewportMetrics
@@ -93,9 +95,12 @@ import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
+
+private const val LOCAL_CURSOR_HOLD_MS = 160L
 
 private enum class ScreenGestureState {
     MAYBE_SINGLE,
@@ -213,6 +218,10 @@ fun RemoteDesktopScreen(
     var cursorX by remember { mutableFloatStateOf(0.5f) }
     var cursorY by remember { mutableFloatStateOf(0.5f) }
     var lastLocalCursorMoveMs by remember { mutableLongStateOf(0L) }
+    // Latest PC-reported cursor from the ~120 Hz `VC` stream; null until the server sends one
+    // (older servers only embed the cursor in each JPEG header).
+    val cursorTarget = remember { MutableStateFlow<CursorPacket?>(null) }
+    var cursorVisible by remember { mutableStateOf(true) }
 
     var ripplePos by remember { mutableStateOf<Offset?>(null) }
     var rippleColor by remember { mutableStateOf(VeloColors.Cyan) }
@@ -240,7 +249,12 @@ fun RemoteDesktopScreen(
             quality = initPreset.quality,
             monitor = activeMonitor
         ) { bytes ->
-            frameChannel.trySend(bytes)
+            val cursor = Protocol.parseCursorPacket(bytes)
+            if (cursor != null) {
+                cursorTarget.value = cursor
+            } else {
+                frameChannel.trySend(bytes)
+            }
         }
         onDispose {
             if (dragLocked) {
@@ -268,7 +282,9 @@ fun RemoteDesktopScreen(
             val frame = Protocol.parseScreenFrame(raw)
             val now = System.currentTimeMillis()
             val sinceLocal = now - lastLocalCursorMoveMs
-            if (sinceLocal > 140L) {
+            if (cursorTarget.value != null) {
+                // Dedicated cursor stream drives the overlay; frame headers are only a fallback.
+            } else if (sinceLocal > 140L) {
                 cursorX = frame.cursorX
                 cursorY = frame.cursorY
             } else if (abs(frame.cursorX - cursorX) > 0.16f || abs(frame.cursorY - cursorY) > 0.16f) {
@@ -303,6 +319,27 @@ fun RemoteDesktopScreen(
                 pool[slot] = decoded
                 slot = 1 - slot
                 activeBitmap = decoded
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                val target = cursorTarget.value
+                val dt = if (lastNanos == 0L) 0f else (frameNanos - lastNanos) / 1_000_000_000f
+                lastNanos = frameNanos
+                if (target != null) {
+                    cursorVisible = target.visible
+                    // Absolute touch input is already exact locally; let the PC catch up first.
+                    if (System.currentTimeMillis() - lastLocalCursorMoveMs > LOCAL_CURSOR_HOLD_MS) {
+                        val nx = ScreenMath.smoothCursor(cursorX, target.x, dt)
+                        val ny = ScreenMath.smoothCursor(cursorY, target.y, dt)
+                        if (nx != cursorX) cursorX = nx
+                        if (ny != cursorY) cursorY = ny
+                    }
+                }
             }
         }
     }
@@ -406,6 +443,7 @@ fun RemoteDesktopScreen(
                                                 )
                                                 cursorX = nx
                                                 cursorY = ny
+                                                lastLocalCursorMoveMs = System.currentTimeMillis()
                                                 client.sendMouseAbs(nx, ny, "right_click", latestMonitor)
                                                 ripplePos = startPos
                                             } else {
@@ -445,6 +483,7 @@ fun RemoteDesktopScreen(
                                             )
                                             cursorX = nx
                                             cursorY = ny
+                                            lastLocalCursorMoveMs = System.currentTimeMillis()
                                             client.sendMouseAbs(nx, ny, "up", latestMonitor)
                                         } else {
                                             client.sendMouseClick("left", "up")
@@ -459,6 +498,7 @@ fun RemoteDesktopScreen(
                                             )
                                             cursorX = nx
                                             cursorY = ny
+                                            lastLocalCursorMoveMs = System.currentTimeMillis()
                                             client.sendMouseAbs(nx, ny, "click", latestMonitor)
                                             ripplePos = startPos
                                             rippleColor = VeloColors.Cyan
@@ -491,6 +531,7 @@ fun RemoteDesktopScreen(
                                             )
                                             cursorX = nx
                                             cursorY = ny
+                                            lastLocalCursorMoveMs = System.currentTimeMillis()
                                             client.sendMouseAbs(nx, ny, "right_click", latestMonitor)
                                             ripplePos = multiStartCentroid
                                         } else {
@@ -632,6 +673,7 @@ fun RemoteDesktopScreen(
                                         )
                                         cursorX = nx
                                         cursorY = ny
+                                        lastLocalCursorMoveMs = System.currentTimeMillis()
                                         client.sendMouseAbs(nx, ny, "move", latestMonitor)
                                     } else if (isDoubleTapCandidate && !latestDragLocked) {
                                         state = ScreenGestureState.DOUBLE_TAP_DRAG
@@ -661,6 +703,7 @@ fun RemoteDesktopScreen(
                                         )
                                         cursorX = nx
                                         cursorY = ny
+                                        lastLocalCursorMoveMs = System.currentTimeMillis()
                                         val nowMs = System.currentTimeMillis()
                                         if (nowMs - lastAbsSendMs >= 16L) {
                                             lastAbsSendMs = nowMs
@@ -676,15 +719,19 @@ fun RemoteDesktopScreen(
                                             pendingRelDx += sdx
                                             pendingRelDy += sdy
 
-                                            val mon = latestMonitors.firstOrNull { it.index == latestMonitor }
-                                            val monW = (mon?.width ?: 1920).toFloat().coerceAtLeast(1f)
-                                            val monH = (mon?.height ?: 1080).toFloat().coerceAtLeast(1f)
-                                            val sens = latestSens.coerceIn(0.4f, 3.0f)
-                                            cursorX = (cursorX + (sdx * sens) / monW).coerceIn(0f, 1f)
-                                            cursorY = (cursorY + (sdy * sens) / monH).coerceIn(0f, 1f)
-                                            lastLocalCursorMoveMs = System.currentTimeMillis()
+                                            // Without the cursor stream, predict locally (approximate:
+                                            // Windows pointer speed/acceleration is not modelled).
+                                            if (cursorTarget.value == null) {
+                                                val mon = latestMonitors.firstOrNull { it.index == latestMonitor }
+                                                val monW = (mon?.width ?: 1920).toFloat().coerceAtLeast(1f)
+                                                val monH = (mon?.height ?: 1080).toFloat().coerceAtLeast(1f)
+                                                val sens = latestSens.coerceIn(0.4f, 3.0f)
+                                                cursorX = (cursorX + (sdx * sens) / monW).coerceIn(0f, 1f)
+                                                cursorY = (cursorY + (sdy * sens) / monH).coerceIn(0f, 1f)
+                                                lastLocalCursorMoveMs = System.currentTimeMillis()
+                                            }
 
-                                            val nowMs = lastLocalCursorMoveMs
+                                            val nowMs = System.currentTimeMillis()
                                             if (nowMs - lastRelSendMs >= 8L) {
                                                 lastRelSendMs = nowMs
                                                 client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
@@ -735,6 +782,7 @@ fun RemoteDesktopScreen(
                     renderPanX = renderPanX,
                     renderPanY = renderPanY,
                     showHalo = isDraggingVisual || dragLocked,
+                    cursorVisible = cursorVisible || isDraggingVisual,
                     ripplePos = ripplePos,
                     rippleColor = rippleColor,
                     rippleAlpha = rippleAlpha
@@ -1165,6 +1213,7 @@ private fun CursorOverlayCanvas(
     renderPanX: Float,
     renderPanY: Float,
     showHalo: Boolean,
+    cursorVisible: Boolean,
     ripplePos: Offset?,
     rippleColor: Color,
     rippleAlpha: Float
@@ -1179,27 +1228,29 @@ private fun CursorOverlayCanvas(
             renderPanY
         )
         val cPos = Offset(cx, cy)
-        if (showHalo) {
-            drawCircle(
-                color = VeloColors.Amber.copy(alpha = 0.35f),
-                radius = 16.dp.toPx(),
-                center = cPos,
-                style = Stroke(width = 2.dp.toPx())
-            )
+        if (cursorVisible) {
+            if (showHalo) {
+                drawCircle(
+                    color = VeloColors.Amber.copy(alpha = 0.35f),
+                    radius = 16.dp.toPx(),
+                    center = cPos,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+            val s = 18.dp.toPx()
+            val arrow = Path().apply {
+                moveTo(cPos.x, cPos.y)
+                lineTo(cPos.x, cPos.y + s)
+                lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
+                lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
+                lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
+                lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
+                lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
+                close()
+            }
+            drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
+            drawPath(arrow, color = Color.White)
         }
-        val s = 18.dp.toPx()
-        val arrow = Path().apply {
-            moveTo(cPos.x, cPos.y)
-            lineTo(cPos.x, cPos.y + s)
-            lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
-            lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
-            lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
-            lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
-            lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
-            close()
-        }
-        drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
-        drawPath(arrow, color = Color.White)
 
         if (ripplePos != null && rippleAlpha > 0f) {
             drawCircle(

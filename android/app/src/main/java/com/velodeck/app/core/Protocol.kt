@@ -22,6 +22,12 @@ data class ScreenFrame(
     val jpegLength: Int
 )
 
+data class CursorPacket(
+    val x: Float,
+    val y: Float,
+    val visible: Boolean
+)
+
 data class MonitorInfo(
     val index: Int,
     val width: Int,
@@ -229,5 +235,15 @@ object Protocol {
             return ScreenFrame(cx, cy, 6, bytes.size - 6)
         }
         return ScreenFrame(0.5f, 0.5f, 0, bytes.size)
+    }
+
+    /** Parses the 7-byte `VC` cursor packet streamed between screen frames; null for anything else. */
+    fun parseCursorPacket(bytes: ByteArray): CursorPacket? {
+        if (bytes.size != 7 || bytes[0] != 'V'.code.toByte() || bytes[1] != 'C'.code.toByte()) return null
+        val buf = ByteBuffer.wrap(bytes, 2, 5).order(ByteOrder.LITTLE_ENDIAN)
+        val cx = (buf.short.toInt() and 0xFFFF) / 65535f
+        val cy = (buf.short.toInt() and 0xFFFF) / 65535f
+        val flags = buf.get().toInt() and 0xFF
+        return CursorPacket(cx, cy, (flags and 0x01) != 0)
     }
 }

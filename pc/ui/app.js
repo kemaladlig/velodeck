@@ -66,6 +66,7 @@
     adbDeviceList: document.getElementById("adb-device-list"),
     adbFeedback: document.getElementById("adb-feedback"),
     btnAdbApk: document.getElementById("btn-adb-apk"),
+    btnAdbTools: document.getElementById("btn-adb-tools"),
     pairedDeviceList: document.getElementById("paired-device-list"),
     btnRevokeAll: document.getElementById("btn-revoke-all"),
     toggleAutostart: document.getElementById("toggle-autostart"),
@@ -884,10 +885,11 @@
       const res = await fetch("/api/adb/devices");
       const data = await res.json();
       els.btnAdbApk.hidden = !data.apk_ready;
+      els.btnAdbTools.hidden = Boolean(data.adb_available);
       if (!data.adb_available) {
         const msg = document.createElement("span");
         msg.className = "muted";
-        msg.textContent = "ADB not found.";
+        msg.textContent = "ADB not found. Click Install ADB.";
         els.adbDeviceList.replaceChildren(msg);
         return;
       }
@@ -1002,6 +1004,17 @@
     const res = await postJson("/api/adb/connect");
     els.adbFeedback.textContent = res.message || "";
     els.adbFeedback.classList.toggle("err", !res.ok);
+    refreshAdbDevices();
+  });
+
+  els.btnAdbTools.addEventListener("click", async () => {
+    els.btnAdbTools.disabled = true;
+    els.adbFeedback.textContent = "Downloading Google platform-tools...";
+    els.adbFeedback.classList.remove("err");
+    const res = await postJson("/api/adb/install-tools");
+    els.adbFeedback.textContent = res.message || "";
+    els.adbFeedback.classList.toggle("err", !res.ok);
+    els.btnAdbTools.disabled = false;
     refreshAdbDevices();
   });
 

@@ -26,6 +26,7 @@ Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and
 - `GET /api/adb/devices` — Lists connected ADB devices (`serial`, `state`, `model`).
 - `POST /api/adb/connect` — Runs `adb reverse tcp:8765 tcp:8765` on selected/first authorized device.
 - `POST /api/adb/install-apk` — Installs built `app-debug.apk` to connected Android device via ADB.
+- `POST /api/adb/install-tools` — Downloads Google's official `platform-tools-latest-windows.zip` (HTTPS, `dl.google.com` only, size-capped) into `pc/tools/platform-tools` when no `adb.exe` is found.
 - `GET /api/camera/preview.jpg` — Latest decoded virtual camera frame (JPEG) for optional PC UI preview.
 - `POST /api/gamepad/reset` — Forces virtual Xbox 360 / vJoy steering inputs back to neutral.
 - `POST /api/gamepad/disconnect` — Unplugs the virtual controller (ViGEm pad or vJoy wheel) and drops incoming phone input until reconnected; reports `gamepad.suspended: true`.
@@ -170,3 +171,4 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Requires valid `token` query parameter matching `/ws/control` session token (otherwise closes with `4401`).
 - Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1}`.
 - Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor (still backwards-compatible with plain `0xFF 0xD8` JPEG).
+- Between frames the server also sends a 7-byte cursor packet `b"VC" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535) + uint8(flags)` at up to ~120 Hz, only when the value changes. `flags` bit 0 = cursor visible (shown by Windows and inside the selected monitor). Clients route `VC` packets outside the latest-frame-wins frame queue and render the overlay from them; the `VS` header is a fallback for clients/servers without `VC`.

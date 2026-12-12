@@ -8,6 +8,18 @@ import org.junit.Test
 class ScreenMathTest {
 
     @Test
+    fun smoothCursorEasesSmallMovesAndSnapsLargeJumps() {
+        val eased = ScreenMath.smoothCursor(current = 0.5f, target = 0.55f, dtSec = 0.008f)
+        assertTrue(eased > 0.5f && eased < 0.55f)
+        // Frame-rate independence: two 8 ms steps equal one 16 ms step.
+        val twoSteps = ScreenMath.smoothCursor(eased, 0.55f, 0.008f)
+        val oneStep = ScreenMath.smoothCursor(0.5f, 0.55f, 0.016f)
+        assertEquals(oneStep, twoSteps, 1e-4f)
+        assertEquals(0.9f, ScreenMath.smoothCursor(0.1f, 0.9f, 0.008f), 0f)
+        assertEquals(0.5f, ScreenMath.smoothCursor(0.5f, 0.55f, 0f), 0f)
+    }
+
+    @Test
     fun computeViewportLetterboxes16By9InsidePortraitBox() {
         val vp = ScreenMath.computeViewport(boxW = 1080f, boxH = 2400f, imgW = 1920, imgH = 1080)
         assertEquals(1080f, vp.fitW, 1e-3f)

@@ -14,6 +14,15 @@ from PIL import Image
 from .protocol import clamp_float
 
 SCREEN_HEADER_STRUCT = struct.Struct("<2sHH")
+CURSOR_PACKET_STRUCT = struct.Struct("<2sHHB")
+CURSOR_FLAG_VISIBLE = 0x01
+
+
+def pack_cursor_packet(cx: float, cy: float, visible: bool) -> bytes:
+    """7-byte `VC` packet streamed between frames so the phone cursor is not tied to the video FPS."""
+    ux = int(round(clamp_float(cx, 0.0, 1.0) * 65535.0))
+    uy = int(round(clamp_float(cy, 0.0, 1.0) * 65535.0))
+    return CURSOR_PACKET_STRUCT.pack(b"VC", ux, uy, CURSOR_FLAG_VISIBLE if visible else 0)
 
 
 def pack_screen_frame(jpeg_bytes: bytes, cx: float, cy: float) -> bytes:
@@ -197,6 +206,8 @@ class ScreenEngine:
             mon = monitors[idx]
             mon_rect = (int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
             raw = sct.grab(mon)
+            # Sample right after the grab so the header matches the pixels, not the encode end.
+            cx, cy = cursor_pos_fn(mon_rect) if cursor_pos_fn else (0.5, 0.5)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             if img.width > target_w or img.height > target_h:
                 scale = min(target_w / img.width, target_h / img.height)
@@ -211,7 +222,6 @@ class ScreenEngine:
                 self._stats.height = img.height
                 self._stats.monitor = idx
                 self._stats.error = ""
-            cx, cy = cursor_pos_fn(mon_rect) if cursor_pos_fn else (0.5, 0.5)
             return pack_screen_frame(buf.getvalue(), cx, cy)
         except Exception as exc:
             with self._lock:

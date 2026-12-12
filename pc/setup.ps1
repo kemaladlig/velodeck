@@ -285,6 +285,43 @@ if ($vigemInstalled) {
     }
 }
 
+$adbProbe = "from server.adb_bridge import find_adb_executable as f; import sys; sys.exit(0 if f() else 1)"
+$adbFound = $false
+if (Test-Path -LiteralPath $venvPy) {
+    Push-Location $pcDir
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $venvPy -c $adbProbe *> $null
+    $adbFound = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $prevPref
+    Pop-Location
+}
+if ($adbFound) {
+    Write-Ok "ADB (USB kablo koprusu) hazir."
+} elseif ($SkipDrivers) {
+    Write-Warn "ADB kontrolu atlandi (-SkipDrivers)."
+} elseif ($DryRun) {
+    Write-Warn "ADB bulunamadi (gercek kurulumda Google platform-tools indirme secenegi sunulur)."
+} else {
+    $wantAdb = Read-YesNo -Prompt "USB kablo baglantisi icin Google ADB (platform-tools, ~7 MB) indirilsin mi? [E/h]" -DefaultYes $true
+    if ($wantAdb) {
+        Push-Location $pcDir
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        & $venvPy -c "from server.adb_bridge import install_platform_tools as i; import sys; ok, m = i(); print(m); sys.exit(0 if ok else 1)"
+        $adbExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevPref
+        Pop-Location
+        if ($adbExit -eq 0) {
+            Write-Ok "ADB kuruldu (pc\tools\platform-tools)."
+        } else {
+            Write-Warn "ADB indirilemedi; VeloDeck panelindeki 'Install ADB' butonuyla tekrar deneyebilirsiniz."
+        }
+    } else {
+        Write-Info "ADB atlandi (Wi-Fi baglantisi yine de calisir)."
+    }
+}
+
 $vjoyDll = Join-Path $env:ProgramFiles "vJoy\x64\vJoyInterface.dll"
 if (Test-Path -LiteralPath $vjoyDll) {
     $vjoyDev = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -eq "vJoy Device" -or $_.Service -eq "vjoy" } | Select-Object -First 1

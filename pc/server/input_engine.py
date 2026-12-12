@@ -35,6 +35,8 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+CURSOR_SHOWING = 0x00000001
+
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
@@ -267,6 +269,18 @@ if IS_WINDOWS:
     _GetCursorPos = _user32.GetCursorPos
     _GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
     _GetCursorPos.restype = wintypes.BOOL
+
+    class CURSORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("hCursor", wintypes.HANDLE),
+            ("ptScreenPos", wintypes.POINT),
+        ]
+
+    _GetCursorInfo = _user32.GetCursorInfo
+    _GetCursorInfo.argtypes = (ctypes.POINTER(CURSORINFO),)
+    _GetCursorInfo.restype = wintypes.BOOL
     try:
         _winmm = ctypes.WinDLL("winmm")
         _timeBeginPeriod = _winmm.timeBeginPeriod
@@ -427,6 +441,29 @@ class InputEngine:
             nx = (pt.x - vx) / max(1, vw - 1)
             ny = (pt.y - vy) / max(1, vh - 1)
         return clamp_float(nx, 0.0, 1.0), clamp_float(ny, 0.0, 1.0)
+
+    def get_cursor_state(
+        self,
+        monitor_rect: tuple[int, int, int, int] | None = None,
+    ) -> tuple[float, float, bool]:
+        """Normalized cursor position plus visibility (hidden by app/game or on another monitor)."""
+        if not IS_WINDOWS:
+            return 0.5, 0.5, True
+        info = CURSORINFO()
+        info.cbSize = ctypes.sizeof(CURSORINFO)
+        if not _GetCursorInfo(ctypes.byref(info)):
+            nx, ny = self.get_cursor_normalized(monitor_rect)
+            return nx, ny, True
+        px, py = info.ptScreenPos.x, info.ptScreenPos.y
+        showing = bool(info.flags & CURSOR_SHOWING)
+        if monitor_rect is None:
+            nx, ny = self.get_cursor_normalized(None)
+            return nx, ny, showing
+        mx, my, mw, mh = monitor_rect
+        inside = mx <= px < mx + mw and my <= py < my + mh
+        nx = clamp_float((px - mx) / max(1, mw - 1), 0.0, 1.0)
+        ny = clamp_float((py - my) / max(1, mh - 1), 0.0, 1.0)
+        return nx, ny, showing and inside
 
     def move_mouse_abs(
         self,
