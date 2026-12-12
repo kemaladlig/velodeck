@@ -8,10 +8,12 @@ from dataclasses import dataclass
 PKT_RACE = 0x01
 PKT_GAMEPAD = 0x02
 PKT_MOUSE_MOVE = 0x03
+PKT_UDP_PING = 0x04
 
 RACE_STRUCT = struct.Struct("<BhHHH")
 GAMEPAD_STRUCT = struct.Struct("<BhhhhHHH")
 MOUSE_MOVE_STRUCT = struct.Struct("<Bhh")
+UDP_PING_STRUCT = struct.Struct("<BI")
 
 VALID_MODES = frozenset({"home", "race", "gamepad", "custom_pad", "touchpad", "camera", "screen", "files", "macros", "monitor", "mixer"})
 
@@ -86,6 +88,16 @@ def decode_mouse_move_packet(data: bytes) -> tuple[float, float]:
     if pkt_type != PKT_MOUSE_MOVE:
         raise ValueError(f"Invalid mouse packet tag: {pkt_type:#x}")
     return clamp_float(dx_x10 / 10.0, -250.0, 250.0), clamp_float(dy_x10 / 10.0, -250.0, 250.0)
+
+
+def decode_udp_ping_packet(data: bytes) -> int:
+    """Decode a 5-byte binary UDP ping probe (<BI) returning its uint32 nonce."""
+    if len(data) != UDP_PING_STRUCT.size:
+        raise ValueError(f"Expected {UDP_PING_STRUCT.size} bytes for udp ping packet, got {len(data)}")
+    pkt_type, nonce = UDP_PING_STRUCT.unpack(data)
+    if pkt_type != PKT_UDP_PING:
+        raise ValueError(f"Invalid udp ping packet tag: {pkt_type:#x}")
+    return int(nonce)
 
 
 def parse_race_json(msg: dict[str, object]) -> RaceInput:

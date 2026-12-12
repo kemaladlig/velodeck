@@ -117,6 +117,10 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Bytes 1..2 (`int16`): `dx * 10` clamped to `[-32767, 32767]`
 - Bytes 3..4 (`int16`): `dy * 10` clamped to `[-32767, 32767]`
 
+#### `0x04` — UDP Fast-Path Probe Packet (5 bytes: `<BI`)
+- Byte 0 (`uint8`): `0x04`
+- Bytes 1..4 (`uint32`): client `nonce` echoed back verbatim (with the 4-byte `udp_key` prefix) so the client can verify UDP reachability before routing binary mouse/controller packets over UDP.
+
 ### Xbox 360 Button Bitmask (`uint16`, matches XInput bit positions)
 - `0x0001` DPAD_UP
 - `0x0002` DPAD_DOWN
@@ -141,7 +145,8 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Mouse Click: `{"type":"mouse_click","button":"left"|"right"|"middle","action":"click"|"down"|"up"}`
 - On control disconnect, the PC releases mouse buttons held by that remote session, as well as held keyboard keys and gamepad state.
 - Mouse Scroll: `{"type":"mouse_scroll","dx":0.0,"dy":-1.5}`
-- Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false}`
+- Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false,"precision":false}`
+- Input UIPI Notice (Server -> Client): `{"type":"input_notice","code":"uipi_blocked","blocked":true|false}` — emitted when an elevated Windows foreground window blocks non-elevated `SendInput` during `screen` or `touchpad` mode.
 - Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up"|"analog_down"|"stepped_3"|"digital","pedal_steps":[25,50,100],"layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
 - Custom Race Presets Sync (bidirectional Client <-> Server): `{"type":"custom_race_presets","mode":"replace"|"merge","presets":[{"id":"user_a1b2c3d4","name":"Forza GT3",...}]}`
 - Keyboard Unicode Text: `{"type":"key_text","text":"merhaba"}`
@@ -170,6 +175,6 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 ## 5. Remote Desktop Screen Stream WebSocket (`/ws/screen?token=<session_token>`)
 
 - Requires valid `token` query parameter matching `/ws/control` session token (otherwise closes with `4401`).
-- Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1}`.
-- Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor (still backwards-compatible with plain `0xFF 0xD8` JPEG).
+- Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1}`, as well as 1-byte binary `0x06` (`ACK`) or `{"type":"ack"}` messages for credit-based flow control (up to 2 frames in flight to eliminate TCP bufferbloat).
+- Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor (still backwards-compatible with plain `0xFF 0xD8` JPEG). Unchanged desktop frames are skipped between 0.75s keyframes while `VC` cursor packets continue uninterrupted.
 - Between frames the server also sends a 7-byte cursor packet `b"VC" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535) + uint8(flags)` at up to ~120 Hz, only when the value changes. `flags` bit 0 = cursor visible (shown by Windows and inside the selected monitor). Clients route `VC` packets outside the latest-frame-wins frame queue and render the overlay from them; the `VS` header is a fallback for clients/servers without `VC`.

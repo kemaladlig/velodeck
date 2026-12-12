@@ -2041,3 +2041,137 @@ def test_autostart_command_registry_and_endpoints(tmp_path, monkeypatch) -> None
         assert auto_mod.get_autostart_status()["enabled"] is False
     finally:
         rt.shutdown()
+
+
+def test_pointer_curve_precision_bypasses_attenuation() -> None:
+    from server.input_engine import apply_pointer_curve
+
+    # Normal acceleration attenuates slow 0.5px input below 1x
+    nx, _ = apply_pointer_curve(0.5, 0.0, sensitivity=1.0, acceleration=True, precision=False)
+    assert nx < 0.45
+
+    # Precision mode keeps 1:1 linear scaling without slow-speed attenuation
+    px, py = apply_pointer_curve(0.5, -0.25, sensitivity=1.0, acceleration=True, precision=True)
+    assert math.isclose(px, 0.5, rel_tol=1e-5)
+    assert math.isclose(py, -0.25, rel_tol=1e-5)
+
+
+def test_udp_ping_echo_and_ip_binding() -> None:
+    from server.app import _UdpControlProtocol
+    from server.protocol import PKT_UDP_PING
+
+    state = SessionState(pin="111111", token="tok-ping", udp_key=b"\xaa\xbb\xcc\xdd")
+    state.set_connected("Phone", "wifi", client_ip="192.168.1.50")
+    rt = VeloDeckRuntime(state)
+    rt.gamepad = _StubGamepadEngine()
+    sent: list[tuple[bytes, tuple[str, int]]] = []
+
+    class _FakeTransport:
+        def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+            sent.append((data, addr))
+
+    proto = _UdpControlProtocol(rt)
+    proto.connection_made(_FakeTransport())  # type: ignore[arg-type]
+    try:
+        ping_pkt = b"\xaa\xbb\xcc\xdd" + struct.pack("<BI", PKT_UDP_PING, 424242)
+        proto.datagram_received(ping_pkt, ("192.168.1.99", 50000))
+        assert sent == []
+        proto.datagram_received(ping_pkt, ("192.168.1.50", 50000))
+        assert sent == [(ping_pkt, ("192.168.1.50", 50000))]
+    finally:
+        rt.shutdown()
+
+
+def test_screen_session_dirty_frame_skip_and_keyframe(monkeypatch) -> None:
+    from server import screen_engine as se_mod
+
+    class _FakeGrab:
+        def __init__(self, w: int, h: int, fill: int) -> None:
+            self.size = (w, h)
+            self.bgra = bytes([fill]) * (w * h * 4)
+
+    class _FakeSct:
+        def __init__(self) -> None:
+            self.fill = 0
+
+        @property
+        def monitors(self):
+            return [
+                {"left": 0, "top": 0, "width": 640, "height": 360},
+                {"left": 0, "top": 0, "width": 640, "height": 360},
+            ]
+
+        def grab(self, mon):
+            return _FakeGrab(mon["width"], mon["height"], self.fill)
+
+        def close(self) -> None:
+            pass
+
+    fake_sct = _FakeSct()
+    monkeypatch.setattr(se_mod, "_open_mss", lambda: fake_sct)
+    eng = se_mod.ScreenEngine()
+    with eng.open_session() as sess:
+        first = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert first is not None and first[:2] == b"VS"
+        # Identical frame within keyframe window is skipped
+        skipped = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert skipped is None
+        # Pixel change emits immediately
+        fake_sct.fill = 120
+        changed = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert changed is not None
+        # Force keyframe emits even when pixels are identical
+        sess.force_keyframe()
+        forced = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert forced is not None
+
+
+def test_ws_input_settings_precision_and_screen_ack(monkeypatch) -> None:
+    from server import screen_engine as se_mod
+
+    class _FakeGrab:
+        def __init__(self, w: int, h: int) -> None:
+            self.size = (w, h)
+            self.bgra = bytes(w * h * 4)
+
+    class _FakeSct:
+        @property
+        def monitors(self):
+            return [
+                {"left": 0, "top": 0, "width": 640, "height": 360},
+                {"left": 0, "top": 0, "width": 640, "height": 360},
+            ]
+
+        def grab(self, mon):
+            return _FakeGrab(mon["width"], mon["height"])
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(se_mod, "_open_mss", lambda: _FakeSct())
+    rt = VeloDeckRuntime(SessionState(pin="556677", token="tok-ack"))
+    rt.gamepad = _StubGamepadEngine()
+    rt.input.get_cursor_state = lambda _rect: (0.5, 0.5, True)  # type: ignore[method-assign]
+    app = create_app(rt)
+    client = TestClient(app)
+    try:
+        with client.websocket_connect("/ws/control") as ws:
+            ws.send_json({"type": "auth", "pin": "556677", "device": "Phone"})
+            assert ws.receive_json()["type"] == "auth_ok"
+            ws.send_json({"type": "input_settings", "precision": True})
+            ws.send_json({"type": "ping", "ts": 1})
+            assert ws.receive_json()["type"] == "pong"
+            assert rt.state.mouse_precision is True
+
+            with client.websocket_connect("/ws/screen?token=tok-ack") as sws:
+                sws.send_bytes(b"\x06")
+                got_frame = False
+                for _ in range(20):
+                    pkt = sws.receive_bytes()
+                    if pkt[:2] == b"VS":
+                        got_frame = True
+                        sws.send_bytes(b"\x06")
+                        break
+                assert got_frame
+    finally:
+        rt.shutdown()

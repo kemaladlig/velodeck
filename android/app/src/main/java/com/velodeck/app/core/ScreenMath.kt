@@ -131,6 +131,23 @@ object ScreenMath {
     }
 
     /**
+     * Smooth two-finger scroll acceleration normalized by screen density:
+     * gentle small-line precision for slow drags and brisk scrolling on fast swipes.
+     */
+    fun applyScrollCurve(deltaPx: Float, density: Float): Float {
+        if (deltaPx.isNaN()) return 0f
+        val dScale = density.coerceIn(0.75f, 5f)
+        val norm = deltaPx / dScale
+        val mag = abs(norm)
+        val gain = when {
+            mag < 2.5f -> 0.042f
+            mag < 12f -> 0.055f + ((mag - 2.5f) / 9.5f) * 0.035f
+            else -> 0.090f + minOf((mag - 12f) * 0.002f, 0.05f)
+        }
+        return (norm * gain).coerceIn(-6f, 6f)
+    }
+
+    /**
      * Frame-rate independent easing of the drawn cursor toward the latest PC-reported position.
      * Hides Wi-Fi jitter between ~120 Hz cursor packets; large jumps (monitor switch, teleport)
      * snap instantly instead of gliding across the screen.

@@ -11,9 +11,11 @@ from server.protocol import (
     PKT_GAMEPAD,
     PKT_MOUSE_MOVE,
     PKT_RACE,
+    PKT_UDP_PING,
     decode_gamepad_packet,
     decode_mouse_move_packet,
     decode_race_packet,
+    decode_udp_ping_packet,
     parse_gamepad_json,
     parse_race_json,
 )
@@ -79,3 +81,12 @@ def test_decode_mouse_move_packet() -> None:
 
     with pytest.raises(ValueError):
         decode_mouse_move_packet(b"\x03\x00")
+
+
+def test_decode_udp_ping_packet() -> None:
+    raw = struct.pack("<BI", PKT_UDP_PING, 0x1234ABCD)
+    assert decode_udp_ping_packet(raw) == 0x1234ABCD
+    with pytest.raises(ValueError):
+        decode_udp_ping_packet(b"\x04\x00")
+    with pytest.raises(ValueError):
+        decode_udp_ping_packet(struct.pack("<BI", 0x99, 1))

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import io
 import ipaddress
 import json
 import os
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -31,6 +33,7 @@ from .gamepad_engine import VALID_RACE_DRIVERS, GamepadEngine
 from .input_engine import (
     InputEngine,
     get_clipboard_text,
+    is_process_elevated,
     schedule_shutdown_timer,
     set_clipboard_text,
     trigger_system_action,
@@ -40,11 +43,13 @@ from .protocol import (
     PKT_GAMEPAD,
     PKT_MOUSE_MOVE,
     PKT_RACE,
+    PKT_UDP_PING,
     VALID_MODES,
     clamp_float,
     decode_gamepad_packet,
     decode_mouse_move_packet,
     decode_race_packet,
+    decode_udp_ping_packet,
     parse_gamepad_json,
     parse_race_json,
 )
@@ -167,6 +172,7 @@ class VeloDeckRuntime:
         self.active_screen_ws: WebSocket | None = None
         self.dashboard_clients: set[WebSocket] = set()
         self.on_show_window: Callable[[], None] | None = None
+        self.on_request_exit: Callable[[], None] | None = None
         self.phone_fs_futures: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self.phone_pull_transfers: dict[str, dict[str, Any]] = {}
         self.phone_push_transfers: dict[str, dict[str, Any]] = {}
@@ -291,7 +297,10 @@ def handle_udp_datagram(rt: VeloDeckRuntime, data: bytes, source_ip: str = "") -
                 dy,
                 rt.state.mouse_sensitivity,
                 rt.state.mouse_acceleration,
+                rt.state.mouse_precision,
             )
+        elif tag == PKT_UDP_PING:
+            decode_udp_ping_packet(payload)
         else:
             return False
         rt.state.last_packet_ts = time.monotonic()
@@ -303,9 +312,15 @@ def handle_udp_datagram(rt: VeloDeckRuntime, data: bytes, source_ip: str = "") -
 class _UdpControlProtocol(asyncio.DatagramProtocol):
     def __init__(self, runtime: VeloDeckRuntime) -> None:
         self._rt = runtime
+        self._transport: asyncio.DatagramTransport | None = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self._transport = transport  # type: ignore[assignment]
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
-        handle_udp_datagram(self._rt, data, addr[0] if addr else "")
+        ok = handle_udp_datagram(self._rt, data, addr[0] if addr else "")
+        if ok and len(data) == 9 and data[4] == PKT_UDP_PING and self._transport is not None:
+            self._transport.sendto(data, addr)
 
 
 def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
@@ -360,6 +375,31 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         if rt.on_show_window is not None:
             rt.on_show_window()
         return JSONResponse({"ok": True})
+
+    @app.post("/api/admin/relaunch-elevated")
+    async def api_relaunch_elevated(request: Request) -> JSONResponse:
+        _require_local(request)
+        if sys.platform != "win32":
+            return JSONResponse({"ok": False, "message": "Only supported on Windows."}, status_code=400)
+        if is_process_elevated():
+            return JSONResponse({"ok": True, "already_elevated": True, "message": "Already running as Administrator."})
+        pc_dir = Path(__file__).resolve().parents[1]
+        if getattr(sys, "frozen", False):
+            exe = sys.executable
+            params = f"--port {rt.state.port} --wait-port"
+            work_dir = str(Path(exe).resolve().parent)
+        else:
+            pyw = pc_dir / ".venv" / "Scripts" / "pythonw.exe"
+            exe = str(pyw if pyw.is_file() else sys.executable)
+            script = pc_dir / "velodeck.py"
+            params = f'"{script}" --port {rt.state.port} --wait-port'
+            work_dir = str(pc_dir)
+        res = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, work_dir, 1)
+        if int(res) <= 32:
+            return JSONResponse({"ok": False, "message": "Administrator prompt was cancelled or denied."}, status_code=400)
+        if rt.on_request_exit is not None:
+            threading.Timer(0.25, rt.on_request_exit).start()
+        return JSONResponse({"ok": True, "message": "Relaunching VeloDeck as Administrator..."})
 
     @app.get("/api/qr.png")
     async def api_qr(request: Request) -> Response:
@@ -969,8 +1009,33 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             await websocket.send_text(json.dumps(auth_ok_payload))
 
             async def _telemetry_forwarder() -> None:
+                last_uipi: bool | None = None
+                last_uipi_check = 0.0
                 while rt.active_control_ws is websocket:
-                    if rt.state.active_mode in ("race", "custom_pad"):
+                    mode = rt.state.active_mode
+                    if mode in ("screen", "touchpad"):
+                        now = time.monotonic()
+                        if now - last_uipi_check >= 0.45:
+                            last_uipi_check = now
+                            blocked = await asyncio.to_thread(rt.input.check_uipi_blocked)
+                            if blocked != last_uipi:
+                                last_uipi = blocked
+                                await websocket.send_text(
+                                    json.dumps(
+                                        {
+                                            "type": "input_notice",
+                                            "code": "uipi_blocked",
+                                            "blocked": blocked,
+                                        }
+                                    )
+                                )
+                    elif last_uipi:
+                        last_uipi = False
+                        await websocket.send_text(
+                            json.dumps({"type": "input_notice", "code": "uipi_blocked", "blocked": False})
+                        )
+
+                    if mode in ("race", "custom_pad"):
                         latest = rt.telemetry.get_latest()
                         if latest is not None and latest.get("is_race_on"):
                             await websocket.send_text(json.dumps({"type": "telemetry", **latest}))
@@ -1001,6 +1066,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             dy,
                             rt.state.mouse_sensitivity,
                             rt.state.mouse_acceleration,
+                            rt.state.mouse_precision,
                         )
                     rt.state.last_packet_ts = time.monotonic()
                     continue
@@ -1047,6 +1113,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         float(data.get("dy", 0.0)),
                         rt.state.mouse_sensitivity,
                         rt.state.mouse_acceleration,
+                        rt.state.mouse_precision,
                     )
                 elif mtype == "mouse_abs":
                     mon_idx = int(data.get("monitor", 1))
@@ -1090,6 +1157,8 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         rt.state.mouse_acceleration = bool(data["acceleration"])
                     if "natural_scroll" in data:
                         rt.state.natural_scroll = bool(data["natural_scroll"])
+                    if "precision" in data:
+                        rt.state.mouse_precision = bool(data["precision"])
                 elif mtype == "race_settings":
                     rt.state.update_race_settings(data)
                 elif mtype == "custom_race_presets":
@@ -1276,18 +1345,49 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
         cfg = {"width": 1280, "height": 720, "quality": 72, "fps": 30, "monitor": 1}
         stop_event = asyncio.Event()
+        force_keyframe_event = threading.Event()
+        client_supports_ack = False
+        ack_credits = 2
+        credits_event = asyncio.Event()
+        credits_event.set()
 
         async def _recv_config() -> None:
+            nonlocal client_supports_ack, ack_credits
             try:
                 while not stop_event.is_set():
-                    msg = await websocket.receive_text()
-                    data = json.loads(msg)
+                    msg = await websocket.receive()
+                    if msg.get("type") == "websocket.disconnect":
+                        stop_event.set()
+                        break
+                    raw_bytes = msg.get("bytes")
+                    if raw_bytes is not None:
+                        if raw_bytes == b"\x06":
+                            client_supports_ack = True
+                            ack_credits = min(2, ack_credits + 1)
+                            credits_event.set()
+                        continue
+                    raw_text = msg.get("text")
+                    if raw_text is None:
+                        continue
+                    data = json.loads(raw_text)
                     if isinstance(data, dict):
+                        if data.get("type") == "ack" or "ack" in data:
+                            client_supports_ack = True
+                            ack_credits = min(2, ack_credits + 1)
+                            credits_event.set()
+                            continue
+                        changed = False
                         for k in ("width", "height", "quality", "fps", "monitor"):
                             if k in data:
                                 cfg[k] = int(data[k])
+                                changed = True
+                        if changed:
+                            force_keyframe_event.set()
+                            ack_credits = 2
+                            credits_event.set()
             except Exception:
                 stop_event.set()
+                credits_event.set()
 
         recv_task = asyncio.create_task(_recv_config())
         loop = asyncio.get_running_loop()
@@ -1309,24 +1409,28 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             win_frames = 0
             try:
                 rt.screen.set_active(True)
-                with rt.screen.open_session() as sess:
+                with rt.screen.open_session(use_dxcam=True) as sess:
                     while not stop_event.is_set():
                         t0 = time.monotonic()
+                        if force_keyframe_event.is_set():
+                            force_keyframe_event.clear()
+                            sess.force_keyframe()
                         jpeg = sess.capture_framed_jpeg(
                             cfg["width"],
                             cfg["height"],
                             cfg["quality"],
                             cfg["monitor"],
                             rt.input.get_cursor_normalized,
+                            skip_unchanged=True,
                         )
                         if jpeg:
                             loop.call_soon_threadsafe(_offer_frame, jpeg)
                             win_frames += 1
-                            now = time.monotonic()
-                            if now - win_start >= 1.0:
-                                rt.screen.record_fps(win_frames / (now - win_start))
-                                win_frames = 0
-                                win_start = now
+                        now = time.monotonic()
+                        if now - win_start >= 1.0:
+                            rt.screen.record_fps(win_frames / (now - win_start))
+                            win_frames = 0
+                            win_start = now
                         interval = 1.0 / max(5, min(60, cfg["fps"]))
                         sleep_for = max(0.004, interval - (time.monotonic() - t0))
                         time.sleep(sleep_for)
@@ -1351,10 +1455,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         rect_at = now
                     nx, ny, visible = rt.input.get_cursor_state(rect)
                     packet = pack_cursor_packet(nx, ny, visible)
-                    if packet != last_packet:
-                        last_packet = packet
+                    if packet != last_packet and not send_lock.locked():
                         async with send_lock:
-                            await websocket.send_bytes(packet)
+                            await asyncio.wait_for(websocket.send_bytes(packet), timeout=1.0)
+                        last_packet = packet
                     await asyncio.sleep(CURSOR_STREAM_INTERVAL_S)
             except Exception:
                 stop_event.set()
@@ -1368,8 +1472,18 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                     jpeg = await asyncio.wait_for(frame_queue.get(), timeout=0.5)
                 except asyncio.TimeoutError:
                     continue
+                if client_supports_ack and ack_credits <= 0:
+                    try:
+                        await asyncio.wait_for(credits_event.wait(), timeout=0.35)
+                    except asyncio.TimeoutError:
+                        ack_credits = 1
+                        credits_event.set()
                 async with send_lock:
-                    await websocket.send_bytes(jpeg)
+                    await asyncio.wait_for(websocket.send_bytes(jpeg), timeout=2.0)
+                if client_supports_ack:
+                    ack_credits = max(0, ack_credits - 1)
+                    if ack_credits <= 0:
+                        credits_event.clear()
         except (WebSocketDisconnect, Exception):
             pass
         finally:

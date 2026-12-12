@@ -104,6 +104,8 @@
     labelScroll: document.getElementById("label-scroll"),
     inputBadge: document.getElementById("input-badge"),
     inputError: document.getElementById("input-error"),
+    adminRelaunchRow: document.getElementById("admin-relaunch-row"),
+    btnRelaunchAdmin: document.getElementById("btn-relaunch-admin"),
     camBadge: document.getElementById("cam-badge"),
     camRes: document.getElementById("cam-res"),
     camFps: document.getElementById("cam-fps"),
@@ -864,8 +866,12 @@
     els.inputBadge.textContent = inp.last_action
       ? `${inp.last_action} • ${sentCount}`
       : `SendInput • ${sentCount}`;
-    if (Number(inp.last_error || 0) === 5) {
-      els.inputError.textContent = "The foreground window runs as Administrator, so Windows blocked mouse input.";
+    const uipiBlocked = Boolean(inp.uipi_blocked) || Number(inp.last_error || 0) === 5;
+    if (els.adminRelaunchRow) {
+      els.adminRelaunchRow.hidden = Boolean(inp.elevated);
+    }
+    if (uipiBlocked) {
+      els.inputError.textContent = "The foreground window runs as Administrator, so Windows blocked mouse input. Click 'Run as Administrator' below to control elevated apps.";
       els.inputError.classList.add("err");
     } else {
       els.inputError.textContent = "";
@@ -1374,6 +1380,26 @@
   if (els.toggleTelemetry) {
     els.toggleTelemetry.addEventListener("change", () => {
       postJson("/api/telemetry/config", { enabled: Boolean(els.toggleTelemetry.checked), port: 5300 });
+    });
+  }
+
+  if (els.btnRelaunchAdmin) {
+    els.btnRelaunchAdmin.addEventListener("click", async () => {
+      els.btnRelaunchAdmin.disabled = true;
+      try {
+        const res = await postJson("/api/admin/relaunch-elevated", {});
+        if (els.inputError) {
+          els.inputError.textContent = res.message || "";
+          els.inputError.classList.toggle("err", !res.ok);
+        }
+      } catch {
+        if (els.inputError) {
+          els.inputError.textContent = "Could not request Administrator relaunch.";
+          els.inputError.classList.add("err");
+        }
+      } finally {
+        els.btnRelaunchAdmin.disabled = false;
+      }
     });
   }
 

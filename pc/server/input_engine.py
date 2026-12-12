@@ -202,12 +202,13 @@ def apply_pointer_curve(
     dy: float,
     sensitivity: float = 1.1,
     acceleration: bool = True,
+    precision: bool = False,
 ) -> tuple[float, float]:
     """Dual-zone precision curve: sub-1x at slow speed for accuracy, smooth ramp on flicks."""
     raw_x = clamp_float(dx, -250.0, 250.0)
     raw_y = clamp_float(dy, -250.0, 250.0)
     sens = clamp_float(sensitivity, 0.2, 5.0)
-    if not acceleration:
+    if precision or not acceleration:
         return raw_x * sens, raw_y * sens
 
     speed = math.hypot(raw_x, raw_y)
@@ -219,8 +220,19 @@ def apply_pointer_curve(
         gain = 1.45 + min((speed - 10.0) * 0.04, 0.80)  # 1.45..2.25
     return raw_x * sens * gain, raw_y * sens * gain
 
+
 def enable_dpi_awareness() -> None:
     """No-op on non-Windows platforms."""
+
+
+def is_process_elevated() -> bool:
+    """Return True if the current Windows process holds an elevated token."""
+    return False
+
+
+def is_foreground_elevated() -> bool:
+    """Return True if the foreground Windows window belongs to an elevated process."""
+    return False
 
 
 if IS_WINDOWS:
@@ -281,6 +293,47 @@ if IS_WINDOWS:
     _GetCursorInfo = _user32.GetCursorInfo
     _GetCursorInfo.argtypes = (ctypes.POINTER(CURSORINFO),)
     _GetCursorInfo.restype = wintypes.BOOL
+    _GetForegroundWindow = _user32.GetForegroundWindow
+    _GetForegroundWindow.argtypes = ()
+    _GetForegroundWindow.restype = wintypes.HWND
+    _GetWindowThreadProcessId = _user32.GetWindowThreadProcessId
+    _GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    _GetWindowThreadProcessId.restype = wintypes.DWORD
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _GetCurrentProcess = _kernel32.GetCurrentProcess
+    _GetCurrentProcess.argtypes = ()
+    _GetCurrentProcess.restype = wintypes.HANDLE
+    _OpenProcess = _kernel32.OpenProcess
+    _OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _OpenProcess.restype = wintypes.HANDLE
+    _CloseHandle = _kernel32.CloseHandle
+    _CloseHandle.argtypes = (wintypes.HANDLE,)
+    _CloseHandle.restype = wintypes.BOOL
+
+    _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    _OpenProcessToken = _advapi32.OpenProcessToken
+    _OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    _OpenProcessToken.restype = wintypes.BOOL
+    _GetTokenInformation = _advapi32.GetTokenInformation
+    _GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    _GetTokenInformation.restype = wintypes.BOOL
+
+    class _TOKEN_ELEVATION(ctypes.Structure):
+        _fields_ = [("TokenIsElevated", wintypes.DWORD)]
+
+    _TOKEN_QUERY = 0x0008
+    _TOKEN_ELEVATION_CLASS = 20
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _ERROR_ACCESS_DENIED = 5
+    _CACHED_SELF_ELEVATED: bool | None = None
+
     try:
         _winmm = ctypes.WinDLL("winmm")
         _timeBeginPeriod = _winmm.timeBeginPeriod
@@ -311,6 +364,63 @@ def enable_dpi_awareness() -> None:
         pass
 
 
+def _query_handle_elevated(proc_handle: int) -> bool:
+    token = wintypes.HANDLE()
+    if not _OpenProcessToken(proc_handle, _TOKEN_QUERY, ctypes.byref(token)):
+        return False
+    try:
+        elev = _TOKEN_ELEVATION()
+        ret_len = wintypes.DWORD()
+        if _GetTokenInformation(
+            token,
+            _TOKEN_ELEVATION_CLASS,
+            ctypes.byref(elev),
+            ctypes.sizeof(elev),
+            ctypes.byref(ret_len),
+        ):
+            return bool(elev.TokenIsElevated)
+        return False
+    finally:
+        _CloseHandle(token)
+
+
+def is_process_elevated() -> bool:
+    """Return True if the current Windows process holds an elevated token."""
+    global _CACHED_SELF_ELEVATED
+    if not IS_WINDOWS:
+        return False
+    if _CACHED_SELF_ELEVATED is not None:
+        return _CACHED_SELF_ELEVATED
+    try:
+        _CACHED_SELF_ELEVATED = _query_handle_elevated(_GetCurrentProcess())
+    except Exception:
+        _CACHED_SELF_ELEVATED = False
+    return _CACHED_SELF_ELEVATED
+
+
+def is_foreground_elevated() -> bool:
+    """Return True when the active foreground window belongs to a higher-privilege process."""
+    if not IS_WINDOWS or is_process_elevated():
+        return False
+    hwnd = _GetForegroundWindow()
+    if not hwnd:
+        return False
+    pid = wintypes.DWORD(0)
+    _GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value or pid.value == os.getpid():
+        return False
+    ctypes.set_last_error(0)
+    proc = _OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not proc:
+        return ctypes.get_last_error() == _ERROR_ACCESS_DENIED
+    try:
+        return _query_handle_elevated(proc)
+    except Exception:
+        return False
+    finally:
+        _CloseHandle(proc)
+
+
 class InputEngine:
     """Thread-safe Windows input injection with 144Hz interpolated cursor smoothing."""
 
@@ -325,6 +435,7 @@ class InputEngine:
         self._events_sent = 0
         self._last_action = ""
         self._last_error = 0
+        self._uipi_blocked = False
         self._held_modifiers: set[int] = set()
         self._held_mouse_buttons: set[str] = set()
         # Held key specs from custom-controller keyboard buttons ("shift+w" ->
@@ -370,12 +481,16 @@ class InputEngine:
         if action_label:
             self._last_action = action_label
         self._last_error = int(err)
+        if sent == 0 and err == 5:
+            self._uipi_blocked = True
+        elif sent > 0:
+            self._uipi_blocked = False
 
     def _mouse_loop(self) -> None:
         step_dt = 1.0 / 144.0
         while True:
             with self._lock:
-                while self._running and abs(self._pending_x) < 0.05 and abs(self._pending_y) < 0.05:
+                while self._running and abs(self._pending_x) < 0.005 and abs(self._pending_y) < 0.005:
                     self._cond.wait(timeout=0.5)
                 if not self._running:
                     break
@@ -401,12 +516,20 @@ class InputEngine:
                     self._send([inp], "mouse_move")
             time.sleep(step_dt)
 
+    def check_uipi_blocked(self) -> bool:
+        """True if Windows UIPI is blocking input to an elevated foreground window."""
+        if is_process_elevated():
+            return False
+        return bool(getattr(self, "_uipi_blocked", False)) or is_foreground_elevated()
+
     def get_stats(self) -> dict[str, object]:
         with self._lock:
             return {
                 "events_sent": self._events_sent,
                 "last_action": self._last_action,
                 "last_error": self._last_error,
+                "uipi_blocked": bool(getattr(self, "_uipi_blocked", False)),
+                "elevated": is_process_elevated(),
             }
 
     def move_mouse(
@@ -415,8 +538,15 @@ class InputEngine:
         dy: float,
         sensitivity: float = 1.1,
         acceleration: bool = True,
+        precision: bool = False,
     ) -> None:
-        sx, sy = apply_pointer_curve(dx, dy, sensitivity=sensitivity, acceleration=acceleration)
+        sx, sy = apply_pointer_curve(
+            dx,
+            dy,
+            sensitivity=sensitivity,
+            acceleration=acceleration,
+            precision=precision,
+        )
         with self._lock:
             self._pending_x += sx
             self._pending_y += sy

@@ -151,10 +151,24 @@ enum class DeckMode(val wireName: String) {
     MIXER("mixer")
 }
 
+enum class ScreenStreamState {
+    IDLE,
+    CONNECTING,
+    STREAMING,
+    RECONNECTING
+}
+
+enum class ControlTransportPath {
+    WS_TCP,
+    UDP_FAST
+}
+
 object Protocol {
     const val PKT_RACE: Byte = 0x01
     const val PKT_GAMEPAD: Byte = 0x02
     const val PKT_MOUSE_MOVE: Byte = 0x03
+    const val PKT_UDP_PING: Byte = 0x04
+    const val SCREEN_ACK_BYTE: Byte = 0x06
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -224,6 +238,14 @@ object Protocol {
         buf.put(PKT_MOUSE_MOVE)
         buf.putShort(sx.toShort())
         buf.putShort(sy.toShort())
+        return out
+    }
+
+    fun packUdpPing(nonce: Int): ByteArray {
+        val out = ByteArray(5)
+        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(PKT_UDP_PING)
+        buf.putInt(nonce)
         return out
     }
 

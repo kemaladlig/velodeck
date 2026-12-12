@@ -109,7 +109,7 @@ class ConnectionClient(context: Context) {
     private val udpSenderThread = Thread({ udpSenderLoop() }, "VeloDeckUdpSender").apply { isDaemon = true }
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
-    private val mouseBuf = ByteArray(5)
+    private var screenReconnectJob: Job? = null
 
     @Volatile
     private var udpAddress: InetAddress? = null
@@ -119,6 +119,30 @@ class ConnectionClient(context: Context) {
 
     @Volatile
     private var udpKeyBytes: ByteArray? = null
+
+    @Volatile
+    private var udpVerified: Boolean = false
+
+    @Volatile
+    private var screenStreamDesired: Boolean = false
+
+    @Volatile
+    private var screenCfgWidth: Int = 1280
+
+    @Volatile
+    private var screenCfgHeight: Int = 720
+
+    @Volatile
+    private var screenCfgFps: Int = 30
+
+    @Volatile
+    private var screenCfgQuality: Int = 72
+
+    @Volatile
+    private var screenCfgMonitor: Int = 1
+
+    @Volatile
+    private var screenOnFrame: ((ByteArray) -> Unit)? = null
 
     private val _status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected)
     val status: StateFlow<ConnectionStatus> = _status.asStateFlow()
@@ -179,6 +203,18 @@ class ConnectionClient(context: Context) {
 
     private val _volumeShifterEnabled = MutableStateFlow(prefs.getBoolean("race_volume_shifter", false))
     val volumeShifterEnabled: StateFlow<Boolean> = _volumeShifterEnabled.asStateFlow()
+
+    private val _sessionId = MutableStateFlow(0)
+    val sessionId: StateFlow<Int> = _sessionId.asStateFlow()
+
+    private val _controlTransportPath = MutableStateFlow(ControlTransportPath.WS_TCP)
+    val controlTransportPath: StateFlow<ControlTransportPath> = _controlTransportPath.asStateFlow()
+
+    private val _uipiBlocked = MutableStateFlow(false)
+    val uipiBlocked: StateFlow<Boolean> = _uipiBlocked.asStateFlow()
+
+    private val _screenStreamState = MutableStateFlow(ScreenStreamState.IDLE)
+    val screenStreamState: StateFlow<ScreenStreamState> = _screenStreamState.asStateFlow()
 
     init {
         _savedHosts.value = loadSavedHostsInternal()
@@ -799,8 +835,13 @@ class ConnectionClient(context: Context) {
 
                             val uPort = obj.optInt("udp_port", 0)
                             val uKeyHex = obj.optString("udp_key", "")
+                            _uipiBlocked.value = false
+                            _sessionId.value = _sessionId.value + 1
                             if (transport == "wifi" && uPort in 1..65535 && uKeyHex.length == 8) {
                                 setupUdpFastPath(cleanHost, uPort, uKeyHex)
+                            } else {
+                                udpVerified = false
+                                _controlTransportPath.value = ControlTransportPath.WS_TCP
                             }
                             _status.value = ConnectionStatus.Connected(pcName, cleanHost, transport)
                             if (_telemetryHudEnabled.value) {
@@ -936,6 +977,11 @@ class ConnectionClient(context: Context) {
                         "action_feedback" -> {
                             val msg = obj.optString("message", "")
                             if (msg.isNotBlank()) _actionFeedback.tryEmit(msg)
+                        }
+                        "input_notice" -> {
+                            if (obj.optString("code") == "uipi_blocked") {
+                                _uipiBlocked.value = obj.optBoolean("blocked", false)
+                            }
                         }
                         "cursor_pos" -> {
                             _remoteCursor.value = RemoteCursorPosition(
@@ -1086,14 +1132,53 @@ class ConnectionClient(context: Context) {
     private fun setupUdpFastPath(host: String, port: Int, hexKey: String) {
         udpExecutor.execute {
             runCatching {
+                udpVerified = false
+                _controlTransportPath.value = ControlTransportPath.WS_TCP
                 udpSocketRef.getAndSet(null)?.close()
                 val key = ByteArray(4) { i ->
                     hexKey.substring(i * 2, i * 2 + 2).toInt(16).toByte()
                 }
-                udpAddress = InetAddress.getByName(host)
+                val addr = InetAddress.getByName(host)
+                val sock = DatagramSocket()
+                udpAddress = addr
                 udpPort = port
                 udpKeyBytes = key
-                udpSocketRef.set(DatagramSocket())
+                udpSocketRef.set(sock)
+
+                // Verify UDP reachability with a short 3-probe handshake before enabling
+                // the fast path; if blocked by firewall/router, stay safely on TCP.
+                val nonce = (System.nanoTime() and 0x7FFFFFFFL).toInt()
+                val probeBody = Protocol.packUdpPing(nonce)
+                val probePkt = ByteArray(4 + probeBody.size)
+                System.arraycopy(key, 0, probePkt, 0, 4)
+                System.arraycopy(probeBody, 0, probePkt, 4, probeBody.size)
+                val recvBuf = ByteArray(16)
+                sock.soTimeout = 200
+                var verified = false
+                for (attempt in 0 until 3) {
+                    if (udpSocketRef.get() !== sock) break
+                    runCatching {
+                        sock.send(DatagramPacket(probePkt, probePkt.size, addr, port))
+                        val resp = DatagramPacket(recvBuf, recvBuf.size)
+                        sock.receive(resp)
+                        if (resp.length == 9 &&
+                            recvBuf[0] == key[0] && recvBuf[1] == key[1] &&
+                            recvBuf[2] == key[2] && recvBuf[3] == key[3] &&
+                            recvBuf[4] == Protocol.PKT_UDP_PING &&
+                            recvBuf[5] == probeBody[1] && recvBuf[6] == probeBody[2] &&
+                            recvBuf[7] == probeBody[3] && recvBuf[8] == probeBody[4]
+                        ) {
+                            verified = true
+                        }
+                    }
+                    if (verified) break
+                    if (attempt < 2) Thread.sleep(120)
+                }
+                runCatching { sock.soTimeout = 0 }
+                if (udpSocketRef.get() === sock && verified) {
+                    udpVerified = true
+                    _controlTransportPath.value = ControlTransportPath.UDP_FAST
+                }
             }
         }
     }
@@ -1103,7 +1188,7 @@ class ConnectionClient(context: Context) {
         val addr = udpAddress
         val key = udpKeyBytes
         val port = udpPort
-        if (sock != null && addr != null && key != null && port > 0 && currentTransport == "wifi") {
+        if (udpVerified && sock != null && addr != null && key != null && port > 0 && currentTransport == "wifi") {
             val packetBytes = ByteArray(4 + length)
             System.arraycopy(key, 0, packetBytes, 0, 4)
             System.arraycopy(bytes, 0, packetBytes, 4, length)
@@ -1141,14 +1226,24 @@ class ConnectionClient(context: Context) {
                 pkt = udpPendingPacket!!
                 udpPendingPacket = null
             }
-            val sock = udpSocketRef.get() ?: continue
-            val addr = udpAddress ?: continue
+            val sock = udpSocketRef.get()
+            val addr = udpAddress
             val port = udpPort
-            if (port <= 0) continue
+            if (sock == null || addr == null || port <= 0) {
+                if (pkt.size > 4) {
+                    controlWs.get()?.send(pkt.toByteString(4, pkt.size - 4))
+                }
+                continue
+            }
             try {
                 sock.send(DatagramPacket(pkt, pkt.size, addr, port))
             } catch (_: Exception) {
-                // Socket closed mid-send (reconnect/disconnect): packet is stale anyway.
+                // UDP send failed (network switch/firewall): immediately fall back to TCP.
+                udpVerified = false
+                _controlTransportPath.value = ControlTransportPath.WS_TCP
+                if (pkt.size > 4) {
+                    controlWs.get()?.send(pkt.toByteString(4, pkt.size - 4))
+                }
             }
         }
     }
@@ -1177,8 +1272,8 @@ class ConnectionClient(context: Context) {
     }
 
     fun sendMouseMoveFast(dx: Float, dy: Float) {
-        Protocol.packMouseMove(dx, dy, mouseBuf)
-        sendBinaryControl(mouseBuf, 5)
+        val buf = Protocol.packMouseMove(dx, dy)
+        sendBinaryControl(buf, buf.size)
     }
 
     fun sendMouseAbs(nx: Float, ny: Float, action: String = "move", monitor: Int = 1) {
@@ -1243,14 +1338,21 @@ class ConnectionClient(context: Context) {
         sendJson(obj)
     }
 
-    fun sendInputSettings(cfg: TouchpadConfig) {
+    fun sendInputSettings(cfg: TouchpadConfig, precision: Boolean? = null) {
         val obj = JSONObject()
             .put("type", "input_settings")
             .put("mouse_sensitivity", cfg.mouseSens.toDouble())
             .put("scroll_sensitivity", cfg.scrollSens.toDouble())
             .put("acceleration", cfg.acceleration)
             .put("natural_scroll", cfg.naturalScroll)
+        if (precision != null) {
+            obj.put("precision", precision)
+        }
         sendJson(obj)
+    }
+
+    fun sendPrecisionMode(enabled: Boolean) {
+        sendJson(JSONObject().put("type", "input_settings").put("precision", enabled))
     }
 
     fun sendRaceSettings(profile: RaceProfile) {
@@ -1738,39 +1840,106 @@ class ConnectionClient(context: Context) {
         monitor: Int = 1,
         onFrame: (ByteArray) -> Unit
     ) {
-        stopScreenStream()
-        if (sessionToken.isBlank() || currentHost.isBlank()) return
+        screenCfgWidth = width
+        screenCfgHeight = height
+        screenCfgFps = fps
+        screenCfgQuality = quality
+        screenCfgMonitor = monitor
+        screenOnFrame = onFrame
+        screenStreamDesired = true
+        screenReconnectJob?.cancel()
+        screenReconnectJob = null
+        openScreenWebSocket(isReconnect = false)
+    }
+
+    private fun openScreenWebSocket(isReconnect: Boolean) {
+        screenWs.getAndSet(null)?.close(1000, "Replacing screen stream")
+        val callback = screenOnFrame
+        if (!screenStreamDesired || callback == null || sessionToken.isBlank() || currentHost.isBlank()) {
+            _screenStreamState.value = ScreenStreamState.IDLE
+            return
+        }
+        _screenStreamState.value = if (isReconnect) ScreenStreamState.RECONNECTING else ScreenStreamState.CONNECTING
 
         val request = Request.Builder()
             .url("ws://$currentHost:$currentPort/ws/screen?token=$sessionToken")
             .build()
         val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (screenWs.get() !== webSocket) return
+                _screenStreamState.value = ScreenStreamState.STREAMING
                 val cfg = JSONObject()
-                    .put("width", width)
-                    .put("height", height)
-                    .put("fps", fps)
-                    .put("quality", quality)
-                    .put("monitor", monitor)
+                    .put("width", screenCfgWidth)
+                    .put("height", screenCfgHeight)
+                    .put("fps", screenCfgFps)
+                    .put("quality", screenCfgQuality)
+                    .put("monitor", screenCfgMonitor)
                 webSocket.send(cfg.toString())
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                onFrame(bytes.toByteArray())
+                callback(bytes.toByteArray())
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (screenWs.get() === webSocket) screenWs.set(null)
+                if (screenWs.get() === webSocket) {
+                    screenWs.set(null)
+                    scheduleScreenReconnect()
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (screenWs.get() === webSocket) screenWs.set(null)
+                if (screenWs.get() === webSocket) {
+                    screenWs.set(null)
+                    if (code != 1000) {
+                        scheduleScreenReconnect()
+                    } else if (!screenStreamDesired) {
+                        _screenStreamState.value = ScreenStreamState.IDLE
+                    }
+                }
             }
         })
         screenWs.set(ws)
     }
 
+    private fun scheduleScreenReconnect() {
+        if (!screenStreamDesired || sessionToken.isBlank() || currentHost.isBlank()) {
+            _screenStreamState.value = ScreenStreamState.IDLE
+            return
+        }
+        if (screenReconnectJob?.isActive == true) return
+        _screenStreamState.value = ScreenStreamState.RECONNECTING
+        screenReconnectJob = scope.launch {
+            val delays = longArrayOf(500L, 1000L, 2000L, 3000L)
+            var attempt = 0
+            while (isActive && screenStreamDesired && sessionToken.isNotBlank()) {
+                val waitMs = delays[attempt.coerceAtMost(delays.lastIndex)]
+                delay(waitMs)
+                if (!screenStreamDesired || sessionToken.isBlank()) break
+                if (screenWs.get() == null) {
+                    openScreenWebSocket(isReconnect = true)
+                    delay(1400L)
+                    if (_screenStreamState.value == ScreenStreamState.STREAMING) {
+                        return@launch
+                    }
+                } else {
+                    return@launch
+                }
+                attempt++
+            }
+        }
+    }
+
+    fun sendScreenAck() {
+        screenWs.get()?.send(ByteString.of(Protocol.SCREEN_ACK_BYTE))
+    }
+
     fun updateScreenConfig(width: Int, height: Int, fps: Int, quality: Int, monitor: Int = 1) {
+        screenCfgWidth = width
+        screenCfgHeight = height
+        screenCfgFps = fps
+        screenCfgQuality = quality
+        screenCfgMonitor = monitor
         val cfg = JSONObject()
             .put("width", width)
             .put("height", height)
@@ -1781,12 +1950,22 @@ class ConnectionClient(context: Context) {
     }
 
     fun stopScreenStream() {
+        screenStreamDesired = false
+        screenReconnectJob?.cancel()
+        screenReconnectJob = null
+        screenOnFrame = null
         screenWs.getAndSet(null)?.close(1000, "Screen stopped")
+        _screenStreamState.value = ScreenStreamState.IDLE
     }
 
     private fun cleanupSockets() {
         pingJob?.cancel()
         pingJob = null
+        screenReconnectJob?.cancel()
+        screenReconnectJob = null
+        udpVerified = false
+        _controlTransportPath.value = ControlTransportPath.WS_TCP
+        _uipiBlocked.value = false
         synchronized(udpPendingLock) {
             udpPendingPacket = null
             udpPendingLock.notify()
@@ -1797,6 +1976,7 @@ class ConnectionClient(context: Context) {
         udpPort = 0
         cameraWs.getAndSet(null)?.close(1000, "Disconnected")
         screenWs.getAndSet(null)?.close(1000, "Disconnected")
+        _screenStreamState.value = ScreenStreamState.IDLE
         controlWs.set(null)
         sessionToken = ""
         _pingMs.value = 0

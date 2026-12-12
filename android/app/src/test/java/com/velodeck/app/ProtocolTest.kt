@@ -101,4 +101,13 @@ class ProtocolTest {
         assertEquals(0, fallback.jpegOffset)
         assertEquals(3, fallback.jpegLength)
     }
+
+    @Test
+    fun packUdpPingProducesExpected5Bytes() {
+        val bytes = Protocol.packUdpPing(0x12345678)
+        assertEquals(5, bytes.size)
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(Protocol.PKT_UDP_PING, buf.get())
+        assertEquals(0x12345678, buf.int)
+    }
 }

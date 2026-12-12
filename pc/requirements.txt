@@ -10,5 +10,7 @@ pywebview>=5.4
 pystray>=0.19.5
 psutil>=6.1.0
 mss>=10.0.0
+dxcam>=0.3.0
+opencv-python-headless>=4.10.0
 pytest>=8.3.0
 httpx>=0.28.0

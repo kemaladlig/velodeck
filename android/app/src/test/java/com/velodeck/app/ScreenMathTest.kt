@@ -111,4 +111,13 @@ class ScreenMathTest {
         assertTrue("Expected top-left X <= baseLeft*zoom margin, got $esx", esx <= 1e-2f + vp.baseLeft * 2.5f)
         assertEquals(0f, esy, 1e-2f)
     }
+
+    @Test
+    fun applyScrollCurveScalesSmoothlyAndClamps() {
+        val gentle = ScreenMath.applyScrollCurve(2f, density = 2f)
+        val brisk = ScreenMath.applyScrollCurve(30f, density = 2f)
+        assertTrue(gentle > 0f && brisk > gentle * 10f)
+        assertEquals(-gentle, ScreenMath.applyScrollCurve(-2f, density = 2f), 1e-5f)
+        assertEquals(6f, ScreenMath.applyScrollCurve(10000f, density = 1f), 1e-5f)
+    }
 }

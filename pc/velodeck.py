@@ -167,8 +167,14 @@ def _run_main() -> int:
     parser = argparse.ArgumentParser(description="VeloDeck PC")
     parser.add_argument("--headless", action="store_true", help="Run server without desktop window")
     parser.add_argument("--minimized", action="store_true", help="Start hidden in the system tray")
+    parser.add_argument("--wait-port", action="store_true", help="Wait briefly for an exiting instance to release the port")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
+
+    if args.wait_port:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and _is_server_running(args.port):
+            time.sleep(0.15)
 
     if args.minimized and _is_server_running(args.port):
         return 0
@@ -243,6 +249,8 @@ def _run_main() -> int:
                 pass
         server.should_exit = True
         runtime.shutdown()
+
+    runtime.on_request_exit = lambda: quit_app(tray)
 
     window_icon = Path(__file__).resolve().parent / "ui" / "icon.ico"
     _set_windows_app_user_model_id()

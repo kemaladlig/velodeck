@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
+import com.velodeck.app.core.ControlTransportPath
 import com.velodeck.app.core.MonitorInfo
 import com.velodeck.app.core.RemoteCursorPosition
 import com.velodeck.app.ui.components.VeloBackdrop
@@ -91,6 +92,8 @@ fun TouchpadScreen(
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
     val monitors by client.monitors.collectAsStateWithLifecycle()
     val remoteCursor by client.remoteCursor.collectAsStateWithLifecycle()
+    val uipiBlocked by client.uipiBlocked.collectAsStateWithLifecycle()
+    val transportPath by client.controlTransportPath.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         client.sendInputSettings(config)
@@ -112,9 +115,10 @@ fun TouchpadScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            val netLabel = if (transportPath == ControlTransportPath.UDP_FAST) "UDP" else "TCP"
             VeloScreenHeader(
                 title = "Touchpad",
-                subtitle = "$pingMs ms • Multi-touch",
+                subtitle = "$pingMs ms • $netLabel • Multi-touch",
                 onBack = onBack,
                 trailing = {
                     Surface(
@@ -152,6 +156,22 @@ fun TouchpadScreen(
                 }
             )
 
+            if (uipiBlocked) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = VeloColors.AmberMuted.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Admin window focused · run VeloDeck as Admin on PC to control it",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.Amber
+                    )
+                }
+            }
+
             // Precision Multi-Touch Trackpad Surface with Locked Gesture State Machine
             VeloGlassCard(
                 accent = if (isDraggingVisual) VeloColors.Amber else VeloColors.Cyan,
@@ -172,8 +192,10 @@ fun TouchpadScreen(
                             var dragDownSent = false
                             val startTime = System.currentTimeMillis()
                             var isDoubleTapCandidate = (startTime - lastSingleTapUpTime) < 260L
+                            var completedNormally = false
 
-                            while (true) {
+                            try {
+                                while (true) {
                                 val event = awaitPointerEvent()
                                 val active = event.changes.filter { it.pressed }
                                 maxPointers = maxOf(maxPointers, active.size)
@@ -199,6 +221,7 @@ fun TouchpadScreen(
                                             }
                                         }
                                     }
+                                    completedNormally = true
                                     break
                                 }
 
@@ -273,6 +296,15 @@ fun TouchpadScreen(
                                 if (state == PadGestureState.SINGLE_MOVE || state == PadGestureState.DOUBLE_TAP_DRAG) {
                                     if (abs(dx) > 0.1f || abs(dy) > 0.1f) {
                                         client.sendMouseMoveFast(dx, dy)
+                                    }
+                                }
+                            }
+                            } finally {
+                                if (!completedNormally) {
+                                    isDraggingVisual = false
+                                    activeTouchPoints = emptyList()
+                                    if (dragDownSent) {
+                                        client.sendMouseClick("left", "up")
                                     }
                                 }
                             }
