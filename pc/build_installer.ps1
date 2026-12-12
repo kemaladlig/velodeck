@@ -38,13 +38,16 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exePath)) {
     throw "PyInstaller build failed."
 }
 
-$apkSrc = Join-Path $repoRoot "android\app\build\outputs\apk\debug\app-debug.apk"
-if (Test-Path $apkSrc) {
+$releaseApk = Join-Path $repoRoot "android\app\build\outputs\apk\release\app-release.apk"
+$debugApk = Join-Path $repoRoot "android\app\build\outputs\apk\debug\app-debug.apk"
+$apkSrc = if (Test-Path $releaseApk) { $releaseApk } elseif (Test-Path $debugApk) { $debugApk } else { "" }
+if ($apkSrc) {
     Copy-Item -Force $apkSrc (Join-Path $appDistDir "VeloDeck.apk")
     Copy-Item -Force $apkSrc (Join-Path $distDir "VeloDeck.apk")
-    Write-Host "Staged VeloDeck.apk alongside VeloDeck.exe" -ForegroundColor DarkGray
+    Copy-Item -Force $apkSrc (Join-Path $distDir "VeloDeck-v$version.apk")
+    Write-Host "Staged VeloDeck.apk from $apkSrc" -ForegroundColor DarkGray
 } elseif (-not $SkipAndroidBuild) {
-    Write-Host "Note: Android debug APK not found at $apkSrc (skipping APK staging)." -ForegroundColor Yellow
+    Write-Host "Note: Android APK not found (skipping APK staging)." -ForegroundColor Yellow
 }
 
 Write-Host "Smoke testing $exePath --headless --port 18765..." -ForegroundColor Cyan
@@ -104,8 +107,12 @@ if (-not (Test-Path $setupExe)) {
 $checksumLines = @()
 $setupHash = (Get-FileHash -Algorithm SHA256 $setupExe).Hash.ToLower()
 $checksumLines += "$setupHash  $(Split-Path -Leaf $setupExe)"
+$verApk = Join-Path $distDir "VeloDeck-v$version.apk"
 $distApk = Join-Path $distDir "VeloDeck.apk"
-if (Test-Path $distApk) {
+if (Test-Path $verApk) {
+    $apkHash = (Get-FileHash -Algorithm SHA256 $verApk).Hash.ToLower()
+    $checksumLines += "$apkHash  $(Split-Path -Leaf $verApk)"
+} elseif (Test-Path $distApk) {
     $apkHash = (Get-FileHash -Algorithm SHA256 $distApk).Hash.ToLower()
     $checksumLines += "$apkHash  $(Split-Path -Leaf $distApk)"
 }
