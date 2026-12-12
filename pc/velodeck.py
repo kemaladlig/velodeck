@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import os
 import sys
 import threading
 import time
@@ -59,6 +61,76 @@ def _ensure_stdio() -> None:
         sys.stdout = stream
     if sys.stderr is None:
         sys.stderr = stream
+
+
+def _set_windows_app_user_model_id() -> None:
+    if sys.platform != "win32":
+        return
+
+    from ctypes import wintypes
+
+    set_app_id = ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID
+    set_app_id.argtypes = [wintypes.LPCWSTR]
+    set_app_id.restype = ctypes.c_long
+    result = set_app_id("VeloDeck.PC")
+    if result != 0:
+        raise OSError(f"Could not set the VeloDeck taskbar identity (HRESULT 0x{result & 0xFFFFFFFF:08X}).")
+
+
+def _set_windows_window_icon(icon_path: Path) -> None:
+    if sys.platform != "win32" or not icon_path.is_file():
+        return
+
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    enum_windows_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.EnumWindows.argtypes = [enum_windows_proc, wintypes.LPARAM]
+    user32.LoadImageW.argtypes = [
+        wintypes.HINSTANCE,
+        wintypes.LPCWSTR,
+        wintypes.UINT,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    user32.LoadImageW.restype = wintypes.HANDLE
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+
+    app_windows: list[int] = []
+
+    @enum_windows_proc
+    def find_main_window(hwnd, _lparam):
+        process_id = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id))
+        title = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        if process_id.value == os.getpid() and title.value == "VeloDeck":
+            app_windows.append(hwnd)
+            return False
+        return True
+
+    user32.EnumWindows(find_main_window, 0)
+    if not app_windows:
+        raise RuntimeError("Could not find the VeloDeck window to apply its taskbar icon.")
+
+    image_icon = 1
+    load_from_file = 0x0010
+    default_size = 0x0040
+    icon_handle = user32.LoadImageW(
+        None, str(icon_path), image_icon, 0, 0, load_from_file | default_size
+    )
+    if not icon_handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    wm_seticon = 0x0080
+    icon_small = 0
+    icon_big = 1
+    hwnd = app_windows[0]
+    user32.SendMessageW(hwnd, wm_seticon, icon_big, icon_handle)
+    user32.SendMessageW(hwnd, wm_seticon, icon_small, icon_handle)
 
 
 def main() -> int:
@@ -172,6 +244,9 @@ def _run_main() -> int:
         server.should_exit = True
         runtime.shutdown()
 
+    window_icon = Path(__file__).resolve().parent / "ui" / "icon.ico"
+    _set_windows_app_user_model_id()
+
     tray = pystray.Icon(
         "VeloDeck",
         create_tray_icon_image(),
@@ -188,10 +263,6 @@ def _run_main() -> int:
         ),
     )
 
-    # The window icon is passed to webview.start() below (this pywebview
-    # version has no icon= parameter on create_window); without it the
-    # WinForms backend falls back to the host pythonw.exe icon in the taskbar.
-    window_icon = Path(__file__).resolve().parent / "ui" / "icon.ico"
     window = webview.create_window(
         "VeloDeck",
         f"http://127.0.0.1:{args.port}/",
@@ -202,6 +273,9 @@ def _run_main() -> int:
         background_color="#0B0D12",
     )
     window_holder.append(window)
+    if sys.platform == "win32" and window_icon.is_file():
+        # pywebview's start(icon=...) only supports GTK and Qt; Windows needs WM_SETICON.
+        window.events.shown += lambda: _set_windows_window_icon(window_icon)
 
     def on_closing() -> bool:
         if quitting.is_set():
@@ -217,7 +291,6 @@ def _run_main() -> int:
     try:
         webview.start(
             gui="edgechromium",
-            icon=str(window_icon) if window_icon.is_file() else None,
         )
     finally:
         quit_app(tray)

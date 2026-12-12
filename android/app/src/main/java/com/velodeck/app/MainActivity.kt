@@ -105,16 +105,18 @@ fun VeloDeckApp() {
         onDispose { client.disconnect() }
     }
 
-    LaunchedEffect(currentRoute) {
-        if (activity == null) return@LaunchedEffect
-        val (orient, immersive, keepOn) = when (currentRoute) {
-            "connect" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, false)
-            "race", "gamepad", "custom_pad" -> Triple(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, true, true)
-            "camera" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, true, true)
-            "screen" -> Triple(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, true, true)
-            else -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, true)
+    DisposableEffect(currentRoute, activity) {
+        if (activity != null) {
+            val (orientation, immersive, keepOn) = when (currentRoute) {
+                "connect" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, false)
+                "race", "gamepad", "custom_pad" -> Triple(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, true, true)
+                "camera" -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, true, true)
+                "screen" -> Triple(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, true, true)
+                else -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, true)
+            }
+            applyScreenMode(activity, orientation, immersive, keepOn)
         }
-        applyScreenMode(activity, orient, immersive, keepOn)
+        onDispose {}
     }
 
     fun returnHome() {
@@ -295,6 +297,7 @@ private fun applyScreenMode(
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
     } else {
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         controller.show(WindowInsetsCompat.Type.systemBars())
     }
 }

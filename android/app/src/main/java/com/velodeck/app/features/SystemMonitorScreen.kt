@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,7 +63,7 @@ fun SystemMonitorScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -154,7 +159,10 @@ fun SystemMonitorScreen(
                                 Text(
                                     text = "GPU Usage: %${gpu.utilPct.roundToInt()}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = VeloColors.TextSecondary
+                                    color = VeloColors.TextSecondary,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = String.format(
@@ -164,7 +172,11 @@ fun SystemMonitorScreen(
                                         gpu.vramTotalMb / 1024f
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = VeloColors.TextSecondary
+                                    color = VeloColors.TextSecondary,
+                                    modifier = Modifier.weight(1f),
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -193,7 +205,11 @@ fun SystemMonitorScreen(
                                 text = String.format(Locale.US, "%.0f / %.0f GB (%%%d)", s.diskUsedGb, s.diskTotalGb, s.diskPct.roundToInt()),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = VeloColors.TextPrimary
+                                color = VeloColors.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         LinearProgressIndicator(
@@ -212,12 +228,17 @@ fun SystemMonitorScreen(
                             Text(
                                 text = String.format(Locale.US, "Network: ↓ %.1f Mbps  •  ↑ %.1f Mbps", s.downMbps, s.upMbps),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = VeloColors.Cyan
+                                color = VeloColors.Cyan,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Uptime: ${formatUptime(s.uptimeSec)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = VeloColors.TextSecondary
+                                color = VeloColors.TextSecondary,
+                                modifier = Modifier.padding(start = 8.dp),
+                                maxLines = 1
                             )
                         }
                     }
