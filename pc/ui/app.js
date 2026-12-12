@@ -187,8 +187,8 @@
     touchpad: "Touchpad",
     camera: "Virtual Camera",
     screen: "Remote Screen",
-    files: "Dosyalar",
-    macros: "Makro Deck",
+    files: "Files",
+    macros: "Macro Deck",
     monitor: "System Monitor",
     mixer: "Volume Mixer",
   };
@@ -602,7 +602,7 @@
   }
 
   function applyStatus(data) {
-    els.pcHostLabel.textContent = `${data.pc_name} • Yerel Kontrol Merkezi`;
+    els.pcHostLabel.textContent = `${data.pc_name} • Local Control Center`;
     if (els.appVersionPill && data.version) {
       els.appVersionPill.textContent = `v${data.version}`;
     }
@@ -640,7 +640,7 @@
     const pt = data.phone_transfer || {};
     if (pt.active) {
       els.phoneTransferBox.hidden = false;
-      const verb = pt.direction === "push" ? "Sending to phone" : "PC'ye indiriliyor";
+      const verb = pt.direction === "push" ? "Sending to phone" : "Downloading to PC";
       els.phoneTransferLabel.textContent = `${verb}: ${pt.name || ""}`;
       const done = Number(pt.bytes_done || 0);
       const total = Number(pt.total_bytes || 0);
@@ -671,7 +671,7 @@
       els.connPill.dataset.state = "idle";
       els.connText.textContent = "Waiting for connection";
       els.pingPill.hidden = true;
-      els.modeBadge.textContent = "Beklemede";
+      els.modeBadge.textContent = "Idle";
       els.modeBadge.className = "badge";
       els.sessDevice.textContent = "—";
       els.sessTransport.textContent = "—";
@@ -701,11 +701,11 @@
 
     if (els.labelPedalBrake && els.labelPedalThrottle) {
       if (raceDriver === "vjoy") {
-        els.labelPedalBrake.textContent = `Fren (${vjoy.brake_axis || "Z"})`;
-        els.labelPedalThrottle.textContent = `Gaz (${vjoy.throttle_axis || "Y"})`;
+        els.labelPedalBrake.textContent = `Brake (${vjoy.brake_axis || "Z"})`;
+        els.labelPedalThrottle.textContent = `Throttle (${vjoy.throttle_axis || "Y"})`;
       } else {
-        els.labelPedalBrake.textContent = "Fren (LT)";
-        els.labelPedalThrottle.textContent = "Gaz (RT)";
+        els.labelPedalBrake.textContent = "Brake (LT)";
+        els.labelPedalThrottle.textContent = "Throttle (RT)";
       }
     }
 
@@ -817,7 +817,7 @@
         els.telemetryStatusText.className = "badge badge-err tabular";
       } else if (tel.active && tel.latest) {
         const l = tel.latest;
-        els.telemetryStatusText.textContent = `${Math.round(l.speed_kmh || 0)} km/s • Vites ${l.gear || "N"}`;
+        els.telemetryStatusText.textContent = `${Math.round(l.speed_kmh || 0)} km/s • Gear ${l.gear || "N"}`;
         els.telemetryStatusText.className = "badge badge-ok tabular";
       } else if (tel.enabled) {
         els.telemetryStatusText.textContent = `Dinleniyor (UDP ${tel.port || 5300})`;
@@ -865,7 +865,7 @@
     els.camFrames.textContent = String(cam.frames_pushed || 0);
     els.camError.textContent = cam.error || "";
     els.camError.classList.toggle("err", Boolean(cam.error));
-    els.camBadge.textContent = cam.active ? "Live" : "Beklemede";
+    els.camBadge.textContent = cam.active ? "Live" : "Idle";
     els.camBadge.className = cam.active ? "badge badge-ok" : "badge";
 
     if (cam.active && els.toggleCamPreview.checked && !previewTimer) {
@@ -1281,7 +1281,7 @@
         applyRaceSettingsToUi({ preset: "custom" }, false);
         pushRaceSettings(true, "custom");
         if (els.inputPresetName) els.inputPresetName.value = "";
-        setPresetFeedback(`Silindi: ${activeCustom.name}`);
+        setPresetFeedback(`Deleted: ${activeCustom.name}`);
       }
     });
   }
@@ -1366,7 +1366,7 @@
   if (els.btnCheckUpdate) {
     els.btnCheckUpdate.addEventListener("click", async () => {
       els.btnCheckUpdate.disabled = true;
-      els.btnCheckUpdate.textContent = "Kontrol...";
+      els.btnCheckUpdate.textContent = "Checking...";
       try {
         const res = await fetch("/api/update/check");
         const data = await res.json();
@@ -1696,7 +1696,7 @@
     if (!phoneConnected) return;
     els.phoneTransferBox.dataset.clientBusy = "1";
     els.phoneTransferBox.hidden = false;
-    els.phoneTransferLabel.textContent = `PC'ye indiriliyor: ${entry.name}`;
+    els.phoneTransferLabel.textContent = `Downloading to PC: ${entry.name}`;
     els.phoneTransferProgress.removeAttribute("value");
     els.phoneTransferPct.textContent = "";
     setPhoneFeedback(`Downloading: ${entry.name}...`);
@@ -1820,7 +1820,7 @@
     }
 
     const sessions = Array.isArray(state.sessions) ? state.sessions : [];
-    els.mixerStatusBadge.textContent = `${sessions.length} Uygulama`;
+    els.mixerStatusBadge.textContent = `${sessions.length} apps`;
     els.mixerStatusBadge.className = "badge badge-ok";
 
     const rows = [];

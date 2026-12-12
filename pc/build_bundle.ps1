@@ -83,14 +83,14 @@ $kurBat = @"
 chcp 65001 >nul
 call "%~dp0pc\install.bat" %*
 "@
-[System.IO.File]::WriteAllText((Join-Path $stageDir "VeloDeck_Kur.bat"), $kurBat, $utf8NoBom)
+[System.IO.File]::WriteAllText((Join-Path $stageDir "Install_VeloDeck.bat"), $kurBat, $utf8NoBom)
 
 $baslatBat = @"
 @echo off
 chcp 65001 >nul
 call "%~dp0pc\start_velodeck.bat"
 "@
-[System.IO.File]::WriteAllText((Join-Path $stageDir "VeloDeck_Baslat.bat"), $baslatBat, $utf8NoBom)
+[System.IO.File]::WriteAllText((Join-Path $stageDir "Start_VeloDeck.bat"), $baslatBat, $utf8NoBom)
 
 $readmeTxt = @"
 VeloDeck v$appVersion - Quick Start Guide (Windows 10/11 + Android)
@@ -106,7 +106,7 @@ VeloDeck v$appVersion - Quick Start Guide (Windows 10/11 + Android)
    without losing data.)
 
 3. Run the PC installer (one tap):
-   Double click "VeloDeck_Kur.bat".
+   Double click "Install_VeloDeck.bat".
    - Installs Python 3.11+ automatically if missing.
    - Creates the .venv, Desktop and Start Menu shortcuts.
    - Asks whether to install the ViGEmBus driver for Xbox 360 / wheel output.
@@ -129,7 +129,7 @@ Notes:
   "Startup & Trusted Devices" section of the PC panel, or from the tray menu.
   Tray "Quit" fully closes the program.
 "@
-[System.IO.File]::WriteAllText((Join-Path $stageDir "OKU_BENI.txt"), $readmeTxt, $utf8Bom)
+[System.IO.File]::WriteAllText((Join-Path $stageDir "QUICK_START.txt"), $readmeTxt, $utf8Bom)
 
 Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -CompressionLevel Optimal -Force
 Copy-Item -LiteralPath $zipPath -Destination $verZipPath -Force

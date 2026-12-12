@@ -6,6 +6,7 @@ A wireless/wired control hub that connects your phone (Android) to your PC (Wind
 
 - **Wheel (Race Mode):** 100 Hz gyro/sensor fusion, stepped analog pedals, a **real DirectInput wheel via vJoy** (Forza Horizon / Motorsport & ETS 2 compatible) or **ViGEmBus Xbox 360** output.
 - **Custom Profiles & Manual Response Curve:** Saved custom profiles, two-way PC ↔ phone sync, JSON share/import and a 4-point draggable PCHIP response-curve editor.
+- **Custom Home Dashboard:** Pin favorite modules to Quick Access, hide modules you do not use, and reorder pinned shortcuts; preferences are saved on the phone.
 - **Optional Racing Extras:** Paddle shifting with the physical volume keys, Forza UDP 5300 live telemetry HUD (RPM LEDs + gear + speed) and redline/ABS haptics.
 - **Xbox 360 Gamepad:** Dual analog sticks, D-pad, analog triggers and full button support.
 - **Remote Screen, Touchpad & Macro Deck:** Multi-monitor live screen stream, 144 Hz smoothed mouse, Unicode text input (Turkish characters supported), media/system shortcuts, two-way clipboard sync and a scheduled PC shutdown.

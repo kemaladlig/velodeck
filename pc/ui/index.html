@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,12 +17,12 @@
         </div>
         <div>
           <h1>VeloDeck</h1>
-          <p class="subtitle" id="pc-host-label">Yerel Kontrol Merkezi</p>
+          <p class="subtitle" id="pc-host-label">Local Control Center</p>
         </div>
       </div>
 
       <div class="status-cluster">
-        <span class="pill pill-mono tabular" id="app-version-pill">v1.5.1</span>
+        <span class="pill pill-mono tabular" id="app-version-pill">v1.5.2</span>
         <button type="button" class="btn btn-secondary btn-sm" id="btn-check-update">Update</button>
         <div class="pill" id="conn-pill" data-state="idle">
           <span class="dot" aria-hidden="true"></span>
@@ -45,7 +45,7 @@
 
     <nav class="tablist" role="tablist" aria-label="VeloDeck Modules">
       <button type="button" role="tab" id="tab-connect" aria-selected="true" tabindex="0">Connection</button>
-      <button type="button" role="tab" id="tab-wheel" aria-selected="false" tabindex="-1">Wheel &amp; Kol</button>
+      <button type="button" role="tab" id="tab-wheel" aria-selected="false" tabindex="-1">Wheel &amp; Gamepad</button>
       <button type="button" role="tab" id="tab-touchpad" aria-selected="false" tabindex="-1">Sound, Touchpad &amp; Macros</button>
       <button type="button" role="tab" id="tab-camera" aria-selected="false" tabindex="-1">Virtual Camera</button>
       <button type="button" role="tab" id="tab-phone-files" aria-selected="false" tabindex="-1">Phone Files</button>
@@ -67,7 +67,7 @@
             </div>
             <div class="pin-row">
               <div>
-                <span class="label">Oturum PIN</span>
+                <span class="label">Session PIN</span>
                 <div class="pin-value tabular" id="pin-value">------</div>
               </div>
               <div class="pin-actions">
@@ -76,7 +76,7 @@
               </div>
             </div>
             <div class="meta-row">
-              <span>Adres: <strong class="tabular" id="lan-addr">-</strong></span>
+              <span>Address: <strong class="tabular" id="lan-addr">-</strong></span>
             </div>
           </article>
 
@@ -94,21 +94,21 @@
               </div>
               <div class="btn-row">
                 <button type="button" class="btn btn-primary" id="btn-adb-connect">Connect USB (ADB)</button>
-                <button type="button" class="btn btn-secondary" id="btn-adb-refresh">Yenile</button>
+                <button type="button" class="btn btn-secondary" id="btn-adb-refresh">Refresh</button>
                 <button type="button" class="btn btn-secondary" id="btn-adb-tools" hidden>Install ADB</button>
-                <button type="button" class="btn btn-secondary" id="btn-adb-apk" hidden>APK Kur</button>
+                <button type="button" class="btn btn-secondary" id="btn-adb-apk" hidden>Install APK</button>
               </div>
               <p class="feedback" id="adb-feedback" role="status" aria-live="polite"></p>
             </article>
 
             <article class="card">
               <div class="card-head">
-                <h2>Aktif Oturum</h2>
-                <span class="badge" id="mode-badge">Beklemede</span>
+                <h2>Active Session</h2>
+                <span class="badge" id="mode-badge">Idle</span>
               </div>
               <dl class="kv-grid">
                 <div>
-                  <dt>Cihaz</dt>
+                  <dt>Device</dt>
                   <dd id="sess-device">—</dd>
                 </div>
                 <div>
@@ -116,11 +116,11 @@
                   <dd id="sess-transport">—</dd>
                 </div>
                 <div>
-                  <dt>Aktif Mod</dt>
+                  <dt>Active Mode</dt>
                   <dd id="sess-mode">—</dd>
                 </div>
                 <div>
-                  <dt>Gecikme</dt>
+                  <dt>Latency</dt>
                   <dd class="tabular" id="sess-ping">—</dd>
                 </div>
               </dl>
@@ -129,7 +129,7 @@
             <article class="card">
               <div class="card-head">
                 <h2>Startup &amp; Trusted Devices</h2>
-                <span class="badge badge-ok">Yerel Koruma</span>
+                <span class="badge badge-ok">Local Security</span>
               </div>
               <p class="muted">
                 The panel and PIN are reachable only from this PC; 5 wrong PIN attempts lock it for 60 s. A paired phone reconnects with one tap.
@@ -177,12 +177,12 @@
 
             <div class="pedals">
               <div class="pedal-row">
-                <span id="label-pedal-brake">Fren (LT)</span>
+                <span id="label-pedal-brake">Brake (LT)</span>
                 <div class="bar-track"><div class="bar-fill bar-brake" id="bar-brake"></div></div>
                 <span class="tabular" id="val-brake">0%</span>
               </div>
               <div class="pedal-row">
-                <span id="label-pedal-throttle">Gaz (RT)</span>
+                <span id="label-pedal-throttle">Throttle (RT)</span>
                 <div class="bar-track"><div class="bar-fill bar-throttle" id="bar-throttle"></div></div>
                 <span class="tabular" id="val-throttle">0%</span>
               </div>
@@ -209,7 +209,7 @@
               <span class="label">Wheel Output Mode</span>
               <div class="chip-group" role="group" aria-label="Wheel Output Mode">
                 <button type="button" class="chip-btn" data-race-driver="vjoy" aria-pressed="false">DirectInput Wheel (vJoy)</button>
-                <button type="button" class="chip-btn" data-race-driver="xinput" aria-pressed="true">Xbox 360 Kolu (ViGEmBus)</button>
+                <button type="button" class="chip-btn" data-race-driver="xinput" aria-pressed="true">Xbox 360 Controller (ViGEmBus)</button>
               </div>
             </div>
             <div class="vjoy-action-box" id="vjoy-action-box" hidden>
@@ -219,9 +219,9 @@
             <div class="bind-helper" id="forza-bind-helper" hidden>
               <span class="label">Forza Key-Binding Helper</span>
               <div class="chip-group" role="group" aria-label="Forza Key-Binding Test">
-                <button type="button" class="chip-btn" data-test-axis="steer">Wheel (X) · 3sn</button>
-                <button type="button" class="chip-btn" data-test-axis="throttle">Gaz (Y) · 3sn</button>
-                <button type="button" class="chip-btn" data-test-axis="brake">Fren (Z) · 3sn</button>
+                <button type="button" class="chip-btn" data-test-axis="steer">Wheel (X) · 3 sec</button>
+                <button type="button" class="chip-btn" data-test-axis="throttle">Throttle (Y) · 3 sec</button>
+                <button type="button" class="chip-btn" data-test-axis="brake">Brake (Z) · 3 sec</button>
               </div>
               <p class="feedback" id="bind-helper-status" role="status" aria-live="polite"></p>
             </div>
@@ -255,7 +255,7 @@
 
         <article class="card race-tuning-card">
           <div class="card-head">
-            <h2>Wheel Hassasiyeti &amp; Forza Profilleri</h2>
+            <h2>Wheel Tuning &amp; Forza Profiles</h2>
             <span class="badge" id="race-preset-badge">Forza Race</span>
           </div>
 
@@ -311,10 +311,10 @@
             </svg>
             <div class="curve-templates-row">
               <div class="chip-group" role="group" aria-label="Quick Curve Templates">
-                <button type="button" class="chip-btn" data-curve-template="linear">Lineer (1:1)</button>
+                <button type="button" class="chip-btn" data-curve-template="linear">Linear (1:1)</button>
                 <button type="button" class="chip-btn" data-curve-template="precision">Precision Center</button>
                 <button type="button" class="chip-btn" data-curve-template="drift">Fast Drift</button>
-                <button type="button" class="chip-btn" data-curve-template="highway">Otoban</button>
+                <button type="button" class="chip-btn" data-curve-template="highway">Highway</button>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-curve-reset">Reset Curve</button>
             </div>
@@ -323,7 +323,7 @@
           <div class="tuning-grid">
             <div class="form-group">
               <div class="form-label-row">
-                <label for="slider-race-sens">Wheel Hassasiyeti</label>
+                <label for="slider-race-sens">Wheel Sensitivity</label>
                 <span class="tabular" id="label-race-sens">1.00x</span>
               </div>
               <input type="range" id="slider-race-sens" min="0.50" max="2.00" step="0.05" value="1.00" aria-valuetext="1.00x">
@@ -364,8 +364,8 @@
 
           <div class="tuning-options">
             <div class="option-block">
-              <span class="label">Pedal Modu</span>
-              <div class="chip-group" role="group" aria-label="Pedal Modu">
+              <span class="label">Pedal Mode</span>
+              <div class="chip-group" role="group" aria-label="Pedal Mode">
                 <button type="button" class="chip-btn" data-pedal-mode="analog_up" aria-pressed="true">Analog Up</button>
                 <button type="button" class="chip-btn" data-pedal-mode="analog_down" aria-pressed="false">Analog Down</button>
                 <button type="button" class="chip-btn" data-pedal-mode="stepped_3" aria-pressed="false">Stepped</button>
@@ -374,7 +374,7 @@
             </div>
 
             <div class="option-block pedal-steps-block" id="pedal-steps-block" hidden>
-              <span class="label">Pedal Kademeleri (%)</span>
+              <span class="label">Pedal Steps (%)</span>
               <div class="pedal-steps-chips" id="pedal-steps-chips"></div>
               <div class="pedal-steps-add-row">
                 <input type="number" id="input-pedal-step" class="pedal-step-input tabular" min="5" max="100" step="1" placeholder="e.g. 75" aria-label="New pedal step percentage">
@@ -388,8 +388,8 @@
             <div class="option-block">
               <span class="label">Button Layout</span>
               <div class="chip-group" role="group" aria-label="Button Layout">
-                <button type="button" class="chip-btn" data-race-layout="forza" aria-pressed="true">Forza (X/B Vites)</button>
-                <button type="button" class="chip-btn" data-race-layout="classic" aria-pressed="false">Klasik (LB/RB)</button>
+                <button type="button" class="chip-btn" data-race-layout="forza" aria-pressed="true">Forza (X/B Shift)</button>
+                <button type="button" class="chip-btn" data-race-layout="classic" aria-pressed="false">Classic (LB/RB)</button>
               </div>
             </div>
 
@@ -420,7 +420,7 @@
         <div class="grid-2">
           <article class="card">
             <div class="card-head">
-              <h2>Touchpad Hassasiyeti</h2>
+              <h2>Touchpad Sensitivity</h2>
               <span class="badge tabular" id="input-badge">SendInput • 0</span>
             </div>
             <p class="feedback" id="input-error"></p>
@@ -443,13 +443,13 @@
           <article class="card">
             <div class="card-head">
               <h2>Supported Quick Macros</h2>
-              <span class="badge">Yerel</span>
+              <span class="badge">Local</span>
             </div>
             <ul class="macro-list">
               <li><span>Volume Mixer</span><code>Per-App Audio</code></li>
               <li><span>Remote Desktop</span><code>Live Screen &amp; Multi-Monitor</code></li>
               <li><span>File Explorer</span><code>Unlimited Two-Way Transfer</code></li>
-              <li><span>Makro Deck</span><code>18-Button Media &amp; System Grid</code></li>
+              <li><span>Macro Deck</span><code>18-Button Media &amp; System Grid</code></li>
               <li><span>Switch Window</span><code>Alt + Tab</code></li>
               <li><span>Screenshot</span><code>Win + Shift + S</code></li>
               <li><span>Text Input</span><code>Full Unicode Support</code></li>
@@ -462,7 +462,7 @@
             <h2>Windows Volume Mixer</h2>
             <div class="btn-row">
               <span class="badge" id="mixer-status-badge">Ready</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-mixer-refresh">Yenile</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-mixer-refresh">Refresh</button>
             </div>
           </div>
           <div class="mixer-list" id="mixer-list">
@@ -477,7 +477,7 @@
           <article class="card">
             <div class="card-head">
               <h2>OBS Virtual Camera Bridge</h2>
-              <span class="badge" id="cam-badge">Beklemede</span>
+              <span class="badge" id="cam-badge">Idle</span>
             </div>
             <dl class="kv-grid">
               <div>
@@ -493,7 +493,7 @@
                 <dd class="tabular" id="cam-kbps">0 kbps</dd>
               </div>
               <div>
-                <dt>Toplam Kare</dt>
+                <dt>Total Frames</dt>
                 <dd class="tabular" id="cam-frames">0</dd>
               </div>
             </dl>
@@ -528,7 +528,7 @@
               <span class="badge" id="phone-fs-badge">No Connection</span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-refresh">Yenile</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-refresh">Refresh</button>
               <button type="button" class="btn btn-primary btn-sm" id="btn-phone-upload">Send from PC</button>
               <input type="file" id="input-phone-upload" multiple hidden>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-phone-open-dl">Downloads</button>
@@ -561,7 +561,7 @@
               <strong>Phone File Permission Required</strong>
               <p class="muted">On the phone, tap the <em>"Grant File Access"</em> card, grant permission, then retry.</p>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="btn-phone-perm-retry">Tekrar Dene</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-phone-perm-retry">Retry</button>
           </div>
 
           <div class="phone-file-list" id="phone-file-list">

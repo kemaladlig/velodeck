@@ -31,12 +31,12 @@ function Write-Ok {
 
 function Write-Warn {
     param([string]$Message)
-    Write-Host "[UYARI]    $Message" -ForegroundColor Yellow
+    Write-Host "[WARN]     $Message" -ForegroundColor Yellow
 }
 
 function Write-Err {
     param([string]$Message)
-    Write-Host "[HATA]     $Message" -ForegroundColor Red
+    Write-Host "[ERROR]    $Message" -ForegroundColor Red
 }
 
 function Read-YesNo {
@@ -151,7 +151,7 @@ Write-Host "========================================" -ForegroundColor DarkCyan
 Write-Host "  VeloDeck PC Setup Wizard" -ForegroundColor Cyan
 Write-Host "========================================" -ForegroundColor DarkCyan
 if ($DryRun) {
-    Write-Warn "DryRun modu aktif: sistemde degisiklik yapilmayacak."
+    Write-Warn "Dry run is active; no system changes will be made."
 }
 
 if (-not $DryRun) {
@@ -159,15 +159,15 @@ if (-not $DryRun) {
 }
 
 # [1/5] Python 3.11+ tespiti ve gerekirse otomatik kurulum
-Write-Info "[1/5] Python 3.11+ kontrol ediliyor..."
+Write-Info "[1/5] Checking for Python 3.11+..."
 $pythonExe = Find-RealPython
 if (-not $pythonExe) {
     if ($DryRun) {
-        Write-Warn "Python 3.11+ bulunamadi (gercek kurulumda winget ile Python 3.13 kurulur)."
+        Write-Warn "Python 3.11+ was not found (a full setup would install Python 3.13 with winget)."
     } else {
         $wingetCmd = Get-Command "winget" -ErrorAction SilentlyContinue
         if ($wingetCmd) {
-            Write-Warn "Uygun Python bulunamadi. winget ile Python 3.13 kuruluyor..."
+            Write-Warn "A compatible Python version was not found. Installing Python 3.13 with winget..."
             $prevPref = $ErrorActionPreference
             $ErrorActionPreference = "Continue"
             & $wingetCmd.Source install -e --id Python.Python.3.13 --scope user --accept-package-agreements --accept-source-agreements
@@ -179,9 +179,9 @@ if (-not $pythonExe) {
             }
         }
         if (-not $pythonExe) {
-            Write-Err "Python 3.11 veya uzeri bulunamadi."
-            Write-Host "Lutfen https://www.python.org/downloads/ adresinden Python indirin." -ForegroundColor Yellow
-            Write-Host "Kurulumda 'Add python.exe to PATH' secenegini isaretleyin, sonra kurulumu tekrar calistirin." -ForegroundColor Yellow
+            Write-Err "Python 3.11 or later was not found."
+            Write-Host "Download Python from https://www.python.org/downloads/." -ForegroundColor Yellow
+            Write-Host "Select 'Add python.exe to PATH' during setup, then run this installer again." -ForegroundColor Yellow
             exit 1
         }
     }
@@ -189,11 +189,11 @@ if (-not $pythonExe) {
 
 if ($pythonExe) {
     $pyVer = (& $pythonExe -c "import sys; print('{}.{}.{}'.format(*sys.version_info[:3]))").Trim()
-    Write-Ok "Python hazir ($pyVer): $pythonExe"
+    Write-Ok "Python is ready ($pyVer): $pythonExe"
 }
 
 # [2/5] Sanal ortam (.venv) ve bagimliliklar
-Write-Info "[2/5] Sanal ortam (.venv) ve Python paketleri kontrol ediliyor..."
+Write-Info "[2/5] Checking the virtual environment (.venv) and Python packages..."
 $venvHealthy = $false
 if (Test-Path -LiteralPath $venvPy) {
     $prevPref = $ErrorActionPreference
@@ -207,53 +207,53 @@ if (Test-Path -LiteralPath $venvPy) {
 
 if ($DryRun) {
     if ($venvHealthy) {
-        Write-Ok "Mevcut .venv saglikli: $venvDir"
+        Write-Ok "The existing .venv is healthy: $venvDir"
     } else {
-        Write-Info "DryRun: .venv olusturulacak ve requirements.txt kurulacak."
+        Write-Info "Dry run: .venv will be created and requirements.txt will be installed."
     }
 } else {
     if (-not $venvHealthy) {
         if (Test-Path -LiteralPath $venvDir) {
-            Write-Warn "Mevcut .venv baska bilgisayardan kalma veya bozuk, yeniden olusturuluyor..."
+            Write-Warn "The existing .venv is from another PC or is corrupted; recreating it..."
             Remove-Item -LiteralPath $venvDir -Recurse -Force
         }
-        Write-Info "Yeni .venv olusturuluyor..."
+        Write-Info "Creating a new .venv..."
         & $pythonExe -m venv "$venvDir"
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $venvPy)) {
-            Write-Err ".venv olusturulamadi."
+            Write-Err "Could not create .venv."
             exit 1
         }
     } else {
-        Write-Ok "Mevcut .venv kullanilacak."
+        Write-Ok "Using the existing .venv."
     }
 
-    Write-Info "Bagimliliklar yukleniyor (requirements.txt)..."
+    Write-Info "Installing dependencies (requirements.txt)..."
     & $venvPy -m pip install --disable-pip-version-check -r "$reqFile"
     if ($LASTEXITCODE -ne 0) {
-        Write-Err "Paket kurulumu basarisiz oldu. Internet baglantinizi kontrol edip tekrar deneyin."
+        Write-Err "Dependency installation failed. Check your internet connection and try again."
         exit 1
     }
 
-    Write-Info "Temel moduller dogrulaniyor..."
+    Write-Info "Verifying required modules..."
     & $venvPy -c "import fastapi, uvicorn, webview, pystray, PIL, qrcode, psutil, mss"
     if ($LASTEXITCODE -ne 0) {
-        Write-Err "Temel Python modulleri yuklenemedi."
+        Write-Err "Could not load the required Python modules."
         exit 1
     }
-    Write-Ok "Tum Python bagimliliklari hazir."
+    Write-Ok "All Python dependencies are ready."
 }
 
 # [3/5] Opsiyonel suruculer (ViGEmBus + OBS ipucu)
-Write-Info "[3/5] Suruculer kontrol ediliyor..."
+Write-Info "[3/5] Checking drivers..."
 $vigemInstalled = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\ViGEmBus"
 if ($vigemInstalled) {
-    Write-Ok "ViGEmBus (Xbox 360 sanal kol) zaten kurulu."
+    Write-Ok "ViGEmBus (virtual Xbox 360 controller) is already installed."
 } elseif ($SkipDrivers) {
-    Write-Warn "ViGEmBus kontrolu atlandi (-SkipDrivers)."
+    Write-Warn "ViGEmBus check skipped (-SkipDrivers)."
 } elseif ($DryRun) {
-    Write-Warn "ViGEmBus kurulu degil (gercek kurulumda kurulum secenegi sunulur)."
+    Write-Warn "ViGEmBus is not installed (a full setup would offer to install it)."
 } else {
-    $wantVigem = Read-YesNo -Prompt "Direksiyon / Gamepad icin ViGEmBus surucusu kurulsun mu? [E/h]" -DefaultYes $true
+    $wantVigem = Read-YesNo -Prompt "Install the ViGEmBus driver for Wheel/Gamepad control? [Y/n]" -DefaultYes $true
     if ($wantVigem) {
         $installedViaWinget = $false
         $wingetCmd = Get-Command "winget" -ErrorAction SilentlyContinue
@@ -269,19 +269,19 @@ if ($vigemInstalled) {
         if (-not $installedViaWinget) {
             $bundledMsi = Join-Path $venvDir "Lib\site-packages\vgamepad\win\vigem\install\x64\ViGEmBusSetup_x64.msi"
             if (Test-Path -LiteralPath $bundledMsi) {
-                Write-Info "Paket icindeki ViGEmBusSetup_x64.msi baslatiliyor..."
+                Write-Info "Launching the bundled ViGEmBusSetup_x64.msi..."
                 Start-Process -FilePath "msiexec.exe" -ArgumentList @("/i", "`"$bundledMsi`"") -Wait
             } else {
-                Write-Warn "ViGEmBus otomatik kurulamadi. Manuel indirmek icin: https://github.com/nefarius/ViGEmBus/releases/latest"
+                Write-Warn "ViGEmBus could not be installed automatically. Download it manually: https://github.com/nefarius/ViGEmBus/releases/latest"
             }
         }
         if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\ViGEmBus") {
-            Write-Ok "ViGEmBus kurulumu tamamlandi."
+            Write-Ok "ViGEmBus installation is complete."
         } else {
-            Write-Warn "ViGEmBus henuz algilanmadi; gerekiyorsa kurulumu manuel tamamlayabilirsiniz."
+            Write-Warn "ViGEmBus was not detected yet; you can complete the installation manually if needed."
         }
     } else {
-        Write-Info "ViGEmBus atlandi (Touchpad, Klavye ve Ekran ozellikleri yine de calisir)."
+        Write-Info "ViGEmBus skipped (Touchpad, Keyboard, and Remote Screen features will still work)."
     }
 }
 
@@ -297,13 +297,13 @@ if (Test-Path -LiteralPath $venvPy) {
     Pop-Location
 }
 if ($adbFound) {
-    Write-Ok "ADB (USB kablo koprusu) hazir."
+    Write-Ok "ADB (USB cable bridge) is ready."
 } elseif ($SkipDrivers) {
-    Write-Warn "ADB kontrolu atlandi (-SkipDrivers)."
+    Write-Warn "ADB check skipped (-SkipDrivers)."
 } elseif ($DryRun) {
-    Write-Warn "ADB bulunamadi (gercek kurulumda Google platform-tools indirme secenegi sunulur)."
+    Write-Warn "ADB was not found (a full setup would offer to download Google platform-tools)."
 } else {
-    $wantAdb = Read-YesNo -Prompt "USB kablo baglantisi icin Google ADB (platform-tools, ~7 MB) indirilsin mi? [E/h]" -DefaultYes $true
+    $wantAdb = Read-YesNo -Prompt "Download Google ADB (platform-tools, ~7 MB) for USB connections? [Y/n]" -DefaultYes $true
     if ($wantAdb) {
         Push-Location $pcDir
         $prevPref = $ErrorActionPreference
@@ -313,12 +313,12 @@ if ($adbFound) {
         $ErrorActionPreference = $prevPref
         Pop-Location
         if ($adbExit -eq 0) {
-            Write-Ok "ADB kuruldu (pc\tools\platform-tools)."
+            Write-Ok "ADB installed (pc\tools\platform-tools)."
         } else {
-            Write-Warn "ADB indirilemedi; VeloDeck panelindeki 'Install ADB' butonuyla tekrar deneyebilirsiniz."
+            Write-Warn "ADB could not be downloaded; try again with the 'Install ADB' button in the VeloDeck panel."
         }
     } else {
-        Write-Info "ADB atlandi (Wi-Fi baglantisi yine de calisir)."
+        Write-Info "ADB skipped (Wi-Fi connections will still work)."
     }
 }
 
@@ -326,35 +326,35 @@ $vjoyDll = Join-Path $env:ProgramFiles "vJoy\x64\vJoyInterface.dll"
 if (Test-Path -LiteralPath $vjoyDll) {
     $vjoyDev = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -eq "vJoy Device" -or $_.Service -eq "vjoy" } | Select-Object -First 1
     if ($vjoyDev -and $vjoyDev.Status -eq "OK") {
-        Write-Ok "vJoy (DirectInput Direksiyon) surucusu hazir."
+        Write-Ok "The vJoy (DirectInput Wheel) driver is ready."
     } else {
-        Write-Warn "vJoy kurulu fakat cihaz devre disi; VeloDeck panelinden tek tikla etkinlestirebilirsiniz."
+        Write-Warn "vJoy is installed but its device is disabled; enable it from the VeloDeck panel."
     }
 } elseif ($SkipDrivers) {
-    Write-Warn "vJoy kontrolu atlandi (-SkipDrivers)."
+    Write-Warn "vJoy check skipped (-SkipDrivers)."
 } else {
-    Write-Info "Ipucu: Forza'da gercek DirectInput direksiyon algilamasi icin Windows 11 imzali vJoy 2.1.9.1 kurabilirsiniz."
+    Write-Info "Tip: install signed vJoy 2.1.9.1 for Windows 11 to use a DirectInput wheel in Forza."
 }
 
 $obsInstalled = (Test-Path "C:\Program Files\obs-studio\bin\64bit\obs64.exe") -or (Test-Path "HKLM:\SOFTWARE\OBS Studio")
 if ($obsInstalled) {
-    Write-Ok "OBS Studio algilandi (Sanal Kamera destekleniyor)."
+    Write-Ok "OBS Studio detected (Virtual Camera is supported)."
 } else {
-    Write-Info "Ipucu: Sanal Kamera (Webcam) ozelligini kullanacaksaniz OBS Studio kurulu olmalidir."
+    Write-Info "Tip: OBS Studio is required to use the Virtual Camera feature."
 }
 
 # [4/5] Windows Guvenlik Duvari (Yalnizca Ozel ag / Private)
-Write-Info "[4/5] Windows Guvenlik Duvari kontrol ediliyor..."
+Write-Info "[4/5] Checking Windows Firewall..."
 $tcpRule = Get-NetFirewallRule -DisplayName "VeloDeck TCP 8765" -ErrorAction SilentlyContinue
 $udpRule = Get-NetFirewallRule -DisplayName "VeloDeck UDP 8766" -ErrorAction SilentlyContinue
 if ($tcpRule -and $udpRule) {
-    Write-Ok "Windows Guvenlik Duvari kurallari hazir."
+    Write-Ok "Windows Firewall rules are ready."
 } elseif ($SkipFirewall) {
-    Write-Warn "Guvenlik Duvari kurali atlandi (-SkipFirewall)."
+    Write-Warn "Firewall rule setup skipped (-SkipFirewall)."
 } elseif ($DryRun) {
-    Write-Warn "VeloDeck Guvenlik Duvari kurallari eksik (gercek kurulumda Ozel ag icin 8765/8766 izni sorulur)."
+    Write-Warn "VeloDeck Firewall rules are missing (a full setup would request access to ports 8765/8766 on Private networks)."
 } else {
-    $wantFw = Read-YesNo -Prompt "Wi-Fi baglantisi icin Windows Guvenlik Duvari (Ozel ag, port 8765/8766) izni eklensin mi? [E/h]" -DefaultYes $true
+    $wantFw = Read-YesNo -Prompt "Allow VeloDeck through Windows Firewall for Wi-Fi (Private network, ports 8765/8766)? [Y/n]" -DefaultYes $true
     if ($wantFw) {
         $cmds = @()
         if (-not $tcpRule) {
@@ -367,20 +367,20 @@ if ($tcpRule -and $udpRule) {
         try {
             $proc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $fwScript) -Verb RunAs -Wait -PassThru
             if ($proc.ExitCode -eq 0) {
-                Write-Ok "Ozel ag (Private) icin port 8765/8766 izni eklendi."
+                Write-Ok "Firewall access for ports 8765/8766 was added to the Private network profile."
             } else {
-                Write-Warn "Guvenlik Duvari kurali eklenemedi (ilk Wi-Fi baglantisinda Windows sorarsa Ozel aglara izin verin)."
+                Write-Warn "Could not add the Firewall rule (allow Private networks if Windows asks on the first Wi-Fi connection)."
             }
         } catch {
-            Write-Warn "Yonetici izni iptal edildi; ilk Wi-Fi baglantisinda Windows sorarsa Ozel aglara izin verin."
+            Write-Warn "Administrator approval was cancelled; allow Private networks if Windows asks on the first Wi-Fi connection."
         }
     } else {
-        Write-Info "Guvenlik Duvari adimi atlandi."
+        Write-Info "Firewall setup skipped."
     }
 }
 
 # [5/5] Masaustu, Baslat Menusu kisayollari ve istege bagli Windows baslangici
-Write-Info "[5/5] Masaustu ve Baslat Menusu kisayollari kontrol ediliyor..."
+Write-Info "[5/5] Checking Desktop and Start Menu shortcuts..."
 $desktopDir = [Environment]::GetFolderPath("Desktop")
 $startMenuDir = [Environment]::GetFolderPath("Programs")
 $shortcutPaths = @(
@@ -388,9 +388,9 @@ $shortcutPaths = @(
     (Join-Path $startMenuDir "VeloDeck.lnk")
 )
 if ($SkipShortcut) {
-    Write-Warn "Kisayollar atlandi (-SkipShortcut)."
+    Write-Warn "Shortcut creation skipped (-SkipShortcut)."
 } elseif ($DryRun) {
-    Write-Info "DryRun: Kisayollar olusturulacak -> $($shortcutPaths -join ', ')"
+    Write-Info "Dry run: shortcuts will be created -> $($shortcutPaths -join ', ')"
 } else {
     $shell = New-Object -ComObject WScript.Shell
     $iconPath = Join-Path $pcDir "ui\icon.ico"
@@ -402,39 +402,39 @@ if ($SkipShortcut) {
         if (Test-Path -LiteralPath $iconPath) {
             $sc.IconLocation = $iconPath
         }
-        $sc.Description = "VeloDeck Yerel PC Kontrol Merkezi"
+        $sc.Description = "VeloDeck Local PC Control Center"
         $sc.Save()
-        Write-Ok "Kisayol olusturuldu: $scPath"
+        Write-Ok "Shortcut created: $scPath"
     }
 }
 
 $runKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 if ($SkipAutostart) {
-    Write-Warn "Otomatik baslatma adimi atlandi (-SkipAutostart)."
+    Write-Warn "Auto-start setup skipped (-SkipAutostart)."
 } elseif ($DryRun) {
-    Write-Info "DryRun: Istek halinde HKCU Run otomatik baslatma sorulacak (sistem tepsisinde gizli baslatma)."
+    Write-Info "Dry run: you will be asked whether to start VeloDeck minimized to the system tray at sign-in."
 } else {
-    $wantAutostart = Read-YesNo -Prompt "Bilgisayar acildiginda VeloDeck sistem tepsisinde otomatik baslasin mi? [E/h]" -DefaultYes $true
+    $wantAutostart = Read-YesNo -Prompt "Start VeloDeck minimized to the system tray when Windows starts? [Y/n]" -DefaultYes $true
     if ($wantAutostart) {
         if (-not (Test-Path -LiteralPath $runKeyPath)) {
             New-Item -Path $runKeyPath -Force | Out-Null
         }
         $autoCmd = "`"$venvPyw`" `"$pcDir\velodeck.py`" --minimized"
         Set-ItemProperty -Path $runKeyPath -Name "VeloDeck" -Value $autoCmd
-        Write-Ok "Windows acilisinda otomatik baslatma etkinlestirildi (sistem tepsisi)."
+        Write-Ok "Auto-start enabled (VeloDeck will start in the system tray)."
     } else {
         if (Test-Path -LiteralPath $runKeyPath) {
             Remove-ItemProperty -Path $runKeyPath -Name "VeloDeck" -ErrorAction SilentlyContinue
         }
-        Write-Info "Otomatik baslatma atlandi (istediginiz zaman VeloDeck panelinden acabilirsiniz)."
+        Write-Info "Auto-start skipped (you can enable it from the VeloDeck panel later)."
     }
 }
 
 Write-Host ""
 Write-Host "========================================" -ForegroundColor DarkGreen
-Write-Host "  Kurulum Tamamlandi!" -ForegroundColor Green
+Write-Host "  Setup Complete!" -ForegroundColor Green
 Write-Host "========================================" -ForegroundColor DarkGreen
-Write-Host "- PC'yi baslatmak icin Masaustundeki 'VeloDeck' kisayolunu kullanabilirsiniz."
+Write-Host "- Start VeloDeck from the desktop shortcut."
 $apkCandidates = @(
     (Join-Path $rootDir "VeloDeck.apk"),
     (Join-Path $pcDir "VeloDeck.apk"),
@@ -442,12 +442,12 @@ $apkCandidates = @(
 )
 $foundApk = $apkCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 if ($foundApk) {
-    Write-Host "- Android telefona kurmak icin APK hazir: $foundApk"
+    Write-Host "- APK ready to install on your Android phone: $foundApk"
 }
 Write-Host ""
 
 if (-not $NoLaunch -and -not $NonInteractive -and -not $DryRun) {
-    $wantLaunch = Read-YesNo -Prompt "VeloDeck simdi baslatilsin mi? [E/h]" -DefaultYes $true
+    $wantLaunch = Read-YesNo -Prompt "Launch VeloDeck now? [Y/n]" -DefaultYes $true
     if ($wantLaunch) {
         $startBat = Join-Path $pcDir "start_velodeck.bat"
         Start-Process -FilePath $startBat -WorkingDirectory $pcDir
