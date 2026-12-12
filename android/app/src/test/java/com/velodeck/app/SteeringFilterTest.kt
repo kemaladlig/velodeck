@@ -1,9 +1,14 @@
 package com.velodeck.app
 
 import com.velodeck.app.core.PedalMode
+import com.velodeck.app.core.RaceButtonCatalog
+import com.velodeck.app.core.RaceButtonDefaults
+import com.velodeck.app.core.RaceButtonSlot
+import com.velodeck.app.core.RaceLayout
 import com.velodeck.app.core.RacePresets
 import com.velodeck.app.core.SteeringConfig
 import com.velodeck.app.core.SteeringMath
+import com.velodeck.app.core.XInputButtons
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -182,5 +187,29 @@ class SteeringFilterTest {
         assertEquals(0.70f, SteeringMath.mapPedalTouch(150f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
         assertEquals(0.35f, SteeringMath.mapPedalTouch(250f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
         assertEquals(0.10f, SteeringMath.mapPedalTouch(380f, h, PedalMode.STEPPED_3, custom4), 1e-5f)
+    }
+
+    @Test
+    fun raceButtonSlotsResolveSanitizeAndRoundTrip() {
+        val custom = listOf(
+            RaceButtonSlot("left_0", "  CORNER HORN  ", XInputButtons.RIGHT_THUMB, "violet", true),
+            RaceButtonSlot("bottom_1", "BAD", 0x9999, "invalid_color", false)
+        )
+        val resolved = RaceButtonDefaults.resolve(custom, RaceLayout.FORZA)
+        assertEquals(8, resolved.size)
+        val left0 = resolved.first { it.slotId == "left_0" }
+        assertEquals("CORNER HORN", left0.label)
+        assertEquals(XInputButtons.RIGHT_THUMB, left0.bit)
+        assertEquals("violet", left0.accent)
+
+        val bottom1 = resolved.first { it.slotId == "bottom_1" }
+        assertEquals(XInputButtons.START, bottom1.bit)
+        assertEquals("neutral", bottom1.accent)
+        assertEquals(false, bottom1.visible)
+
+        val encoded = RaceButtonDefaults.encodeSlots(custom)
+        val decoded = RaceButtonDefaults.decodeSlots(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("L3", RaceButtonCatalog.shortLabelFor(XInputButtons.LEFT_THUMB))
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
@@ -102,7 +103,6 @@ import com.velodeck.app.core.DEFAULT_PEDAL_STEPS
 import com.velodeck.app.core.PedalMode
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.SliderBehavior
-import com.velodeck.app.core.SteerButtonMode
 import com.velodeck.app.core.SteeringMath
 import com.velodeck.app.core.WidgetAccent
 import com.velodeck.app.core.WidgetBinding
@@ -997,8 +997,8 @@ fun CustomControllerScreen(
                                 deadzone = 0.04f,
                                 stepped = false,
                                 steerStrength = 1.0f,
-                                steerMode = SteerButtonMode.ARCADE,
-                                steerRampMs = 450,
+                                steerStepped = false,
+                                steerSteps = listOf(35, 70, 100),
                                 keyboardKey = "w",
                                 keyboardMods = ""
                             )
@@ -1052,56 +1052,132 @@ fun CustomControllerScreen(
                 when (cur.type) {
                     CustomWidgetType.BUTTON -> {
                         if (cur.binding.isSteerButton) {
-                            Text("Steering Behavior", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                SteerButtonMode.entries.forEach { mode ->
-                                    val active = cur.steerMode == mode
+                            val pctInt = (cur.steerStrength.coerceIn(0.05f, 1.0f) * 100f).roundToInt()
+                            val cleanSteerSteps = SteeringMath.sanitizePedalSteps(cur.steerSteps)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Turn Percentage", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                                Text(
+                                    text = if (cur.steerStepped) {
+                                        cleanSteerSteps.joinToString("% / ") + "%"
+                                    } else {
+                                        "%$pctInt"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = VeloColors.Cyan
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                listOf(25, 50, 75, 100).forEach { presetPct ->
+                                    val active = !cur.steerStepped && pctInt == presetPct
                                     Surface(
-                                        onClick = { patchWidget(cur.copy(steerMode = mode)) },
+                                        onClick = {
+                                            patchWidget(
+                                                cur.copy(
+                                                    steerStepped = false,
+                                                    steerStrength = presetPct / 100f
+                                                )
+                                            )
+                                        },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(10.dp),
                                         color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
                                         border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
                                     ) {
                                         Text(
-                                            text = mode.label,
+                                            text = "%$presetPct",
                                             textAlign = TextAlign.Center,
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.labelLarge,
                                             color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
-                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                            modifier = Modifier.padding(vertical = 8.dp)
                                         )
                                     }
                                 }
                             }
-                            Text(
-                                text = cur.steerMode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = VeloColors.TextSecondary
-                            )
-                            Column {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Steering Power", style = MaterialTheme.typography.bodyMedium)
-                                    Text("%${(cur.steerStrength * 100).roundToInt()}", style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
-                                }
-                                Slider(
-                                    value = cur.steerStrength,
-                                    onValueChange = { patchWidget(cur.copy(steerStrength = it)) },
-                                    valueRange = 0.25f..1.0f,
-                                    colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
-                                )
-                            }
-                            if (cur.steerMode == SteerButtonMode.PROGRESSIVE) {
-                                Column {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Ramp Time", style = MaterialTheme.typography.bodySmall)
-                                        Text("${cur.steerRampMs} ms", style = MaterialTheme.typography.bodySmall, color = VeloColors.Cyan)
+                            if (!cur.steerStepped) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            val nextPct = (pctInt - 5).coerceIn(5, 100)
+                                            patchWidget(cur.copy(steerStrength = nextPct / 100f))
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.Remove, contentDescription = "Decrease 5%", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
+                                        }
                                     }
                                     Slider(
-                                        value = cur.steerRampMs.toFloat(),
-                                        onValueChange = { patchWidget(cur.copy(steerRampMs = it.roundToInt())) },
-                                        valueRange = 120f..1500f,
+                                        value = pctInt.toFloat(),
+                                        onValueChange = {
+                                            val snapped = it.roundToInt().coerceIn(5, 100)
+                                            patchWidget(cur.copy(steerStrength = snapped / 100f))
+                                        },
+                                        valueRange = 5f..100f,
+                                        modifier = Modifier.weight(1f),
                                         colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
                                     )
+                                    Surface(
+                                        onClick = {
+                                            val nextPct = (pctInt + 5).coerceIn(5, 100)
+                                            patchWidget(cur.copy(steerStrength = nextPct / 100f))
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.Add, contentDescription = "Increase 5%", tint = VeloColors.TextPrimary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Stepped Zones", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Split this button into multiple turn % zones", style = MaterialTheme.typography.bodySmall, color = VeloColors.TextSecondary)
+                                }
+                                Switch(
+                                    checked = cur.steerStepped,
+                                    onCheckedChange = { patchWidget(cur.copy(steerStepped = it)) }
+                                )
+                            }
+                            if (cur.steerStepped) {
+                                val stepPresets = listOf(
+                                    listOf(25, 50, 100),
+                                    listOf(35, 70, 100),
+                                    listOf(20, 40, 60, 100)
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    stepPresets.forEach { preset ->
+                                        val active = cleanSteerSteps == preset
+                                        Surface(
+                                            onClick = { patchWidget(cur.copy(steerSteps = preset)) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                            border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong)
+                                        ) {
+                                            Text(
+                                                text = preset.joinToString("/"),
+                                                textAlign = TextAlign.Center,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -1806,14 +1882,6 @@ private fun RenderCustomWidget(
     val accent = accentColor(widget.accent)
     val shape = composeShape(widget.shape)
     val curWidget by rememberUpdatedState(widget)
-    val scope = rememberCoroutineScope()
-    var steerRampJob by remember { mutableStateOf<Job?>(null) }
-    DisposableEffect(editMode) {
-        onDispose {
-            steerRampJob?.cancel()
-            steerRampJob = null
-        }
-    }
 
     when (widget.type) {
         CustomWidgetType.BUTTON -> {
@@ -1837,71 +1905,66 @@ private fun RenderCustomWidget(
                                 widget.binding,
                                 widget.toggleMode,
                                 widget.steerStrength,
-                                widget.steerMode,
-                                widget.steerRampMs
+                                widget.steerStepped,
+                                widget.steerSteps
                             ) {
                                 awaitEachGesture {
                                     var wasDown = false
+                                    var lastSteerOut = 0f
                                     var toggled = output.buttonMask != 0
-                                    while (true) {
-                                        val ev = awaitPointerEvent()
-                                        val down = ev.changes.any { it.pressed }
-                                        ev.changes.forEach { it.consume() }
-                                        val binding = curWidget.binding
-                                        if (binding.isSteerButton) {
-                                            if (down) {
-                                                if (!wasDown) {
-                                                    wasDown = true
-                                                    onHaptic()
-                                                    steerRampJob?.cancel()
-                                                    val s = curWidget.steerStrength.coerceIn(0.25f, 1.0f)
-                                                    val sign = if (binding == WidgetBinding.STEER_LEFT) -1f else 1f
-                                                    if (curWidget.steerMode == SteerButtonMode.PROGRESSIVE) {
-                                                        val startedAt = System.currentTimeMillis()
-                                                        val rampMs = curWidget.steerRampMs.coerceIn(120, 1500)
-                                                        steerRampJob = scope.launch {
-                                                            while (isActive) {
-                                                                val frac = CustomControllerMath.steerRampFraction(
-                                                                    elapsedMs = System.currentTimeMillis() - startedAt,
-                                                                    rampMs = rampMs
-                                                                )
-                                                                onOutputChange(WidgetOutput(x = sign * s * frac))
-                                                                delay(16)
-                                                            }
-                                                        }
-                                                    } else {
-                                                        onOutputChange(WidgetOutput(x = sign * s))
+                                    try {
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            val pressedChanges = ev.changes.filter { it.pressed }
+                                            val down = pressedChanges.isNotEmpty()
+                                            ev.changes.forEach { it.consume() }
+                                            val binding = curWidget.binding
+                                            if (binding.isSteerButton) {
+                                                if (down) {
+                                                    val ptr = pressedChanges.first()
+                                                    val nextVal = CustomControllerMath.mapSteerButtonOutput(
+                                                        touchX = ptr.position.x,
+                                                        width = size.width.toFloat(),
+                                                        widget = curWidget
+                                                    )
+                                                    if (!wasDown || (curWidget.steerStepped && abs(nextVal - lastSteerOut) > 0.01f)) {
+                                                        wasDown = true
+                                                        lastSteerOut = nextVal
+                                                        onHaptic()
                                                     }
+                                                    onOutputChange(WidgetOutput(x = nextVal))
+                                                } else {
+                                                    onOutputChange(WidgetOutput())
+                                                    break
                                                 }
-                                            } else {
-                                                steerRampJob?.cancel()
-                                                steerRampJob = null
-                                                onOutputChange(WidgetOutput())
-                                                break
+                                                continue
                                             }
-                                            continue
-                                        }
-                                        val bit = binding.buttonBit
-                                        if (curWidget.toggleMode) {
-                                            if (down && !wasDown) {
-                                                wasDown = true
-                                                toggled = !toggled
-                                                onHaptic()
-                                                onOutputChange(WidgetOutput(buttonMask = if (toggled) bit else 0))
-                                            } else if (!down) {
-                                                break
-                                            }
-                                        } else {
-                                            if (down) {
-                                                if (!wasDown) {
+                                            val bit = binding.buttonBit
+                                            if (curWidget.toggleMode) {
+                                                if (down && !wasDown) {
                                                     wasDown = true
+                                                    toggled = !toggled
                                                     onHaptic()
+                                                    onOutputChange(WidgetOutput(buttonMask = if (toggled) bit else 0))
+                                                } else if (!down) {
+                                                    break
                                                 }
-                                                onOutputChange(WidgetOutput(buttonMask = bit))
                                             } else {
-                                                onOutputChange(WidgetOutput(buttonMask = 0))
-                                                break
+                                                if (down) {
+                                                    if (!wasDown) {
+                                                        wasDown = true
+                                                        onHaptic()
+                                                    }
+                                                    onOutputChange(WidgetOutput(buttonMask = bit))
+                                                } else {
+                                                    onOutputChange(WidgetOutput(buttonMask = 0))
+                                                    break
+                                                }
                                             }
+                                        }
+                                    } finally {
+                                        if (curWidget.binding.isSteerButton || !curWidget.toggleMode) {
+                                            onOutputChange(WidgetOutput())
                                         }
                                     }
                                 }
@@ -1911,27 +1974,68 @@ private fun RenderCustomWidget(
                         }
                     )
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = widget.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (active) accent else VeloColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (widget.toggleMode) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (widget.binding.isSteerButton && widget.steerStepped) {
+                        val clean = SteeringMath.sanitizePedalSteps(widget.steerSteps)
+                        val ordered = if (widget.binding == WidgetBinding.STEER_LEFT) clean.reversed() else clean
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            ordered.forEachIndexed { idx, zonePct ->
+                                val zoneActive = active && abs(abs(output.x) - zonePct / 100f) < 0.02f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                        .background(if (zoneActive) accent.copy(alpha = 0.24f) else Color.Transparent)
+                                        .padding(bottom = 4.dp),
+                                    contentAlignment = Alignment.BottomCenter
+                                ) {
+                                    Text(
+                                        text = "%$zonePct",
+                                        fontSize = 9.sp,
+                                        fontWeight = if (zoneActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (zoneActive) accent else VeloColors.TextSecondary
+                                    )
+                                }
+                                if (idx < ordered.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .weight(0.01f, fill = false)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
                         Text(
-                            text = if (active) "LOCKED" else "LATCH",
-                            fontSize = 9.sp,
-                            color = if (active) accent else VeloColors.TextSecondary
+                            text = widget.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) accent else VeloColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (widget.binding.isSteerButton && !widget.steerStepped) {
+                            val pctText = "%${(widget.steerStrength.coerceIn(0.05f, 1.0f) * 100f).roundToInt()}"
+                            Text(
+                                text = pctText,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) accent else VeloColors.Cyan
+                            )
+                        } else if (widget.toggleMode) {
+                            Text(
+                                text = if (active) "LOCKED" else "LATCH",
+                                fontSize = 9.sp,
+                                color = if (active) accent else VeloColors.TextSecondary
+                            )
+                        }
                     }
                 }
             }

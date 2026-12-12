@@ -287,4 +287,57 @@ class CustomControllerModelTest {
         assertTrue(keyWidgets.any { it.keyboardKey == "space" })
         assertTrue(keyWidgets.all { it.binding == WidgetBinding.KEYBOARD_KEY })
     }
+
+    @Test
+    fun steerButtonPercentageAndSteppedZonesMapCleanly() {
+        val fixedLeft = CustomWidget(
+            id = "sl_35",
+            type = CustomWidgetType.BUTTON,
+            binding = WidgetBinding.STEER_LEFT,
+            label = "SOL",
+            x = 0f, y = 0f, w = 0.2f, h = 0.3f,
+            steerStrength = 0.35f,
+            steerStepped = false
+        )
+        assertEquals(-0.35f, CustomControllerMath.mapSteerButtonOutput(50f, 200f, fixedLeft), 1e-5f)
+
+        val tinyRight = CustomControllerMath.clampWidget(
+            fixedLeft.copy(binding = WidgetBinding.STEER_RIGHT, steerStrength = 0.01f)
+        )
+        assertEquals(0.05f, tinyRight.steerStrength, 1e-5f)
+        assertEquals(0.05f, CustomControllerMath.mapSteerButtonOutput(10f, 100f, tinyRight), 1e-5f)
+
+        // Stepped zones: STEER_RIGHT increases left -> right; STEER_LEFT increases right -> left
+        val steppedRight = CustomWidget(
+            id = "sr_step",
+            type = CustomWidgetType.BUTTON,
+            binding = WidgetBinding.STEER_RIGHT,
+            label = "SAĞ",
+            x = 0.2f, y = 0f, w = 0.2f, h = 0.3f,
+            steerStepped = true,
+            steerSteps = listOf(25, 50, 100)
+        )
+        assertEquals(0.25f, CustomControllerMath.mapSteerButtonOutput(15f, 300f, steppedRight), 1e-5f)
+        assertEquals(0.50f, CustomControllerMath.mapSteerButtonOutput(150f, 300f, steppedRight), 1e-5f)
+        assertEquals(1.00f, CustomControllerMath.mapSteerButtonOutput(285f, 300f, steppedRight), 1e-5f)
+
+        val steppedLeft = steppedRight.copy(id = "sl_step", binding = WidgetBinding.STEER_LEFT)
+        assertEquals(-1.00f, CustomControllerMath.mapSteerButtonOutput(15f, 300f, steppedLeft), 1e-5f)
+        assertEquals(-0.50f, CustomControllerMath.mapSteerButtonOutput(150f, 300f, steppedLeft), 1e-5f)
+        assertEquals(-0.25f, CustomControllerMath.mapSteerButtonOutput(285f, 300f, steppedLeft), 1e-5f)
+
+        // Multiple left steer buttons at different percentages aggregate cleanly
+        val left30 = fixedLeft.copy(id = "l30", steerStrength = 0.30f)
+        val left100 = fixedLeft.copy(id = "l100", steerStrength = 1.00f)
+        val agg30 = CustomControllerMath.aggregateRace(listOf(left30, left100), mapOf("l30" to WidgetOutput(x = -0.30f)))
+        assertEquals(-0.30f, agg30.steer, 1e-5f)
+        val agg100 = CustomControllerMath.aggregateRace(listOf(left30, left100), mapOf("l100" to WidgetOutput(x = -1.00f)))
+        assertEquals(-1.00f, agg100.steer, 1e-5f)
+
+        val layout = CustomControllerLayout("step_btn", "Stepped", ControllerOutputMode.RACE, false, listOf(steppedLeft))
+        val decoded = CustomControllerMath.decodeSingleLayout(CustomControllerMath.encodeSingleLayout(layout))
+        assertNotNull(decoded)
+        assertTrue(decoded!!.widgets.first().steerStepped)
+        assertEquals(listOf(25, 50, 100), decoded.widgets.first().steerSteps)
+    }
 }

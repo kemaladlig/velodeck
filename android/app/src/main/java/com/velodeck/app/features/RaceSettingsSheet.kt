@@ -100,6 +100,7 @@ fun RaceSettingsSheet(
     onSaveCustomPreset: (name: String, overwriteId: String?) -> Unit,
     onRenameCustomPreset: (id: String, newName: String) -> Unit,
     onDeleteCustomPreset: (id: String) -> Unit,
+    onOpenButtonEditor: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val cfg = profile.steering
@@ -373,6 +374,12 @@ fun RaceSettingsSheet(
                         )
                     }
                 }
+                ActionPillButton(
+                    label = "Customize Wheel Buttons",
+                    icon = Icons.Rounded.Edit,
+                    accent = VeloColors.Cyan,
+                    onClick = onOpenButtonEditor
+                )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

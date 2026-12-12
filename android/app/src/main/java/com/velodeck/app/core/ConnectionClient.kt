@@ -509,13 +509,15 @@ class ConnectionClient(context: Context) {
             steering = cfg,
             pedalMode = PedalMode.fromWire(prefs.getString("race_pedal_mode", defaultPedal)),
             pedalSteps = parsePedalStepsPrefsString(prefs.getString("race_pedal_steps", null)),
-            layout = RaceLayout.fromWire(prefs.getString("race_layout", RaceLayout.FORZA.wireName))
+            layout = RaceLayout.fromWire(prefs.getString("race_layout", RaceLayout.FORZA.wireName)),
+            buttonSlots = RaceButtonDefaults.decodeSlots(prefs.getString("race_button_slots_json", null))
         )
     }
 
     fun saveRaceProfile(profile: RaceProfile, syncToPc: Boolean = true) {
         val sanitizedCurve = SteeringMath.sanitizeCustomCurve(profile.steering.customCurve)
         val sanitizedSteps = SteeringMath.sanitizePedalSteps(profile.pedalSteps)
+        val encodedSlots = RaceButtonDefaults.encodeSlots(profile.buttonSlots)
         prefs.edit()
             .putString("race_preset", profile.presetId)
             .putFloat("race_sensitivity", profile.steering.sensitivity.coerceIn(0.5f, 2.0f))
@@ -529,6 +531,7 @@ class ConnectionClient(context: Context) {
             .putString("race_pedal_mode", profile.pedalMode.wireName)
             .putString("race_pedal_steps", sanitizedSteps.joinToString(","))
             .putString("race_layout", profile.layout.wireName)
+            .putString("race_button_slots_json", encodedSlots)
             .apply()
         if (syncToPc) {
             sendRaceSettings(
@@ -548,7 +551,7 @@ class ConnectionClient(context: Context) {
         SteeringMath.sanitizeCustomCurve(s.customCurve).forEach { curveArr.put(it.toDouble()) }
         val stepsArr = JSONArray()
         SteeringMath.sanitizePedalSteps(preset.profile.pedalSteps).forEach { stepsArr.put(it) }
-        return JSONObject()
+        val obj = JSONObject()
             .put("id", preset.id)
             .put("name", preset.label)
             .put("sensitivity", s.sensitivity.toDouble())
@@ -562,6 +565,10 @@ class ConnectionClient(context: Context) {
             .put("layout", preset.profile.layout.wireName)
             .put("custom_curve_enabled", s.customCurveEnabled)
             .put("custom_curve", curveArr)
+        if (preset.profile.buttonSlots.isNotEmpty()) {
+            obj.put("button_slots", RaceButtonDefaults.encodeSlots(preset.profile.buttonSlots))
+        }
+        return obj
     }
 
     private fun jsonToCustomPreset(obj: JSONObject): RacePreset? {
@@ -583,6 +590,8 @@ class ConnectionClient(context: Context) {
             customCurve = parseCurveJson(obj.optJSONArray("custom_curve"))
         )
         val subtitle = if (cfg.customCurveEnabled) "Custom curve" else "Saved custom profile"
+        val slotsRaw = obj.optString("button_slots", "")
+        val slots = RaceButtonDefaults.decodeSlots(slotsRaw)
         return RacePreset(
             id = id,
             label = name,
@@ -592,7 +601,8 @@ class ConnectionClient(context: Context) {
                 steering = cfg,
                 pedalMode = PedalMode.fromWire(obj.optString("pedal_mode", PedalMode.ANALOG_UP.wireName)),
                 pedalSteps = parsePedalStepsJson(obj.optJSONArray("pedal_steps")),
-                layout = RaceLayout.fromWire(obj.optString("layout", RaceLayout.FORZA.wireName))
+                layout = RaceLayout.fromWire(obj.optString("layout", RaceLayout.FORZA.wireName)),
+                buttonSlots = slots
             ),
             isCustom = true
         )
@@ -872,7 +882,8 @@ class ConnectionClient(context: Context) {
                                 ),
                                 pedalMode = PedalMode.fromWire(obj.optString("pedal_mode", base.pedalMode.wireName)),
                                 pedalSteps = if (obj.has("pedal_steps")) parsePedalStepsJson(obj.optJSONArray("pedal_steps")) else base.pedalSteps,
-                                layout = RaceLayout.fromWire(obj.optString("layout", base.layout.wireName))
+                                layout = RaceLayout.fromWire(obj.optString("layout", base.layout.wireName)),
+                                buttonSlots = base.buttonSlots
                             )
                             saveRaceProfile(parsed, syncToPc = false)
                             _remoteRaceProfile.tryEmit(parsed)

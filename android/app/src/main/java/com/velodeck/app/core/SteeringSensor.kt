@@ -9,6 +9,9 @@ import android.view.Surface
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -36,6 +39,112 @@ enum class RaceLayout(val wireName: String, val shortLabel: String) {
     companion object {
         fun fromWire(value: String?): RaceLayout =
             entries.firstOrNull { it.wireName == value } ?: FORZA
+    }
+}
+
+@Serializable
+data class RaceButtonSlot(
+    val slotId: String,
+    val label: String,
+    val bit: Int,
+    val accent: String = "neutral",
+    val visible: Boolean = true
+)
+
+object RaceButtonCatalog {
+    data class BindingOption(val bit: Int, val shortLabel: String, val displayName: String)
+
+    val options: List<BindingOption> = listOf(
+        BindingOption(XInputButtons.A, "A", "A"),
+        BindingOption(XInputButtons.B, "B", "B"),
+        BindingOption(XInputButtons.X, "X", "X"),
+        BindingOption(XInputButtons.Y, "Y", "Y"),
+        BindingOption(XInputButtons.LB, "LB", "LB"),
+        BindingOption(XInputButtons.RB, "RB", "RB"),
+        BindingOption(XInputButtons.BACK, "BACK", "BACK / MAP"),
+        BindingOption(XInputButtons.START, "START", "START / MENU"),
+        BindingOption(XInputButtons.LEFT_THUMB, "L3", "L3 (LS)"),
+        BindingOption(XInputButtons.RIGHT_THUMB, "R3", "R3 (RS)"),
+        BindingOption(XInputButtons.DPAD_UP, "▲", "D-Pad Up"),
+        BindingOption(XInputButtons.DPAD_DOWN, "▼", "D-Pad Down"),
+        BindingOption(XInputButtons.DPAD_LEFT, "◀", "D-Pad Left"),
+        BindingOption(XInputButtons.DPAD_RIGHT, "▶", "D-Pad Right")
+    )
+
+    val validBits: Set<Int> = options.map { it.bit }.toSet()
+
+    val accentKeys: List<String> = listOf("neutral", "cyan", "emerald", "amber", "crimson", "violet")
+
+    fun shortLabelFor(bit: Int): String =
+        options.firstOrNull { it.bit == bit }?.shortLabel ?: "?"
+}
+
+object RaceButtonDefaults {
+    val slotOrder: List<String> = listOf(
+        "left_0", "left_1", "left_2",
+        "right_0", "right_1", "right_2",
+        "bottom_0", "bottom_1"
+    )
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    fun forLayout(layout: RaceLayout): List<RaceButtonSlot> = when (layout) {
+        RaceLayout.FORZA -> listOf(
+            RaceButtonSlot("left_0", "GEAR -", XInputButtons.X, "neutral"),
+            RaceButtonSlot("left_1", "HANDBRAKE", XInputButtons.A, "crimson"),
+            RaceButtonSlot("left_2", "REWIND", XInputButtons.Y, "amber"),
+            RaceButtonSlot("right_0", "GEAR +", XInputButtons.B, "cyan"),
+            RaceButtonSlot("right_1", "CAMERA", XInputButtons.RB, "neutral"),
+            RaceButtonSlot("right_2", "CLUTCH", XInputButtons.LB, "neutral"),
+            RaceButtonSlot("bottom_0", "MAP", XInputButtons.BACK, "neutral"),
+            RaceButtonSlot("bottom_1", "MENU", XInputButtons.START, "neutral")
+        )
+        RaceLayout.CLASSIC -> listOf(
+            RaceButtonSlot("left_0", "GEAR -", XInputButtons.LB, "neutral"),
+            RaceButtonSlot("left_1", "HANDBRAKE", XInputButtons.A, "crimson"),
+            RaceButtonSlot("left_2", "REWIND", XInputButtons.Y, "amber"),
+            RaceButtonSlot("right_0", "GEAR +", XInputButtons.RB, "neutral"),
+            RaceButtonSlot("right_1", "NITRO", XInputButtons.B, "cyan"),
+            RaceButtonSlot("right_2", "ACTION", XInputButtons.X, "neutral"),
+            RaceButtonSlot("bottom_0", "MAP", XInputButtons.BACK, "neutral"),
+            RaceButtonSlot("bottom_1", "MENU", XInputButtons.START, "neutral")
+        )
+    }
+
+    fun sanitizeSlot(slot: RaceButtonSlot, fallback: RaceButtonSlot): RaceButtonSlot {
+        val safeBit = if (slot.bit in RaceButtonCatalog.validBits) slot.bit else fallback.bit
+        val safeAccent = if (slot.accent in RaceButtonCatalog.accentKeys) slot.accent else fallback.accent
+        val safeLabel = slot.label.trim().take(14).ifBlank { RaceButtonCatalog.shortLabelFor(safeBit) }
+        return RaceButtonSlot(
+            slotId = fallback.slotId,
+            label = safeLabel,
+            bit = safeBit,
+            accent = safeAccent,
+            visible = slot.visible
+        )
+    }
+
+    fun resolve(slots: List<RaceButtonSlot>, layout: RaceLayout): List<RaceButtonSlot> {
+        val defaults = forLayout(layout)
+        if (slots.isEmpty()) return defaults
+        val byId = slots.associateBy { it.slotId }
+        return defaults.map { def ->
+            val custom = byId[def.slotId]
+            if (custom != null) sanitizeSlot(custom, def) else def
+        }
+    }
+
+    fun encodeSlots(slots: List<RaceButtonSlot>): String =
+        if (slots.isEmpty()) "" else json.encodeToString(slots)
+
+    fun decodeSlots(raw: String?): List<RaceButtonSlot> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            json.decodeFromString<List<RaceButtonSlot>>(raw)
+        }.getOrDefault(emptyList())
     }
 }
 
@@ -72,8 +181,12 @@ data class RaceProfile(
     val steering: SteeringConfig = SteeringConfig(),
     val pedalMode: PedalMode = PedalMode.ANALOG_UP,
     val pedalSteps: List<Int> = DEFAULT_PEDAL_STEPS,
-    val layout: RaceLayout = RaceLayout.FORZA
-)
+    val layout: RaceLayout = RaceLayout.FORZA,
+    val buttonSlots: List<RaceButtonSlot> = emptyList()
+) {
+    fun resolvedButtonSlots(): List<RaceButtonSlot> =
+        RaceButtonDefaults.resolve(buttonSlots, layout)
+}
 
 data class RacePreset(
     val id: String,

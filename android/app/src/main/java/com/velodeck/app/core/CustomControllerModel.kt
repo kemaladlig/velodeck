@@ -218,6 +218,8 @@ data class CustomWidget(
     val steerStrength: Float = 1.0f,
     val steerMode: SteerButtonMode = SteerButtonMode.ARCADE,
     val steerRampMs: Int = 450,
+    val steerStepped: Boolean = false,
+    val steerSteps: List<Int> = listOf(35, 70, 100),
     /** KEY_BUTTON only: PC key wire name ("w", "space", "f5", ...). */
     val keyboardKey: String = "w",
     /** KEY_BUTTON only: comma-joined modifier wire names ("shift,ctrl"), canonical order. */
@@ -680,8 +682,9 @@ object CustomControllerMath {
             deadzone = dz,
             binding = safeBinding,
             pedalSteps = SteeringMath.sanitizePedalSteps(widget.pedalSteps),
-            steerStrength = widget.steerStrength.coerceIn(0.25f, 1.0f),
+            steerStrength = widget.steerStrength.coerceIn(0.05f, 1.0f),
             steerRampMs = widget.steerRampMs.coerceIn(120, 1500),
+            steerSteps = SteeringMath.sanitizePedalSteps(widget.steerSteps),
             keyboardKey = KeyboardKeyCatalog.normalizeKey(widget.keyboardKey),
             keyboardMods = KeyboardKeyCatalog.normalizeMods(widget.keyboardMods),
             label = widget.label.take(24).ifBlank { safeBinding.label }
@@ -704,6 +707,28 @@ object CustomControllerMath {
         val ramp = rampMs.coerceAtLeast(1)
         val t = (elapsedMs.toFloat() / ramp).coerceIn(0f, 1f)
         return 0.35f + 0.65f * t
+    }
+
+    /**
+     * Maps a STEER_LEFT / STEER_RIGHT button touch directly to signed steering in [-1.0, 1.0]
+     * using either a fixed percentage (`steerStrength` in 5%..100%) or horizontal stepped zones.
+     * For STEER_LEFT, outer-left edge is sharpest; for STEER_RIGHT, outer-right edge is sharpest.
+     */
+    fun mapSteerButtonOutput(
+        touchX: Float,
+        width: Float,
+        widget: CustomWidget
+    ): Float {
+        val sign = if (widget.binding == WidgetBinding.STEER_LEFT) -1f else 1f
+        if (!widget.steerStepped) {
+            return sign * widget.steerStrength.coerceIn(0.05f, 1.0f)
+        }
+        val clean = SteeringMath.sanitizePedalSteps(widget.steerSteps)
+        val w = width.coerceAtLeast(1f)
+        val frac = (touchX / w).coerceIn(0f, 0.9999f)
+        val directedFrac = if (widget.binding == WidgetBinding.STEER_LEFT) (1f - frac) else frac
+        val idx = (directedFrac * clean.size).toInt().coerceIn(0, clean.size - 1)
+        return sign * (clean[idx] / 100f)
     }
 
     fun mapSliderTouch(
