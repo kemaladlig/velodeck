@@ -6,6 +6,8 @@ import sys
 import time
 from pathlib import Path
 
+from .paths import is_frozen
+
 try:
     import winreg
 except ImportError:  # pragma: no cover
@@ -30,7 +32,10 @@ def _invalidate_status_cache() -> None:
 
 
 def build_autostart_command(minimized: bool = True, pc_dir: Path | None = None) -> str:
-    """Build the quoted HKCU Run command preferring .venv pythonw.exe."""
+    """Build the quoted HKCU Run command preferring frozen VeloDeck.exe or .venv pythonw.exe."""
+    flag = " --minimized" if minimized else ""
+    if pc_dir is None and is_frozen():
+        return f'"{Path(sys.executable).resolve()}"{flag}'
     base_dir = (pc_dir or Path(__file__).resolve().parents[1]).resolve()
     venv_pyw = base_dir / ".venv" / "Scripts" / "pythonw.exe"
     venv_py = base_dir / ".venv" / "Scripts" / "python.exe"
@@ -42,7 +47,6 @@ def build_autostart_command(minimized: bool = True, pc_dir: Path | None = None) 
         py_exe = Path(sys.executable).resolve()
 
     script_path = base_dir / "velodeck.py"
-    flag = " --minimized" if minimized else ""
     return f'"{py_exe}" "{script_path}"{flag}'
 
 

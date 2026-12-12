@@ -2253,3 +2253,157 @@ def test_pc_media_permissions_and_ws_guards(tmp_path) -> None:
         assert res_off.json()["pc_media"]["allow_remote_media"] is False
     finally:
         rt.shutdown()
+
+
+def test_paths_dev_vs_frozen_and_autostart(tmp_path, monkeypatch) -> None:
+    import sys as _sys
+    from pathlib import Path
+    from server import autostart as auto_mod
+    from server import paths as paths_mod
+
+    assert paths_mod.is_frozen() is False
+    assert paths_mod.install_dir() == Path(__file__).resolve().parents[1]
+    assert paths_mod.bundled_ui_dir().is_dir()
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    assert paths_mod.user_data_dir() == tmp_path / "LocalAppData" / "VeloDeck"
+
+    fake_install = tmp_path / "Prog" / "VeloDeck"
+    fake_meipass = fake_install / "_internal"
+    (fake_meipass / "ui").mkdir(parents=True)
+    monkeypatch.setattr(_sys, "frozen", True, raising=False)
+    monkeypatch.setattr(_sys, "_MEIPASS", str(fake_meipass), raising=False)
+    monkeypatch.setattr(_sys, "executable", str(fake_install / "VeloDeck.exe"))
+
+    assert paths_mod.is_frozen() is True
+    assert paths_mod.install_dir() == fake_install
+    assert paths_mod.resource_dir() == fake_meipass
+    assert paths_mod.bundled_ui_dir() == fake_meipass / "ui"
+    assert auto_mod.build_autostart_command(minimized=True) == f'"{fake_install / "VeloDeck.exe"}" --minimized'
+
+
+def test_updater_sha256_and_frozen_installer_update(tmp_path, monkeypatch) -> None:
+    import hashlib
+    import threading
+    from server import updater as upd_mod
+
+    payload = b"MZ-fake-velodeck-setup-binary"
+    digest = hashlib.sha256(payload).hexdigest()
+    sums_text = (
+        f"{digest}  VeloDeck-Setup-v2.0.0.exe\n"
+        f"{'0' * 64}  VeloDeck.apk\n"
+    )
+    assert upd_mod.parse_sha256sums(sums_text, "VeloDeck-Setup-v2.0.0.exe") == digest
+    assert upd_mod.parse_sha256sums(sums_text, "missing.exe") is None
+
+    sample = tmp_path / "installer.exe"
+    sample.write_bytes(payload)
+    assert upd_mod.verify_sha256(sample, digest) is True
+    assert upd_mod.verify_sha256(sample, "f" * 64) is False
+
+    # Reject non-GitHub or non-.exe URLs
+    ok_bad, _ = upd_mod.apply_pc_installer_update("https://evil.example.com/VeloDeck-Setup.exe")
+    assert ok_bad is False
+    ok_zip, _ = upd_mod.apply_pc_installer_update("https://github.com/kemaladlig/velodeck/releases/download/v2.0.0/VeloDeck.zip")
+    assert ok_zip is False
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "LocalAppData"))
+    monkeypatch.setattr(upd_mod, "is_frozen", lambda: True)
+
+    release_json = {
+        "tag_name": "v2.0.0",
+        "html_url": "https://github.com/kemaladlig/velodeck/releases/tag/v2.0.0",
+        "body": "Installer release",
+        "assets": [
+            {
+                "name": "VeloDeck-Setup-v2.0.0.exe",
+                "browser_download_url": "https://github.com/kemaladlig/velodeck/releases/download/v2.0.0/VeloDeck-Setup-v2.0.0.exe",
+            },
+            {
+                "name": "SHA256SUMS.txt",
+                "browser_download_url": "https://github.com/kemaladlig/velodeck/releases/download/v2.0.0/SHA256SUMS.txt",
+            },
+            {
+                "name": "velodeck-2.0.0-paket.zip",
+                "browser_download_url": "https://github.com/kemaladlig/velodeck/releases/download/v2.0.0/velodeck-2.0.0-paket.zip",
+            },
+        ],
+    }
+
+    class _FakeResp:
+        def __init__(self, url: str, json_data=None, content: bytes = b"", status_code: int = 200) -> None:
+            self.url = url
+            self._json = json_data
+            self.content = content
+            self.text = content.decode("utf-8", errors="ignore")
+            self.status_code = status_code
+            self.headers = {"content-length": str(len(content))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+        def json(self):
+            return self._json
+
+        def iter_bytes(self, chunk_size: int = 1024):
+            yield self.content
+
+    class _FakeHttpxClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url: str, headers=None):
+            if "api.github.com" in url:
+                return _FakeResp(url, json_data=release_json)
+            if "SHA256SUMS.txt" in url:
+                return _FakeResp(url, content=sums_text.encode("utf-8"))
+            raise AssertionError(f"Unexpected GET: {url}")
+
+        def stream(self, method: str, url: str, headers=None):
+            return _FakeResp(url, content=payload)
+
+    monkeypatch.setattr(upd_mod.httpx, "Client", _FakeHttpxClient)
+
+    checked = upd_mod.check_latest_release(current_version="1.5.5")
+    assert checked["ok"] is True
+    assert checked["update_available"] is True
+    assert checked["install_mode"] == "exe"
+    assert str(checked["pc_update_url"]).endswith("VeloDeck-Setup-v2.0.0.exe")
+    assert str(checked["checksums_url"]).endswith("SHA256SUMS.txt")
+
+    launched_cmds: list[list[str]] = []
+    monkeypatch.setattr(upd_mod.subprocess, "Popen", lambda cmd, **kwargs: launched_cmds.append(list(cmd)))
+
+    exit_called = threading.Event()
+    progress_events: list[dict[str, object]] = []
+    target_install = tmp_path / "InstalledApp"
+    target_install.mkdir()
+    ok, _msg = upd_mod.apply_pc_installer_update(
+        str(checked["pc_update_url"]),
+        checksums_url=str(checked["checksums_url"]),
+        target_dir=target_install,
+        on_progress=lambda p: progress_events.append(p),
+        on_ready_to_exit=exit_called.set,
+    )
+    assert ok is True
+    assert launched_cmds
+    cmd = launched_cmds[0]
+    assert "/SILENT" in cmd
+    assert "/CLOSEAPPLICATIONS" in cmd
+    assert "/RESTARTAPPLICATIONS" in cmd
+    assert f"/DIR={target_install.resolve()}" in cmd
+    assert any(p.get("state") == "launching" for p in progress_events)
+    assert exit_called.wait(timeout=2.0) is True

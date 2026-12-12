@@ -266,6 +266,7 @@
   let vjoyConfigureBusy = false;
   let bindHelperErrorText = "";
   let pendingPcUpdateUrl = "";
+  let pendingPcChecksumsUrl = "";
 
   function sanitizePedalSteps(raw) {
     if (!Array.isArray(raw)) return [25, 50, 100];
@@ -1491,10 +1492,12 @@
         } else if (data.update_available) {
           els.updateBannerText.textContent = `New version available: v${data.latest_version} (current: v${data.current_version})`;
           pendingPcUpdateUrl = data.pc_update_url || "";
+          pendingPcChecksumsUrl = data.checksums_url || "";
           els.btnApplyPcUpdate.hidden = !pendingPcUpdateUrl;
         } else {
           els.updateBannerText.textContent = `VeloDeck is up to date (v${data.current_version}).`;
           pendingPcUpdateUrl = "";
+          pendingPcChecksumsUrl = "";
           els.btnApplyPcUpdate.hidden = true;
         }
       } catch {
@@ -1513,8 +1516,22 @@
       if (!pendingPcUpdateUrl) return;
       els.btnApplyPcUpdate.disabled = true;
       els.updateBannerText.textContent = "Downloading update...";
+      const pollId = setInterval(async () => {
+        try {
+          const progRes = await fetch("/api/update/progress");
+          const prog = await progRes.json();
+          if (prog && prog.message && prog.state !== "idle") {
+            els.updateBannerText.textContent = prog.message;
+          }
+        } catch {
+          // ignore transient poll error while server restarts
+        }
+      }, 350);
       try {
-        const res = await postJson("/api/update/apply-pc", { download_url: pendingPcUpdateUrl });
+        const res = await postJson("/api/update/apply-pc", {
+          download_url: pendingPcUpdateUrl,
+          checksums_url: pendingPcChecksumsUrl,
+        });
         els.updateBannerText.textContent = res.message || "Update complete.";
         if (res.ok) {
           els.btnApplyPcUpdate.hidden = true;
@@ -1522,6 +1539,7 @@
       } catch {
         els.updateBannerText.textContent = "Could not apply the update.";
       } finally {
+        clearInterval(pollId);
         els.btnApplyPcUpdate.disabled = false;
       }
     });

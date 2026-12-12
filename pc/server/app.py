@@ -39,6 +39,7 @@ from .input_engine import (
     trigger_system_action,
 )
 from .paired_devices import PairedDeviceStore
+from .paths import bundled_ui_dir, install_dir, is_frozen
 from .pc_media_engine import (
     PcMediaEngine,
     WinmmMicStream,
@@ -68,10 +69,10 @@ from .screen_engine import ScreenEngine, pack_cursor_packet
 CURSOR_STREAM_INTERVAL_S = 1.0 / 120.0
 from .system_monitor import get_system_snapshot
 from .telemetry_engine import TelemetryEngine
-from .updater import apply_pc_update, check_latest_release
+from .updater import apply_pc_installer_update, apply_pc_update, check_latest_release
 from .version import APP_VERSION, GITHUB_REPO
 
-UI_DIR = Path(__file__).resolve().parents[1] / "ui"
+UI_DIR = bundled_ui_dir()
 
 
 class AdbActionRequest(BaseModel):
@@ -157,6 +158,7 @@ class TelemetryConfigRequest(BaseModel):
 
 class ApplyUpdateRequest(BaseModel):
     download_url: str
+    checksums_url: str = ""
 
 
 class PcMediaPermissionRequest(BaseModel):
@@ -204,6 +206,13 @@ class VeloDeckRuntime:
             "name": "",
             "bytes_done": 0,
             "total_bytes": 0,
+        }
+        self.update_progress: dict[str, Any] = {
+            "state": "idle",
+            "percent": 0,
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "message": "",
         }
         # build_status() runs at 20 Hz from the dashboard socket; don't stat the
         # APK path on every poll.
@@ -263,6 +272,7 @@ class VeloDeckRuntime:
             "monitors": self.screen.get_monitors(),
             "telemetry": self.telemetry.get_status(),
             "autostart": autostart.get_autostart_status(),
+            "update": dict(self.update_progress),
         }
 
     def shutdown(self) -> None:
@@ -407,12 +417,12 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "message": "Only supported on Windows."}, status_code=400)
         if is_process_elevated():
             return JSONResponse({"ok": True, "already_elevated": True, "message": "Already running as Administrator."})
-        pc_dir = Path(__file__).resolve().parents[1]
         if getattr(sys, "frozen", False):
             exe = sys.executable
             params = f"--port {rt.state.port} --wait-port"
-            work_dir = str(Path(exe).resolve().parent)
+            work_dir = str(install_dir())
         else:
+            pc_dir = install_dir()
             pyw = pc_dir / ".venv" / "Scripts" / "pythonw.exe"
             exe = str(pyw if pyw.is_file() else sys.executable)
             script = pc_dir / "velodeck.py"
@@ -569,9 +579,30 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         res = await asyncio.to_thread(check_latest_release)
         return JSONResponse(res)
 
+    @app.get("/api/update/progress")
+    async def api_update_progress(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse(dict(rt.update_progress))
+
     @app.post("/api/update/apply-pc")
     async def api_update_apply_pc(request: Request, body: ApplyUpdateRequest) -> JSONResponse:
         _require_local(request)
+        if is_frozen() or body.download_url.strip().lower().endswith(".exe"):
+            def _on_progress(progress: dict[str, Any]) -> None:
+                rt.update_progress = dict(progress)
+
+            ok, msg = await asyncio.to_thread(
+                apply_pc_installer_update,
+                body.download_url,
+                body.checksums_url,
+                None,
+                _on_progress,
+                rt.on_request_exit,
+            )
+            return JSONResponse(
+                {"ok": ok, "message": msg, "update": dict(rt.update_progress)},
+                status_code=200 if ok else 400,
+            )
         ok, msg = await asyncio.to_thread(apply_pc_update, body.download_url)
         return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
 

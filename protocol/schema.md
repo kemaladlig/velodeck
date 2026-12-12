@@ -43,8 +43,9 @@ Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and
 - `POST /api/audio/app` — Sets volume (`0.0..1.0`) and/or mute flag for an application session (`id`).
 - `GET /api/autostart` — Returns per-user Windows `HKCU\...\Run` auto-start status (`supported`, `enabled`, `command`).
 - `POST /api/autostart` — Enables or disables per-user Windows auto-start (`enabled`) launching VeloDeck minimized to tray.
-- `GET /api/update/check` — Checks GitHub Releases (`kemaladlig/velodeck`) on demand for newer PC/Android versions.
-- `POST /api/update/apply-pc` — Safely downloads and extracts a verified GitHub Release PC update ZIP.
+- `GET /api/update/check` — Checks GitHub Releases (`kemaladlig/velodeck`) on demand for newer PC/Android versions (returns `pc_update_url`, `pc_installer_url`, `checksums_url`, `apk_url`, `install_mode`).
+- `GET /api/update/progress` — Returns live installer download/verification/launch progress (`state`, `percent`, `downloaded_bytes`, `total_bytes`, `message`).
+- `POST /api/update/apply-pc` — Accepts `{download_url, checksums_url?}`; in frozen `.exe` mode downloads `VeloDeck-Setup-*.exe`, verifies SHA-256 against `SHA256SUMS.txt` when present, launches silent Inno Setup upgrade (`/SILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS`), and exits; in dev mode extracts a verified PC update ZIP.
 - `GET /api/phone-files/list?path=...` — Requests directory listing + storage roots from the connected phone over `/ws/control`.
 - `POST /api/phone-files/pull` — Requests the connected phone to stream a file to PC `Downloads/VeloDeck`.
 - `POST /api/phone-files/push?dir=...&name=...` — Stages a PC file and instructs the connected phone to stream it into `dir`.

@@ -19,11 +19,12 @@ from server import adb_bridge, autostart
 from server.app import VeloDeckRuntime, create_app
 from server.config import DEFAULT_PORT
 from server.input_engine import enable_dpi_awareness
+from server.paths import bundled_ui_dir, is_frozen, user_data_dir
 
 
 def create_tray_icon_image() -> Image.Image:
     """Load the generated PC icon PNG for the system tray, falling back to procedural drawing."""
-    icon_path = Path(__file__).resolve().parent / "ui" / "icon.png"
+    icon_path = bundled_ui_dir() / "icon.png"
     if icon_path.is_file():
         try:
             with Image.open(icon_path) as raw:
@@ -52,10 +53,11 @@ def wait_for_server(port: int, timeout: float = 8.0) -> None:
 
 
 def _ensure_stdio() -> None:
-    """Redirect None stdio streams under pythonw.exe so libraries never fail on .isatty()."""
+    """Redirect None stdio streams under pythonw.exe or GUI exe so libraries never fail on .isatty()."""
     if sys.stdout is not None and sys.stderr is not None:
         return
-    log_path = Path(__file__).resolve().parent / "velodeck.log"
+    log_path = (user_data_dir() / "velodeck.log") if is_frozen() else (Path(__file__).resolve().parent / "velodeck.log")
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     stream = open(log_path, "a", encoding="utf-8", buffering=1)
     if sys.stdout is None:
         sys.stdout = stream
@@ -181,6 +183,15 @@ def _run_main() -> int:
     if not args.headless and not args.minimized and _focus_existing_instance(args.port):
         return 0
 
+    _app_mutex = None
+    if sys.platform == "win32":
+        try:
+            _app_mutex = ctypes.WinDLL("kernel32", use_last_error=True).CreateMutexW(
+                None, False, "Local\\VeloDeckAppMutex"
+            )
+        except Exception:
+            _app_mutex = None
+
     runtime = VeloDeckRuntime()
     runtime.state.port = args.port
     runtime.state.udp_port = args.port + 1
@@ -252,7 +263,7 @@ def _run_main() -> int:
 
     runtime.on_request_exit = lambda: quit_app(tray)
 
-    window_icon = Path(__file__).resolve().parent / "ui" / "icon.ico"
+    window_icon = bundled_ui_dir() / "icon.ico"
     _set_windows_app_user_model_id()
 
     tray = pystray.Icon(

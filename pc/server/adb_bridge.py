@@ -14,6 +14,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .paths import install_dir, is_frozen, resource_dir, user_data_dir
+
 # Official Google platform-tools build; only this host is trusted for the ADB download.
 PLATFORM_TOOLS_URL = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip"
 PLATFORM_TOOLS_HOST = "dl.google.com"
@@ -29,7 +31,9 @@ class AdbDevice:
 
 
 def bundled_tools_dir() -> Path:
-    """Per-install tools folder (pc/tools) used when no system-wide ADB exists."""
+    """Per-user/per-install tools folder used when no system-wide ADB exists."""
+    if is_frozen():
+        return user_data_dir() / "tools"
     return Path(__file__).resolve().parents[1] / "tools"
 
 
@@ -192,6 +196,8 @@ def default_apk_path() -> Path:
     repo_root = pc_dir.parent
     candidates = (
         repo_root / "android" / "app" / "build" / "outputs" / "apk" / "debug" / "app-debug.apk",
+        install_dir() / "VeloDeck.apk",
+        resource_dir() / "VeloDeck.apk",
         pc_dir / "VeloDeck.apk",
         repo_root / "VeloDeck.apk",
     )
