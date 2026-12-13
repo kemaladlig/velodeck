@@ -10,12 +10,16 @@ PKT_GAMEPAD = 0x02
 PKT_MOUSE_MOVE = 0x03
 PKT_UDP_PING = 0x04
 PKT_MOUSE_STATE = 0x05
+PKT_MOUSE_ABS = 0x07
+
+ABS_ACTION_MAP = ("move", "down", "up", "click", "right_click")
 
 RACE_STRUCT = struct.Struct("<BhHHH")
 GAMEPAD_STRUCT = struct.Struct("<BhhhhHHH")
 MOUSE_MOVE_STRUCT = struct.Struct("<Bhh")
 UDP_PING_STRUCT = struct.Struct("<BI")
 MOUSE_STATE_STRUCT = struct.Struct("<BBHiihhBBBB")
+MOUSE_ABS_STRUCT = struct.Struct("<BBHHHBB")
 
 VALID_MODES = frozenset({"home", "race", "gamepad", "custom_pad", "touchpad", "camera", "pc_media", "screen", "files", "macros", "monitor", "mixer"})
 
@@ -61,6 +65,16 @@ class MouseStatePacket:
     left_taps: int
     right_taps: int
     middle_taps: int
+
+
+@dataclass(frozen=True)
+class MouseAbsPacket:
+    epoch: int
+    seq: int
+    nx: float
+    ny: float
+    monitor: int
+    action: str
 
 
 def decode_race_packet(data: bytes) -> RaceInput:
@@ -146,6 +160,25 @@ def decode_mouse_state_packet(data: bytes) -> MouseStatePacket:
         left_taps=left_taps,
         right_taps=right_taps,
         middle_taps=middle_taps,
+    )
+
+
+def decode_mouse_abs_packet(data: bytes) -> MouseAbsPacket:
+    """Decode a 10-byte ordered absolute mouse packet (<BBHHHBB)."""
+    if len(data) != MOUSE_ABS_STRUCT.size:
+        raise ValueError(f"Expected {MOUSE_ABS_STRUCT.size} bytes for mouse abs packet, got {len(data)}")
+    pkt_type, epoch, seq, nx_u16, ny_u16, monitor, action_id = MOUSE_ABS_STRUCT.unpack(data)
+    if pkt_type != PKT_MOUSE_ABS:
+        raise ValueError(f"Invalid mouse abs packet tag: {pkt_type:#x}")
+    if action_id >= len(ABS_ACTION_MAP):
+        raise ValueError(f"Invalid mouse abs action id: {action_id}")
+    return MouseAbsPacket(
+        epoch=epoch,
+        seq=seq,
+        nx=clamp_float(nx_u16 / 65535.0, 0.0, 1.0),
+        ny=clamp_float(ny_u16 / 65535.0, 0.0, 1.0),
+        monitor=max(1, int(monitor)),
+        action=ABS_ACTION_MAP[action_id],
     )
 
 

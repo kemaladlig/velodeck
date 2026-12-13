@@ -2524,3 +2524,155 @@ def test_udp_mouse_state_and_cursor_push() -> None:
         assert recorded[0].left_taps == 1  # type: ignore[attr-defined]
     finally:
         rt.shutdown()
+
+
+def test_input_engine_mouse_abs_packet_ordering_and_actions(monkeypatch) -> None:
+    from server import input_engine as ie_mod
+    from server.input_engine import (
+        MOUSEEVENTF_ABSOLUTE,
+        MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MOVE,
+        MOUSEEVENTF_RIGHTDOWN,
+        MOUSEEVENTF_RIGHTUP,
+        MOUSEEVENTF_VIRTUALDESK,
+    )
+    from server.protocol import MouseAbsPacket
+
+    monkeypatch.setattr(ie_mod, "IS_WINDOWS", False)
+    batches: list[list[tuple[int, int, int]]] = []
+    eng = InputEngine()
+
+    def _fake_send(items, action_label=""):
+        batches.append([(int(i.mi.dx), int(i.mi.dy), int(i.mi.dwFlags)) for i in items])
+        eng._events_sent += len(items)
+        eng._last_action = action_label
+
+    monkeypatch.setattr(eng, "_send", _fake_send)
+    try:
+        move_flag = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 2, 0.25, 0.5, 1, "down")) is True
+        assert [ev[2] for b in batches for ev in b] == [move_flag, MOUSEEVENTF_LEFTDOWN]
+        assert "left" in eng._held_mouse_buttons
+
+        # Duplicate / older sequence in same epoch must be dropped.
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 2, 0.1, 0.1, 1, "click")) is False
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 1, 0.1, 0.1, 1, "click")) is False
+
+        batches.clear()
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 3, 0.5, 0.5, 1, "move")) is True
+        assert [ev[2] for b in batches for ev in b] == [move_flag]
+
+        batches.clear()
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 4, 0.75, 0.25, 1, "up")) is True
+        assert [ev[2] for b in batches for ev in b] == [move_flag, MOUSEEVENTF_LEFTUP]
+        assert "left" not in eng._held_mouse_buttons
+
+        # Sequence wrap-around and right_click / new epoch.
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 30000, 0.5, 0.5, 1, "move")) is True
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 60000, 0.5, 0.5, 1, "move")) is True
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 65535, 0.5, 0.5, 1, "move")) is True
+        batches.clear()
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(1, 1, 0.6, 0.4, 1, "right_click")) is True
+        assert [ev[2] for b in batches for ev in b] == [move_flag, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP]
+
+        batches.clear()
+        assert eng.apply_mouse_abs_packet(MouseAbsPacket(2, 1, 0.5, 0.5, 1, "click")) is True
+        assert [ev[2] for b in batches for ev in b] == [move_flag, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP]
+    finally:
+        eng.close()
+
+
+def test_udp_mouse_abs_packet_dispatch() -> None:
+    from server.app import _UdpControlProtocol
+    from server.protocol import PKT_MOUSE_ABS, PKT_UDP_PING
+
+    state = SessionState(pin="111111", token="tok-u3", udp_key=b"\xAA\xBB\xCC\xDD")
+    state.set_connected("Phone", "wifi", client_ip="192.168.1.41")
+    rt = VeloDeckRuntime(state)
+    rt.gamepad = _StubGamepadEngine()
+    recorded: list[object] = []
+    rt.input.apply_mouse_abs_packet = lambda pkt, *_args: recorded.append(pkt) or True  # type: ignore[method-assign]
+
+    class _FakeTransport:
+        def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+            pass
+
+    proto = _UdpControlProtocol(rt)
+    proto.connection_made(_FakeTransport())  # type: ignore[arg-type]
+    try:
+        proto.datagram_received(b"\xAA\xBB\xCC\xDD" + struct.pack("<BI", PKT_UDP_PING, 7), ("192.168.1.41", 51235))
+        abs_pkt = b"\xAA\xBB\xCC\xDD" + struct.pack("<BBHHHBB", PKT_MOUSE_ABS, 2, 11, 32768, 16384, 1, 1)
+        proto.datagram_received(abs_pkt, ("192.168.1.41", 51235))
+        assert len(recorded) == 1
+        assert recorded[0].epoch == 2  # type: ignore[attr-defined]
+        assert recorded[0].seq == 11  # type: ignore[attr-defined]
+        assert recorded[0].action == "down"  # type: ignore[attr-defined]
+    finally:
+        rt.shutdown()
+
+
+def test_screen_session_secure_desktop_recovery(monkeypatch) -> None:
+    from server import screen_engine as se_mod
+
+    secure_active = {"value": False}
+    grab_fail = {"value": False}
+    reopen_count = {"count": 0}
+
+    class _FakeGrab:
+        def __init__(self, w: int, h: int, fill: int) -> None:
+            self.size = (w, h)
+            self.bgra = bytes([fill]) * (w * h * 4)
+
+    class _FakeSct:
+        def __init__(self) -> None:
+            self.fill = 40
+
+        @property
+        def monitors(self):
+            return [
+                {"left": 0, "top": 0, "width": 640, "height": 360},
+                {"left": 0, "top": 0, "width": 640, "height": 360},
+            ]
+
+        def grab(self, mon):
+            if grab_fail["value"]:
+                raise RuntimeError("GDI grab blocked on Winlogon desktop")
+            return _FakeGrab(mon["width"], mon["height"], self.fill)
+
+        def close(self) -> None:
+            pass
+
+    def _open_fake():
+        reopen_count["count"] += 1
+        return _FakeSct()
+
+    monkeypatch.setattr(se_mod, "_open_mss", _open_fake)
+    monkeypatch.setattr(se_mod, "is_secure_desktop_active", lambda: secure_active["value"])
+
+    eng = se_mod.ScreenEngine()
+    with eng.open_session(use_dxcam=False) as sess:
+        f1 = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert f1 is not None and f1[:2] == b"VS"
+        assert eng.is_secure_desktop() is False
+
+        # Simulate Windows switching to UAC Secure Desktop.
+        secure_active["value"] = True
+        grab_fail["value"] = True
+        uac_frame = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert uac_frame is not None and uac_frame[:2] == b"VS"
+        assert eng.is_secure_desktop() is True
+        assert eng.get_stats()["capture_backend"] == "uac"
+
+        # Immediate next poll under SECURE_HEARTBEAT_S skips duplicate placeholder.
+        assert sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True) is None
+
+        # Simulate user confirming/canceling UAC back to Default desktop.
+        reopens_before = reopen_count["count"]
+        secure_active["value"] = False
+        grab_fail["value"] = False
+        resumed = sess.capture_framed_jpeg(640, 360, 70, 1, skip_unchanged=True)
+        assert resumed is not None and resumed[:2] == b"VS"
+        assert eng.is_secure_desktop() is False
+        assert eng.get_stats()["capture_backend"] == "mss"
+        assert reopen_count["count"] == reopens_before + 1

@@ -197,6 +197,13 @@ object Protocol {
     const val PKT_UDP_PING: Byte = 0x04
     const val PKT_MOUSE_STATE: Byte = 0x05
     const val SCREEN_ACK_BYTE: Byte = 0x06
+    const val PKT_MOUSE_ABS: Byte = 0x07
+
+    const val ABS_ACTION_MOVE = 0
+    const val ABS_ACTION_DOWN = 1
+    const val ABS_ACTION_UP = 2
+    const val ABS_ACTION_CLICK = 3
+    const val ABS_ACTION_RIGHT_CLICK = 4
 
     const val MOUSE_BTN_LEFT = 0x01
     const val MOUSE_BTN_RIGHT = 0x02
@@ -306,6 +313,41 @@ object Protocol {
         buf.put((leftTaps and 0xFF).toByte())
         buf.put((rightTaps and 0xFF).toByte())
         buf.put((middleTaps and 0xFF).toByte())
+        return out
+    }
+
+    fun absActionToId(action: String): Int = when (action) {
+        "down" -> ABS_ACTION_DOWN
+        "up" -> ABS_ACTION_UP
+        "click" -> ABS_ACTION_CLICK
+        "right_click" -> ABS_ACTION_RIGHT_CLICK
+        else -> ABS_ACTION_MOVE
+    }
+
+    /** Packs an ordered 10-byte absolute mouse packet (`0x07`) for UDP or WS binary transport. */
+    fun packMouseAbs(
+        epoch: Int,
+        seq: Int,
+        nx: Float,
+        ny: Float,
+        monitor: Int = 1,
+        actionId: Int = ABS_ACTION_MOVE,
+        out: ByteArray = ByteArray(10)
+    ): ByteArray {
+        val nxU16 = (nx.coerceIn(0f, 1f) * 65535f).roundToInt().coerceIn(0, 65535)
+        val nyU16 = (ny.coerceIn(0f, 1f) * 65535f).roundToInt().coerceIn(0, 65535)
+        val mon = monitor.coerceIn(1, 255)
+        val act = actionId.coerceIn(0, ABS_ACTION_RIGHT_CLICK)
+        out[0] = PKT_MOUSE_ABS
+        out[1] = (epoch and 0xFF).toByte()
+        out[2] = (seq and 0xFF).toByte()
+        out[3] = ((seq ushr 8) and 0xFF).toByte()
+        out[4] = (nxU16 and 0xFF).toByte()
+        out[5] = ((nxU16 ushr 8) and 0xFF).toByte()
+        out[6] = (nyU16 and 0xFF).toByte()
+        out[7] = ((nyU16 ushr 8) and 0xFF).toByte()
+        out[8] = (mon and 0xFF).toByte()
+        out[9] = (act and 0xFF).toByte()
         return out
     }
 

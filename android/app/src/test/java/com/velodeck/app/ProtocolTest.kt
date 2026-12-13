@@ -189,4 +189,27 @@ class ProtocolTest {
         assertNull(Protocol.parseUdpCursorPacket(buf.array(), 11, wrongKey))
         assertNull(Protocol.parseUdpCursorPacket(buf.array(), 7, key))
     }
+
+    @Test
+    fun packMouseAbsProducesExpected10Bytes() {
+        val bytes = Protocol.packMouseAbs(
+            epoch = 4,
+            seq = 300,
+            nx = 0.25f,
+            ny = 0.75f,
+            monitor = 2,
+            actionId = Protocol.absActionToId("down")
+        )
+        assertEquals(10, bytes.size)
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(Protocol.PKT_MOUSE_ABS, buf.get())
+        assertEquals(4.toByte(), buf.get())
+        assertEquals(300.toShort(), buf.short)
+        assertEquals(16384, buf.short.toInt() and 0xFFFF)
+        assertEquals(49151, buf.short.toInt() and 0xFFFF)
+        assertEquals(2.toByte(), buf.get())
+        assertEquals(Protocol.ABS_ACTION_DOWN.toByte(), buf.get())
+        assertEquals(Protocol.ABS_ACTION_UP, Protocol.absActionToId("up"))
+        assertEquals(Protocol.ABS_ACTION_RIGHT_CLICK, Protocol.absActionToId("right_click"))
+    }
 }

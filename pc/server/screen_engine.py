@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import ctypes
 import io
 import struct
+import sys
 import threading
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from .protocol import clamp_float
 
@@ -59,6 +62,325 @@ def _open_mss():
     return factory() if factory is not None else None
 
 
+IS_WINDOWS = sys.platform == "win32"
+
+if IS_WINDOWS:
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+
+    class _CURSORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("flags", wintypes.DWORD),
+            ("hCursor", wintypes.HANDLE),
+            ("ptScreenPos", wintypes.POINT),
+        ]
+
+    class _ICONINFO(ctypes.Structure):
+        _fields_ = [
+            ("fIcon", wintypes.BOOL),
+            ("xHotspot", wintypes.DWORD),
+            ("yHotspot", wintypes.DWORD),
+            ("hbmMask", wintypes.HBITMAP),
+            ("hbmColor", wintypes.HBITMAP),
+        ]
+
+    class _BITMAP(ctypes.Structure):
+        _fields_ = [
+            ("bmType", wintypes.LONG),
+            ("bmWidth", wintypes.LONG),
+            ("bmHeight", wintypes.LONG),
+            ("bmWidthBytes", wintypes.LONG),
+            ("bmPlanes", wintypes.WORD),
+            ("bmBitsPixel", wintypes.WORD),
+            ("bmBits", ctypes.c_void_p),
+        ]
+
+    class _BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", wintypes.DWORD),
+            ("biWidth", wintypes.LONG),
+            ("biHeight", wintypes.LONG),
+            ("biPlanes", wintypes.WORD),
+            ("biBitCount", wintypes.WORD),
+            ("biCompression", wintypes.DWORD),
+            ("biSizeImage", wintypes.DWORD),
+            ("biXPelsPerMeter", wintypes.LONG),
+            ("biYPelsPerMeter", wintypes.LONG),
+            ("biClrUsed", wintypes.DWORD),
+            ("biClrImportant", wintypes.DWORD),
+        ]
+
+    _OpenInputDesktop = _user32.OpenInputDesktop
+    _OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _OpenInputDesktop.restype = wintypes.HANDLE
+    _CloseDesktop = _user32.CloseDesktop
+    _CloseDesktop.argtypes = (wintypes.HANDLE,)
+    _CloseDesktop.restype = wintypes.BOOL
+    _GetUserObjectInformationW = _user32.GetUserObjectInformationW
+    _GetUserObjectInformationW.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    _GetUserObjectInformationW.restype = wintypes.BOOL
+    _GetCursorInfo = _user32.GetCursorInfo
+    _GetCursorInfo.argtypes = (ctypes.POINTER(_CURSORINFO),)
+    _GetCursorInfo.restype = wintypes.BOOL
+    _GetIconInfo = _user32.GetIconInfo
+    _GetIconInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ICONINFO))
+    _GetIconInfo.restype = wintypes.BOOL
+    _DrawIconEx = _user32.DrawIconEx
+    _DrawIconEx.argtypes = (
+        wintypes.HDC,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+        wintypes.HBRUSH,
+        wintypes.UINT,
+    )
+    _DrawIconEx.restype = wintypes.BOOL
+
+    _GetObjectW = _gdi32.GetObjectW
+    _GetObjectW.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p)
+    _GetObjectW.restype = ctypes.c_int
+    _CreateCompatibleDC = _gdi32.CreateCompatibleDC
+    _CreateCompatibleDC.argtypes = (wintypes.HDC,)
+    _CreateCompatibleDC.restype = wintypes.HDC
+    _DeleteDC = _gdi32.DeleteDC
+    _DeleteDC.argtypes = (wintypes.HDC,)
+    _DeleteDC.restype = wintypes.BOOL
+    _CreateDIBSection = _gdi32.CreateDIBSection
+    _CreateDIBSection.argtypes = (
+        wintypes.HDC,
+        ctypes.c_void_p,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE,
+        wintypes.DWORD,
+    )
+    _CreateDIBSection.restype = wintypes.HBITMAP
+    _SelectObject = _gdi32.SelectObject
+    _SelectObject.argtypes = (wintypes.HDC, wintypes.HANDLE)
+    _SelectObject.restype = wintypes.HANDLE
+    _DeleteObject = _gdi32.DeleteObject
+    _DeleteObject.argtypes = (wintypes.HANDLE,)
+    _DeleteObject.restype = wintypes.BOOL
+    _GdiFlush = _gdi32.GdiFlush
+    _GdiFlush.argtypes = ()
+    _GdiFlush.restype = wintypes.BOOL
+
+
+def is_secure_desktop_active() -> bool:
+    """Return True when Windows has switched to Secure Desktop (UAC prompt / Lock screen)."""
+    if not IS_WINDOWS:
+        return False
+    hdesk = _OpenInputDesktop(0, False, 0x0001)
+    if not hdesk:
+        return True
+    try:
+        buf = ctypes.create_unicode_buffer(128)
+        needed = wintypes.DWORD()
+        if not _GetUserObjectInformationW(hdesk, 2, buf, ctypes.sizeof(buf), ctypes.byref(needed)):
+            return True
+        return buf.value.strip().lower() != "default"
+    finally:
+        _CloseDesktop(hdesk)
+
+
+class CursorRenderer:
+    """Thread-affine Win32 cursor compositor using a single reusable 128x128 DIBSection."""
+
+    _DIB_SIZE = 128
+
+    def __init__(self) -> None:
+        self._hdc = None
+        self._hbmp = None
+        self._old_bmp = None
+        self._dib = None
+        self._meta_cache: dict[int, tuple[int, int, int, int]] = {}
+        if IS_WINDOWS and np is not None:
+            try:
+                hdc = _CreateCompatibleDC(None)
+                if hdc:
+                    bmi = _BITMAPINFOHEADER(
+                        biSize=ctypes.sizeof(_BITMAPINFOHEADER),
+                        biWidth=self._DIB_SIZE,
+                        biHeight=-self._DIB_SIZE,
+                        biPlanes=1,
+                        biBitCount=32,
+                        biCompression=0,
+                    )
+                    bits = ctypes.c_void_p()
+                    hbmp = _CreateDIBSection(hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+                    if hbmp and bits.value:
+                        self._hdc = hdc
+                        self._hbmp = hbmp
+                        self._old_bmp = _SelectObject(hdc, hbmp)
+                        arr_type = ctypes.c_uint8 * (self._DIB_SIZE * self._DIB_SIZE * 4)
+                        self._dib = np.ctypeslib.as_array(arr_type.from_address(bits.value)).reshape(
+                            (self._DIB_SIZE, self._DIB_SIZE, 4)
+                        )
+                    else:
+                        if hbmp:
+                            _DeleteObject(hbmp)
+                        _DeleteDC(hdc)
+            except Exception:
+                self.close()
+
+    def close(self) -> None:
+        if not IS_WINDOWS:
+            return
+        if self._hdc and self._old_bmp:
+            try:
+                _SelectObject(self._hdc, self._old_bmp)
+            except Exception:
+                pass
+            self._old_bmp = None
+        if self._hbmp:
+            try:
+                _DeleteObject(self._hbmp)
+            except Exception:
+                pass
+            self._hbmp = None
+        if self._hdc:
+            try:
+                _DeleteDC(self._hdc)
+            except Exception:
+                pass
+            self._hdc = None
+        self._dib = None
+        self._meta_cache.clear()
+
+    def _get_cursor_meta(self, hcursor: int) -> tuple[int, int, int, int] | None:
+        cached = self._meta_cache.get(hcursor)
+        if cached is not None:
+            return cached
+        ii = _ICONINFO()
+        if not _GetIconInfo(hcursor, ctypes.byref(ii)):
+            return None
+        try:
+            bm = _BITMAP()
+            src_bmp = ii.hbmColor or ii.hbmMask
+            if not src_bmp or not _GetObjectW(src_bmp, ctypes.sizeof(_BITMAP), ctypes.byref(bm)):
+                return None
+            iw = max(16, min(self._DIB_SIZE, int(bm.bmWidth)))
+            raw_h = int(bm.bmHeight) if ii.hbmColor else int(bm.bmHeight) // 2
+            ih = max(16, min(self._DIB_SIZE, raw_h))
+            meta = (int(ii.xHotspot), int(ii.yHotspot), iw, ih)
+            if len(self._meta_cache) >= 64:
+                self._meta_cache.clear()
+            self._meta_cache[hcursor] = meta
+            return meta
+        finally:
+            if ii.hbmColor:
+                _DeleteObject(ii.hbmColor)
+            if ii.hbmMask:
+                _DeleteObject(ii.hbmMask)
+
+    def get_cursor_state(
+        self,
+        monitor_rect: tuple[int, int, int, int],
+    ) -> tuple[bool, int, int, int, float, float]:
+        """Return (visible_on_monitor, px, py, hcursor, nx, ny)."""
+        if not IS_WINDOWS:
+            return False, 0, 0, 0, 0.5, 0.5
+        ci = _CURSORINFO()
+        ci.cbSize = ctypes.sizeof(_CURSORINFO)
+        if not _GetCursorInfo(ctypes.byref(ci)):
+            return False, 0, 0, 0, 0.5, 0.5
+        px = int(ci.ptScreenPos.x)
+        py = int(ci.ptScreenPos.y)
+        mx, my, mw, mh = monitor_rect
+        nx = clamp_float((px - mx) / max(1, mw - 1), 0.0, 1.0)
+        ny = clamp_float((py - my) / max(1, mh - 1), 0.0, 1.0)
+        showing = bool(ci.flags & 0x0001) and bool(ci.hCursor)
+        inside = mx <= px < mx + mw and my <= py < my + mh
+        return showing and inside, px, py, int(ci.hCursor or 0), nx, ny
+
+    def draw_on_bgr(
+        self,
+        bgr,
+        monitor_rect: tuple[int, int, int, int],
+        cursor_state: tuple[bool, int, int, int, float, float] | None = None,
+        scale_x: float = 1.0,
+        scale_y: float = 1.0,
+    ) -> None:
+        if not IS_WINDOWS or self._hdc is None or self._dib is None or bgr is None:
+            return
+        state = cursor_state or self.get_cursor_state(monitor_rect)
+        visible, px, py, hcursor, _, _ = state
+        if not visible or not hcursor:
+            return
+        meta = self._get_cursor_meta(hcursor)
+        if meta is None:
+            return
+        hx, hy, iw, ih = meta
+        draw_w = max(12, min(self._DIB_SIZE, int(round(iw * scale_x))))
+        draw_h = max(12, min(self._DIB_SIZE, int(round(ih * scale_y))))
+        draw_hx = int(round(hx * scale_x))
+        draw_hy = int(round(hy * scale_y))
+
+        mx, my, _, _ = monitor_rect
+        x0 = int(round((px - mx) * scale_x)) - draw_hx
+        y0 = int(round((py - my) * scale_y)) - draw_hy
+        frame_h, frame_w = bgr.shape[:2]
+        dst_x0 = max(0, x0)
+        dst_y0 = max(0, y0)
+        dst_x1 = min(frame_w, x0 + draw_w)
+        dst_y1 = min(frame_h, y0 + draw_h)
+        pw = dst_x1 - dst_x0
+        ph = dst_y1 - dst_y0
+        if pw <= 0 or ph <= 0:
+            return
+
+        self._dib[:ph, :pw, :3] = bgr[dst_y0:dst_y1, dst_x0:dst_x1]
+        self._dib[:ph, :pw, 3] = 255
+        _DrawIconEx(self._hdc, x0 - dst_x0, y0 - dst_y0, hcursor, draw_w, draw_h, 0, None, 0x0003)
+        _GdiFlush()
+        bgr[dst_y0:dst_y1, dst_x0:dst_x1] = self._dib[:ph, :pw, :3]
+
+
+def _build_secure_desktop_jpeg(width: int, height: int, quality: int) -> bytes:
+    """Render an informative keepalive JPEG while Windows UAC / Secure Desktop blocks capture."""
+    out_w = max(480, min(1920, int(width)))
+    out_h = max(270, min(1080, int(height)))
+    img = Image.new("RGB", (out_w, out_h), (11, 13, 18))
+    draw = ImageDraw.Draw(img)
+    cx, cy = out_w // 2, out_h // 2
+    box_w = min(out_w - 48, 620)
+    box_h = 150
+    x0, y0 = cx - box_w // 2, cy - box_h // 2
+    draw.rounded_rectangle(
+        (x0, y0, x0 + box_w, y0 + box_h),
+        radius=16,
+        fill=(22, 27, 38),
+        outline=(245, 158, 11),
+        width=2,
+    )
+    draw.text((cx, cy - 26), "Windows Admin (UAC) Prompt Active", fill=(245, 158, 11), anchor="mm")
+    draw.text(
+        (cx, cy + 6),
+        "Windows blocks remote capture on the Secure Desktop.",
+        fill=(226, 232, 240),
+        anchor="mm",
+    )
+    draw.text(
+        (cx, cy + 34),
+        "Approve or deny on your PC — live view resumes automatically.",
+        fill=(148, 163, 184),
+        anchor="mm",
+    )
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=max(40, min(90, int(quality))), subsampling="4:2:0")
+    return buf.getvalue()
+
+
 @dataclass
 class ScreenStats:
     active: bool = False
@@ -68,6 +390,7 @@ class ScreenStats:
     monitor: int = 1
     encoder: str = "cv2" if cv2 is not None else "pillow"
     capture_backend: str = "mss"
+    secure_desktop: bool = False
     error: str = ""
 
 
@@ -79,6 +402,9 @@ def _encode_jpeg_frame(
     target_h: int,
     quality: int,
     is_bgr: bool = False,
+    cursor_renderer: CursorRenderer | None = None,
+    mon_rect: tuple[int, int, int, int] | None = None,
+    cursor_state: tuple[bool, int, int, int, float, float] | None = None,
 ) -> tuple[bytes, int, int]:
     """Encode a BGRA buffer or BGR ndarray to resized JPEG bytes using cv2 (turbo) or Pillow."""
     out_w, out_h = src_w, src_h
@@ -90,16 +416,33 @@ def _encode_jpeg_frame(
     if cv2 is not None and np is not None:
         if is_bgr:
             bgr = pixels
+            if cursor_renderer is not None and mon_rect is not None:
+                cursor_renderer.draw_on_bgr(bgr, mon_rect, cursor_state=cursor_state)
+            if out_w != src_w or out_h != src_h:
+                bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
         else:
             arr = np.frombuffer(pixels, dtype=np.uint8).reshape((src_h, src_w, 4))
-            bgr = arr[:, :, :3]
-        if out_w != src_w or out_h != src_h:
-            bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_AREA)
+            if out_w != src_w or out_h != src_h:
+                bgr = cv2.resize(arr[:, :, :3], (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                if cursor_renderer is not None and mon_rect is not None:
+                    cursor_renderer.draw_on_bgr(
+                        bgr,
+                        mon_rect,
+                        cursor_state=cursor_state,
+                        scale_x=out_w / max(1, src_w),
+                        scale_y=out_h / max(1, src_h),
+                    )
+            else:
+                bgr = arr[:, :, :3].copy()
+                if cursor_renderer is not None and mon_rect is not None:
+                    cursor_renderer.draw_on_bgr(bgr, mon_rect, cursor_state=cursor_state)
         ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
         if ok:
             return enc.tobytes(), out_w, out_h
 
     if is_bgr and np is not None:
+        if cursor_renderer is not None and mon_rect is not None:
+            cursor_renderer.draw_on_bgr(pixels, mon_rect, cursor_state=cursor_state)
         rgb = pixels[:, :, ::-1]
         img = Image.fromarray(rgb, mode="RGB")
     else:
@@ -120,9 +463,10 @@ def _frame_sample_signature(buf) -> bytes:
 
 
 class ScreenSession:
-    """Thread-affine persistent mss (+ optional DXGI dxcam) session for low-latency capture."""
+    """Thread-affine persistent mss (+ optional non-blocking DXGI dxcam) session for low-latency capture."""
 
     KEYFRAME_INTERVAL_S = 0.75
+    SECURE_HEARTBEAT_S = 0.45
 
     def __init__(self, engine: ScreenEngine, use_dxcam: bool = False) -> None:
         self._engine = engine
@@ -130,10 +474,14 @@ class ScreenSession:
         self._sct = None
         self._dx_cam = None
         self._dx_monitor = -1
-        self._dx_failed = False
+        self._dx_retry_at: float = 0.0
+        self._in_secure_desktop = False
+        self._uac_cache: tuple[tuple[int, int, int], bytes] | None = None
+        self._last_uac_sent_ts: float = 0.0
+        self._cursor = CursorRenderer()
         self._monitors: list[dict[str, int]] = []
         self._monitors_refreshed_at: float = 0.0
-        self._last_sig: bytes | None = None
+        self._last_sig: tuple[bytes, tuple[bool, int, int, int] | None] | None = None
         self._last_sent_ts: float = 0.0
         self._last_cfg: tuple[int, int, int, int] | None = None
 
@@ -146,6 +494,7 @@ class ScreenSession:
 
     def __exit__(self, exc_type, exc, tb) -> None:
         self._close_dxcam()
+        self._cursor.close()
         if self._sct is not None:
             try:
                 self._sct.close()
@@ -162,34 +511,72 @@ class ScreenSession:
             self._dx_cam = None
             self._dx_monitor = -1
 
+    def _reopen_mss(self) -> None:
+        if self._sct is not None:
+            try:
+                self._sct.close()
+            except Exception:
+                pass
+        self._sct = _open_mss()
+
     def force_keyframe(self) -> None:
         """Force the next capture call to emit a full JPEG regardless of dirty-frame check."""
         self._last_sig = None
         self._last_cfg = None
 
-    def _grab_dxcam_bgr(self, monitor_idx: int):
-        if not self._use_dxcam or self._dx_failed or dxcam is None:
+    def _grab_dxcam_bgr(self, monitor_idx: int, mon_rect: tuple[int, int, int, int]):
+        if not self._use_dxcam or dxcam is None:
+            return None
+        now = time.monotonic()
+        if now < self._dx_retry_at:
             return None
         try:
             if self._dx_cam is None or self._dx_monitor != monitor_idx:
                 self._close_dxcam()
-                self._dx_cam = dxcam.create(
+                cam = dxcam.create(
                     output_idx=max(0, monitor_idx - 1),
                     output_color="BGR",
                     backend="dxgi",
                     processor_backend="cv2",
                 )
+                # Disarm dxcam's blocking infinite recovery loop so UAC / mode switches never hang.
+                def _abort_recover() -> None:
+                    raise RuntimeError("DXGI output access lost")
+
+                cam._recover_output = _abort_recover  # type: ignore[method-assign]
+                self._dx_cam = cam
                 self._dx_monitor = monitor_idx
             frame = self._dx_cam.grab(new_frame_only=False)
             if frame is None:
-                self._dx_failed = True
+                return None
+            sh, sw = frame.shape[:2]
+            if sw != mon_rect[2] or sh != mon_rect[3]:
                 self._close_dxcam()
+                self._dx_retry_at = now + 5.0
                 return None
             return frame
         except Exception:
-            self._dx_failed = True
             self._close_dxcam()
+            self._dx_retry_at = now + 0.75
             return None
+
+    def _emit_secure_desktop_frame(
+        self,
+        target_w: int,
+        target_h: int,
+        q: int,
+        monitor_idx: int,
+        skip_unchanged: bool,
+        now: float,
+    ) -> bytes | None:
+        if skip_unchanged and (now - self._last_uac_sent_ts) < self.SECURE_HEARTBEAT_S:
+            return None
+        key = (target_w, target_h, q)
+        if self._uac_cache is None or self._uac_cache[0] != key:
+            self._uac_cache = (key, _build_secure_desktop_jpeg(target_w, target_h, q))
+        self._last_uac_sent_ts = now
+        self._engine._record_frame_meta(target_w, target_h, monitor_idx, backend="uac", secure_desktop=True)
+        return pack_screen_frame(self._uac_cache[1], 0.5, 0.5)
 
     def capture_framed_jpeg(
         self,
@@ -199,10 +586,25 @@ class ScreenSession:
         monitor: int = 1,
         cursor_pos_fn: Callable[[tuple[int, int, int, int] | None], tuple[float, float]] | None = None,
         skip_unchanged: bool = False,
+        draw_cursor: bool = False,
     ) -> bytes | None:
         if self._sct is None:
             return self._engine.capture_framed_jpeg(width, height, quality, monitor, cursor_pos_fn)
         now = time.monotonic()
+        target_w = max(480, min(1920, int(width)))
+        target_h = max(270, min(1080, int(height)))
+        q = max(40, min(92, int(quality)))
+        cfg_key = (target_w, target_h, q, int(monitor))
+
+        if self._in_secure_desktop:
+            if is_secure_desktop_active():
+                return self._emit_secure_desktop_frame(target_w, target_h, q, monitor, skip_unchanged, now)
+            self._in_secure_desktop = False
+            self._dx_retry_at = 0.0
+            self._reopen_mss()
+            self.force_keyframe()
+            self._engine._record_secure_desktop(False)
+
         if (
             not self._monitors
             or (now - self._monitors_refreshed_at) >= 5.0
@@ -212,11 +614,6 @@ class ScreenSession:
             self._monitors = self._engine._extract_monitors(self._sct)
             self._monitors_refreshed_at = now
 
-        target_w = max(480, min(1920, int(width)))
-        target_h = max(270, min(1080, int(height)))
-        q = max(40, min(92, int(quality)))
-        cfg_key = (target_w, target_h, q, int(monitor))
-
         monitors = self._sct.monitors
         if len(monitors) <= 1:
             return None
@@ -224,10 +621,21 @@ class ScreenSession:
         mon = monitors[idx]
         mon_rect = (int(mon["left"]), int(mon["top"]), int(mon["width"]), int(mon["height"]))
 
-        bgr_frame = self._grab_dxcam_bgr(idx)
+        cursor_state = self._cursor.get_cursor_state(mon_rect) if draw_cursor else None
+        cursor_sig = (cursor_state[0], cursor_state[1], cursor_state[2], cursor_state[3]) if cursor_state else None
+
+        bgr_frame = self._grab_dxcam_bgr(idx, mon_rect)
+        if bgr_frame is None and self._use_dxcam and now >= self._dx_retry_at and is_secure_desktop_active():
+            self._close_dxcam()
+            self._in_secure_desktop = True
+            return self._emit_secure_desktop_frame(target_w, target_h, q, idx, False, now)
+
         if bgr_frame is not None:
-            cx, cy = cursor_pos_fn(mon_rect) if cursor_pos_fn else (0.5, 0.5)
-            sig = _frame_sample_signature(bgr_frame)
+            if cursor_state is not None:
+                cx, cy = cursor_state[4], cursor_state[5]
+            else:
+                cx, cy = cursor_pos_fn(mon_rect) if cursor_pos_fn else (0.5, 0.5)
+            sig = (_frame_sample_signature(bgr_frame), cursor_sig)
             if (
                 skip_unchanged
                 and self._last_sig == sig
@@ -237,18 +645,30 @@ class ScreenSession:
                 return None
             src_h, src_w = bgr_frame.shape[:2]
             jpeg_bytes, out_w, out_h = _encode_jpeg_frame(
-                bgr_frame, src_w, src_h, target_w, target_h, q, is_bgr=True
+                bgr_frame,
+                src_w,
+                src_h,
+                target_w,
+                target_h,
+                q,
+                is_bgr=True,
+                cursor_renderer=self._cursor if draw_cursor else None,
+                mon_rect=mon_rect,
+                cursor_state=cursor_state,
             )
             self._last_sig = sig
             self._last_sent_ts = now
             self._last_cfg = cfg_key
-            self._engine._record_frame_meta(out_w, out_h, idx, backend="dxgi")
+            self._engine._record_frame_meta(out_w, out_h, idx, backend="dxgi", secure_desktop=False)
             return pack_screen_frame(jpeg_bytes, cx, cy)
 
         try:
             raw = self._sct.grab(mon)
-            cx, cy = cursor_pos_fn(mon_rect) if cursor_pos_fn else (0.5, 0.5)
-            sig = _frame_sample_signature(raw.bgra)
+            if cursor_state is not None:
+                cx, cy = cursor_state[4], cursor_state[5]
+            else:
+                cx, cy = cursor_pos_fn(mon_rect) if cursor_pos_fn else (0.5, 0.5)
+            sig = (_frame_sample_signature(raw.bgra), cursor_sig)
             if (
                 skip_unchanged
                 and self._last_sig == sig
@@ -257,14 +677,28 @@ class ScreenSession:
             ):
                 return None
             jpeg_bytes, out_w, out_h = _encode_jpeg_frame(
-                raw.bgra, raw.size[0], raw.size[1], target_w, target_h, q, is_bgr=False
+                raw.bgra,
+                raw.size[0],
+                raw.size[1],
+                target_w,
+                target_h,
+                q,
+                is_bgr=False,
+                cursor_renderer=self._cursor if draw_cursor else None,
+                mon_rect=mon_rect,
+                cursor_state=cursor_state,
             )
             self._last_sig = sig
             self._last_sent_ts = now
             self._last_cfg = cfg_key
-            self._engine._record_frame_meta(out_w, out_h, idx, backend="mss")
+            self._engine._record_frame_meta(out_w, out_h, idx, backend="mss", secure_desktop=False)
             return pack_screen_frame(jpeg_bytes, cx, cy)
         except Exception as exc:
+            if is_secure_desktop_active():
+                self._close_dxcam()
+                self._in_secure_desktop = True
+                return self._emit_secure_desktop_frame(target_w, target_h, q, idx, False, now)
+            self._reopen_mss()
             self._engine._record_error(f"Screen capture failed: {exc}")
             return None
 
@@ -281,7 +715,14 @@ class ScreenEngine:
     def open_session(self, use_dxcam: bool = False) -> ScreenSession:
         return ScreenSession(self, use_dxcam=use_dxcam)
 
-    def _record_frame_meta(self, width: int, height: int, monitor: int, backend: str = "mss") -> None:
+    def _record_frame_meta(
+        self,
+        width: int,
+        height: int,
+        monitor: int,
+        backend: str = "mss",
+        secure_desktop: bool = False,
+    ) -> None:
         with self._lock:
             self._stats.active = True
             self._stats.width = width
@@ -289,7 +730,16 @@ class ScreenEngine:
             self._stats.monitor = monitor
             self._stats.capture_backend = backend
             self._stats.encoder = "cv2" if cv2 is not None else "pillow"
+            self._stats.secure_desktop = secure_desktop
             self._stats.error = ""
+
+    def _record_secure_desktop(self, active: bool) -> None:
+        with self._lock:
+            self._stats.secure_desktop = active
+
+    def is_secure_desktop(self) -> bool:
+        with self._lock:
+            return bool(self._stats.secure_desktop)
 
     def _record_error(self, msg: str) -> None:
         with self._lock:
@@ -359,6 +809,7 @@ class ScreenEngine:
             self._stats.active = active
             if not active:
                 self._stats.fps = 0.0
+                self._stats.secure_desktop = False
 
     def _capture_with_sct(
         self,
@@ -427,5 +878,6 @@ class ScreenEngine:
                 "monitor": self._stats.monitor,
                 "encoder": self._stats.encoder,
                 "capture_backend": self._stats.capture_backend,
+                "secure_desktop": self._stats.secure_desktop,
                 "error": self._stats.error,
             }

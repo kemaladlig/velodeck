@@ -142,6 +142,12 @@ class ConnectionClient(context: Context) {
     private var mouseButtonChanged: Boolean = false
     private var mouseEpoch: Int = 1
     private var mouseSeq: Int = 0
+    private var absSeq: Int = 0
+    private var absMoveDirty: Boolean = false
+    private var absMoveNx: Float = 0.5f
+    private var absMoveNy: Float = 0.5f
+    private var absMoveMonitor: Int = 1
+    private val pendingAbsEvents = java.util.ArrayDeque<ByteArray>()
     private var mouseCumDx10: Int = 0
     private var mouseCumDy10: Int = 0
     private var mouseCumSx10: Int = 0
@@ -193,10 +199,10 @@ class ConnectionClient(context: Context) {
     private var screenCfgHeight: Int = 720
 
     @Volatile
-    private var screenCfgFps: Int = 30
+    private var screenCfgFps: Int = 60
 
     @Volatile
-    private var screenCfgQuality: Int = 72
+    private var screenCfgQuality: Int = 68
 
     @Volatile
     private var screenCfgMonitor: Int = 1
@@ -272,6 +278,9 @@ class ConnectionClient(context: Context) {
 
     private val _uipiBlocked = MutableStateFlow(false)
     val uipiBlocked: StateFlow<Boolean> = _uipiBlocked.asStateFlow()
+
+    private val _secureDesktopActive = MutableStateFlow(false)
+    val secureDesktopActive: StateFlow<Boolean> = _secureDesktopActive.asStateFlow()
 
     private val _screenStreamState = MutableStateFlow(ScreenStreamState.IDLE)
     val screenStreamState: StateFlow<ScreenStreamState> = _screenStreamState.asStateFlow()
@@ -946,6 +955,7 @@ class ConnectionClient(context: Context) {
                             serverSupportsMouseState = obj.optBoolean("mouse_state", false)
                             resetMouseStreamState()
                             _uipiBlocked.value = false
+                            _secureDesktopActive.value = false
                             _sessionId.value = _sessionId.value + 1
                             if (transport == "wifi" && uPort in 1..65535 && uKeyHex.length == 8) {
                                 setupUdpFastPath(cleanHost, uPort, uKeyHex)
@@ -1092,8 +1102,9 @@ class ConnectionClient(context: Context) {
                             if (msg.isNotBlank()) _actionFeedback.tryEmit(msg)
                         }
                         "input_notice" -> {
-                            if (obj.optString("code") == "uipi_blocked") {
-                                _uipiBlocked.value = obj.optBoolean("blocked", false)
+                            when (obj.optString("code")) {
+                                "uipi_blocked" -> _uipiBlocked.value = obj.optBoolean("blocked", false)
+                                "secure_desktop" -> _secureDesktopActive.value = obj.optBoolean("active", false)
                             }
                         }
                         "cursor_pos" -> {
@@ -1271,6 +1282,7 @@ class ConnectionClient(context: Context) {
         synchronized(udpPendingLock) {
             mouseEpoch = ((mouseEpoch + 1) and 0xFF).let { if (it == 0) 1 else it }
             mouseSeq = 0
+            absSeq = 0
             mouseCumDx10 = 0
             mouseCumDy10 = 0
             mouseCumSx10 = 0
@@ -1285,6 +1297,8 @@ class ConnectionClient(context: Context) {
             mouseMiddleTaps = 0
             mouseDirty = false
             mouseButtonChanged = false
+            absMoveDirty = false
+            pendingAbsEvents.clear()
         }
     }
 
@@ -1400,22 +1414,40 @@ class ConnectionClient(context: Context) {
         val mouseUdpPacket = ByteArray(24)
         var lastButtonRetransmitPkt: ByteArray? = null
         var retransmitAtMs = 0L
+        val absUdpPacket = ByteArray(14)
+        var lastAbsRetransmitPkts: List<ByteArray> = emptyList()
+        var absRetransmitAtMs = 0L
 
         while (!Thread.currentThread().isInterrupted) {
             var ctrlPkt: ByteArray? = null
             var sendMouseNow = false
             var btnChanged = false
-            var doRetransmit = false
+            var doMouseRetransmit = false
+            var doAbsRetransmit = false
+            var absEvents: ArrayList<ByteArray>? = null
+            var absMoveBody: ByteArray? = null
 
             synchronized(udpPendingLock) {
                 while (true) {
-                    if (mouseDirty || udpPendingPacket != null) break
+                    if (mouseDirty || udpPendingPacket != null || pendingAbsEvents.isNotEmpty() || absMoveDirty) break
                     val nowMs = SystemClock.uptimeMillis()
-                    if (retransmitAtMs > 0L) {
-                        val rem = retransmitAtMs - nowMs
+                    val nextDueMs = when {
+                        retransmitAtMs > 0L && absRetransmitAtMs > 0L -> minOf(retransmitAtMs, absRetransmitAtMs)
+                        retransmitAtMs > 0L -> retransmitAtMs
+                        absRetransmitAtMs > 0L -> absRetransmitAtMs
+                        else -> 0L
+                    }
+                    if (nextDueMs > 0L) {
+                        val rem = nextDueMs - nowMs
                         if (rem <= 0L) {
-                            doRetransmit = true
-                            retransmitAtMs = 0L
+                            if (retransmitAtMs in 1L..nowMs) {
+                                doMouseRetransmit = true
+                                retransmitAtMs = 0L
+                            }
+                            if (absRetransmitAtMs in 1L..nowMs) {
+                                doAbsRetransmit = true
+                                absRetransmitAtMs = 0L
+                            }
                             break
                         }
                         try {
@@ -1451,6 +1483,25 @@ class ConnectionClient(context: Context) {
                     btnChanged = mouseButtonChanged
                     mouseButtonChanged = false
                     sendMouseNow = true
+                }
+                if (pendingAbsEvents.isNotEmpty()) {
+                    absEvents = ArrayList<ByteArray>(pendingAbsEvents.size).apply {
+                        while (pendingAbsEvents.isNotEmpty()) {
+                            add(pendingAbsEvents.removeFirst())
+                        }
+                    }
+                }
+                if (absMoveDirty) {
+                    absSeq = ((absSeq + 1) and 0xFFFF).let { if (it == 0) 1 else it }
+                    absMoveBody = Protocol.packMouseAbs(
+                        epoch = mouseEpoch,
+                        seq = absSeq,
+                        nx = absMoveNx,
+                        ny = absMoveNy,
+                        monitor = absMoveMonitor,
+                        actionId = Protocol.ABS_ACTION_MOVE
+                    )
+                    absMoveDirty = false
                 }
                 if (udpPendingPacket != null) {
                     ctrlPkt = udpPendingPacket
@@ -1501,12 +1552,93 @@ class ConnectionClient(context: Context) {
                         }
                     }
                 }
-            } else if (doRetransmit) {
+            } else if (doMouseRetransmit) {
                 val pktCopy = lastButtonRetransmitPkt
                 if (pktCopy != null && udpReady) {
                     runCatching { sock.send(DatagramPacket(pktCopy, pktCopy.size, addr, port)) }
                 }
                 lastButtonRetransmitPkt = null
+            }
+
+            if (absEvents != null) {
+                if (udpReady) {
+                    val sentPkts = ArrayList<ByteArray>(absEvents.size)
+                    var failedIdx = -1
+                    for (idx in absEvents.indices) {
+                        val ev = absEvents[idx]
+                        System.arraycopy(key, 0, absUdpPacket, 0, 4)
+                        System.arraycopy(ev, 0, absUdpPacket, 4, 10)
+                        try {
+                            sock.send(DatagramPacket(absUdpPacket, 14, addr, port))
+                            sentPkts.add(absUdpPacket.copyOf())
+                        } catch (_: Exception) {
+                            udpVerified = false
+                            _controlTransportPath.value = ControlTransportPath.WS_TCP
+                            absRetransmitAtMs = 0L
+                            lastAbsRetransmitPkts = emptyList()
+                            failedIdx = idx
+                            break
+                        }
+                    }
+                    if (failedIdx >= 0) {
+                        val ws = controlWs.get()
+                        if (ws != null) {
+                            for (idx in failedIdx until absEvents.size) {
+                                ws.send(absEvents[idx].toByteString(0, 10))
+                            }
+                        }
+                    } else if (sentPkts.isNotEmpty()) {
+                        lastAbsRetransmitPkts = sentPkts
+                        absRetransmitAtMs = SystemClock.uptimeMillis() + 7L
+                    }
+                } else {
+                    absRetransmitAtMs = 0L
+                    lastAbsRetransmitPkts = emptyList()
+                    val ws = controlWs.get()
+                    if (ws != null) {
+                        for (ev in absEvents) {
+                            ws.send(ev.toByteString(0, 10))
+                        }
+                    }
+                }
+            }
+
+            if (absMoveBody != null) {
+                if (udpReady) {
+                    System.arraycopy(key, 0, absUdpPacket, 0, 4)
+                    System.arraycopy(absMoveBody, 0, absUdpPacket, 4, 10)
+                    try {
+                        sock.send(DatagramPacket(absUdpPacket, 14, addr, port))
+                    } catch (_: Exception) {
+                        udpVerified = false
+                        _controlTransportPath.value = ControlTransportPath.WS_TCP
+                        controlWs.get()?.send(absMoveBody.toByteString(0, 10))
+                    }
+                } else {
+                    val ws = controlWs.get()
+                    if (ws != null) {
+                        if (ws.queueSize() <= 4096L) {
+                            ws.send(absMoveBody.toByteString(0, 10))
+                        } else {
+                            // Keep latest move target if TCP is briefly backpressured.
+                            synchronized(udpPendingLock) {
+                                absMoveDirty = true
+                                try {
+                                    udpPendingLock.wait(6L)
+                                } catch (_: InterruptedException) {
+                                    return
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (doAbsRetransmit && absEvents == null) {
+                if (udpReady && lastAbsRetransmitPkts.isNotEmpty()) {
+                    for (pktCopy in lastAbsRetransmitPkts) {
+                        runCatching { sock.send(DatagramPacket(pktCopy, pktCopy.size, addr, port)) }
+                    }
+                }
+                lastAbsRetransmitPkts = emptyList()
             }
 
             if (ctrlPkt != null) {
@@ -1581,6 +1713,42 @@ class ConnectionClient(context: Context) {
             .put("action", action)
             .put("monitor", monitor)
         sendJson(obj)
+    }
+
+    fun sendMouseAbsFast(nx: Float, ny: Float, action: String = "move", monitor: Int = 1) {
+        if (!serverSupportsMouseState) {
+            sendMouseAbs(nx, ny, action, monitor)
+            return
+        }
+        if (nx.isNaN() || ny.isNaN()) return
+        val clampedX = nx.coerceIn(0f, 1f)
+        val clampedY = ny.coerceIn(0f, 1f)
+        val mon = monitor.coerceAtLeast(1)
+        synchronized(udpPendingLock) {
+            if (action == "move") {
+                absMoveNx = clampedX
+                absMoveNy = clampedY
+                absMoveMonitor = mon
+                absMoveDirty = true
+            } else {
+                absMoveDirty = false
+                absSeq = ((absSeq + 1) and 0xFFFF).let { if (it == 0) 1 else it }
+                if (pendingAbsEvents.size >= 32) {
+                    pendingAbsEvents.removeFirst()
+                }
+                pendingAbsEvents.addLast(
+                    Protocol.packMouseAbs(
+                        epoch = mouseEpoch,
+                        seq = absSeq,
+                        nx = clampedX,
+                        ny = clampedY,
+                        monitor = mon,
+                        actionId = Protocol.absActionToId(action)
+                    )
+                )
+            }
+            udpPendingLock.notify()
+        }
     }
 
     fun sendMouseClick(button: String, action: String = "click") {
@@ -2507,10 +2675,13 @@ class ConnectionClient(context: Context) {
         runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
         _controlTransportPath.value = ControlTransportPath.WS_TCP
         _uipiBlocked.value = false
+        _secureDesktopActive.value = false
         synchronized(udpPendingLock) {
             udpPendingPacket = null
             mouseDirty = false
             mouseButtonChanged = false
+            absMoveDirty = false
+            pendingAbsEvents.clear()
             udpPendingLock.notify()
         }
         udpSocketRef.getAndSet(null)?.close()

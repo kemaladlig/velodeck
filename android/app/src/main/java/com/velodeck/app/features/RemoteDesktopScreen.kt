@@ -76,7 +76,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -97,7 +96,6 @@ import com.velodeck.app.core.CursorPacket
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.ScreenMath
 import com.velodeck.app.core.ScreenStreamState
-import com.velodeck.app.core.ViewportMetrics
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
@@ -110,12 +108,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.flow.collect
 
-private const val LOCAL_CURSOR_HOLD_MS = 45L
-
 private enum class ScreenGestureState {
     MAYBE_SINGLE,
     SINGLE_MOVE,
-    DOUBLE_TAP_DRAG,
     TOUCH_DRAG,
     LONG_PRESS_DONE,
     MULTI_UNDECIDED,
@@ -137,7 +132,7 @@ private enum class StreamPreset(
     val quality: Int
 ) {
     HD_30("720p 30", 1280, 720, 30, 72),
-    HD_60("720p 60", 1280, 720, 60, 68),
+    HD_60("720p 60", 1280, 720, 60, 70),
     FHD_30("1080p", 1920, 1080, 30, 78)
 }
 
@@ -156,10 +151,10 @@ fun RemoteDesktopScreen(
     val activity = context as? Activity
     val haptic = LocalHapticFeedback.current
 
-    // Default to Cursor (Fare) mode with live vector cursor for small desktop controls
+    // Default to Mouse mode at 60 FPS with Windows' real native cursor rendered on PC frames
     var touchMode by remember { mutableStateOf(false) }
     var followZoomMode by remember { mutableStateOf(FollowZoomMode.OFF) }
-    var streamPreset by rememberSaveable { mutableStateOf(StreamPreset.HD_30) }
+    var streamPreset by rememberSaveable { mutableStateOf(StreamPreset.HD_60) }
     var autoQuality by rememberSaveable { mutableStateOf(true) }
     var precisionMode by rememberSaveable { mutableStateOf(false) }
     var controlsOnLeft by rememberSaveable { mutableStateOf(false) }
@@ -173,13 +168,13 @@ fun RemoteDesktopScreen(
     var orientationLock by remember { mutableStateOf(OrientationLock.AUTO) }
     var tpConfig by remember { mutableStateOf(client.loadTouchpadConfig()) }
     var dragLocked by remember { mutableStateOf(false) }
-    var isDraggingVisual by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
     val monitors by client.monitors.collectAsStateWithLifecycle()
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
     val sessionId by client.sessionId.collectAsStateWithLifecycle()
     val screenStreamState by client.screenStreamState.collectAsStateWithLifecycle()
     val uipiBlocked by client.uipiBlocked.collectAsStateWithLifecycle()
+    val secureDesktopActive by client.secureDesktopActive.collectAsStateWithLifecycle()
     val transportPath by client.controlTransportPath.collectAsStateWithLifecycle()
     var liveFps by remember { mutableIntStateOf(0) }
     @Suppress("DEPRECATION")
@@ -254,11 +249,19 @@ fun RemoteDesktopScreen(
             }
             if (direction == 0) continue
 
-            val presets = StreamPreset.entries
-            val currentIndex = presets.indexOf(currentStreamPreset)
-            val nextIndex = (currentIndex + direction).coerceIn(presets.indices)
-            if (nextIndex != currentIndex) {
-                streamPreset = presets[nextIndex]
+            val nextPreset = if (direction < 0) {
+                when (currentStreamPreset) {
+                    StreamPreset.FHD_30 -> StreamPreset.HD_60
+                    StreamPreset.HD_60, StreamPreset.HD_30 -> StreamPreset.HD_30
+                }
+            } else {
+                when (currentStreamPreset) {
+                    StreamPreset.HD_30 -> StreamPreset.HD_60
+                    StreamPreset.HD_60, StreamPreset.FHD_30 -> currentStreamPreset
+                }
+            }
+            if (nextPreset != currentStreamPreset) {
+                streamPreset = nextPreset
                 lastAdjustmentAt = now
                 toastMessage = if (direction < 0) {
                     "High latency — stream reduced to ${streamPreset.label}"
@@ -296,11 +299,9 @@ fun RemoteDesktopScreen(
 
     var cursorX by remember { mutableFloatStateOf(0.5f) }
     var cursorY by remember { mutableFloatStateOf(0.5f) }
-    var lastLocalCursorMoveMs by remember { mutableLongStateOf(0L) }
     // Latest PC-reported cursor from the ~120 Hz `VC` stream; null until the server sends one
-    // (older servers only embed the cursor in each JPEG header).
+    // (older servers only embed the cursor in each JPEG header). Used strictly for follow-zoom/pan.
     val cursorTarget = remember { MutableStateFlow<CursorPacket?>(null) }
-    var cursorVisible by remember { mutableStateOf(true) }
 
     var ripplePos by remember { mutableStateOf<Offset?>(null) }
     var rippleColor by remember { mutableStateOf(VeloColors.Cyan) }
@@ -373,16 +374,9 @@ fun RemoteDesktopScreen(
         var fpsFrames = 0
         for (raw in frameChannel) {
             val frame = Protocol.parseScreenFrame(raw)
-            val now = System.currentTimeMillis()
-            val sinceLocal = now - lastLocalCursorMoveMs
-            if (cursorTarget.value != null) {
-                // Dedicated cursor stream drives the overlay; frame headers are only a fallback.
-            } else if (sinceLocal > 140L) {
+            if (cursorTarget.value == null) {
                 cursorX = frame.cursorX
                 cursorY = frame.cursorY
-            } else if (abs(frame.cursorX - cursorX) > 0.16f || abs(frame.cursorY - cursorY) > 0.16f) {
-                cursorX = cursorX * 0.7f + frame.cursorX * 0.3f
-                cursorY = cursorY * 0.7f + frame.cursorY * 0.3f
             }
 
             val reusable = pool[slot]
@@ -432,14 +426,12 @@ fun RemoteDesktopScreen(
                 val dt = if (lastNanos == 0L) 0f else (frameNanos - lastNanos) / 1_000_000_000f
                 lastNanos = frameNanos
                 if (target != null) {
-                    cursorVisible = target.visible
-                    // Absolute touch input is already exact locally; let the PC catch up first.
-                    if (System.currentTimeMillis() - lastLocalCursorMoveMs > LOCAL_CURSOR_HOLD_MS) {
-                        val nx = ScreenMath.smoothCursor(cursorX, target.x, dt, tauSec = 0.008f)
-                        val ny = ScreenMath.smoothCursor(cursorY, target.y, dt, tauSec = 0.008f)
-                        if (nx != cursorX) cursorX = nx
-                        if (ny != cursorY) cursorY = ny
-                    }
+                    val nx = if (abs(target.x - cursorX) < 0.0003f) target.x
+                    else ScreenMath.smoothCursor(cursorX, target.x, dt, tauSec = 0.006f)
+                    val ny = if (abs(target.y - cursorY) < 0.0003f) target.y
+                    else ScreenMath.smoothCursor(cursorY, target.y, dt, tauSec = 0.006f)
+                    if (nx != cursorX) cursorX = nx
+                    if (ny != cursorY) cursorY = ny
                 }
             }
         }
@@ -464,7 +456,7 @@ fun RemoteDesktopScreen(
         val density = LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val moveSlopTouchPx = with(density) { 8.dp.toPx() }
+        val moveSlopTouchPx = with(density) { 4.5.dp.toPx() }
         val moveSlopMousePx = with(density) { 2.5.dp.toPx() }
         val tapSlopPx = with(density) { 10.dp.toPx() }
         val mouseTapSlopPx = with(density) { 5.5.dp.toPx() }
@@ -501,8 +493,6 @@ fun RemoteDesktopScreen(
             val latestRenderZoom by rememberUpdatedState(renderZoom)
             val latestRenderPanX by rememberUpdatedState(renderPanX)
             val latestRenderPanY by rememberUpdatedState(renderPanY)
-            val latestMonitors by rememberUpdatedState(monitors)
-            val latestSens by rememberUpdatedState(tpConfig.mouseSens)
             val latestAcceleration by rememberUpdatedState(tpConfig.acceleration)
             val latestZoom by rememberUpdatedState(zoom)
             val latestPanX by rememberUpdatedState(panX)
@@ -513,7 +503,6 @@ fun RemoteDesktopScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(Unit) {
-                        var lastTapTime = 0L
                         awaitEachGesture {
                             val firstDown = awaitFirstDown(requireUnconsumed = false)
                             firstDown.consume()
@@ -538,18 +527,7 @@ fun RemoteDesktopScreen(
                             var pendingScrollDx = 0f
                             var pendingScrollDy = 0f
                             var lastScrollSendMs = 0L
-                            val isDoubleTapCandidate = (startTs - lastTapTime) < 260L
                             var completedNormally = false
-
-                            fun predictLocalCursor(sdx: Float, sdy: Float) {
-                                val mon = latestMonitors.firstOrNull { it.index == latestMonitor }
-                                val monW = (mon?.width ?: 1920).toFloat().coerceAtLeast(1f)
-                                val monH = (mon?.height ?: 1080).toFloat().coerceAtLeast(1f)
-                                val sens = latestSens.coerceIn(0.4f, 3.0f)
-                                cursorX = (cursorX + (sdx * sens) / monW).coerceIn(0f, 1f)
-                                cursorY = (cursorY + (sdy * sens) / monH).coerceIn(0f, 1f)
-                                lastLocalCursorMoveMs = System.currentTimeMillis()
-                            }
 
                             try {
                                 while (true) {
@@ -566,10 +544,7 @@ fun RemoteDesktopScreen(
                                                 val (nx, ny) = ScreenMath.screenToNormalized(
                                                     startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                                 )
-                                                cursorX = nx
-                                                cursorY = ny
-                                                lastLocalCursorMoveMs = System.currentTimeMillis()
-                                                client.sendMouseAbs(nx, ny, "right_click", latestMonitor)
+                                                client.sendMouseAbsFast(nx, ny, "right_click", latestMonitor)
                                                 ripplePos = startPos
                                             } else {
                                                 client.sendMouseClick("right", "click")
@@ -594,7 +569,6 @@ fun RemoteDesktopScreen(
 
                                 if (active.isEmpty()) {
                                     event.changes.forEach { it.consume() }
-                                    isDraggingVisual = false
                                     if (abs(pendingRelDx) > 0.03f || abs(pendingRelDy) > 0.03f) {
                                         client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
                                         pendingRelDx = 0f
@@ -616,14 +590,12 @@ fun RemoteDesktopScreen(
                                         !longPressSent &&
                                         totalMoved < tapSlopPx
                                     if (dragDownSent) {
+                                        val liftPos = event.changes.firstOrNull()?.position ?: prevPos
                                         if (latestTouchMode) {
                                             val (nx, ny) = ScreenMath.screenToNormalized(
-                                                prevPos.x, prevPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
+                                                liftPos.x, liftPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                             )
-                                            cursorX = nx
-                                            cursorY = ny
-                                            lastLocalCursorMoveMs = System.currentTimeMillis()
-                                            client.sendMouseAbs(nx, ny, "up", latestMonitor)
+                                            client.sendMouseAbsFast(nx, ny, "up", latestMonitor)
                                         } else {
                                             client.sendMouseClick("left", "up")
                                         }
@@ -632,10 +604,7 @@ fun RemoteDesktopScreen(
                                             val (nx, ny) = ScreenMath.screenToNormalized(
                                                 startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                             )
-                                            cursorX = nx
-                                            cursorY = ny
-                                            lastLocalCursorMoveMs = System.currentTimeMillis()
-                                            client.sendMouseAbs(nx, ny, "click", latestMonitor)
+                                            client.sendMouseAbsFast(nx, ny, "click", latestMonitor)
                                             ripplePos = startPos
                                             rippleColor = VeloColors.Cyan
                                             rippleTs = System.currentTimeMillis()
@@ -652,7 +621,6 @@ fun RemoteDesktopScreen(
                                             ripplePos = Offset(cx, cy)
                                             rippleColor = VeloColors.Cyan
                                             rippleTs = System.currentTimeMillis()
-                                            lastTapTime = System.currentTimeMillis()
                                         }
                                     } else if (state == ScreenGestureState.MULTI_UNDECIDED &&
                                         maxPointers == 2 &&
@@ -665,10 +633,7 @@ fun RemoteDesktopScreen(
                                             val (nx, ny) = ScreenMath.screenToNormalized(
                                                 multiStartCentroid.x, multiStartCentroid.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                             )
-                                            cursorX = nx
-                                            cursorY = ny
-                                            lastLocalCursorMoveMs = System.currentTimeMillis()
-                                            client.sendMouseAbs(nx, ny, "right_click", latestMonitor)
+                                            client.sendMouseAbsFast(nx, ny, "right_click", latestMonitor)
                                             ripplePos = multiStartCentroid
                                         } else {
                                             client.sendMouseClick("right", "click")
@@ -701,13 +666,12 @@ fun RemoteDesktopScreen(
                                             val (nx, ny) = ScreenMath.screenToNormalized(
                                                 prevPos.x, prevPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                             )
-                                            client.sendMouseAbs(nx, ny, "up", latestMonitor)
+                                            client.sendMouseAbsFast(nx, ny, "up", latestMonitor)
                                         } else {
                                             client.sendMouseClick("left", "up")
                                         }
                                         dragDownSent = false
                                     }
-                                    isDraggingVisual = false
                                     multiStartCentroid = avgScreenCentroid(active)
                                     multiTotalPan = 0f
                                     pinchAccum = 0f
@@ -814,19 +778,16 @@ fun RemoteDesktopScreen(
                                     if (latestTouchMode) {
                                         state = ScreenGestureState.TOUCH_DRAG
                                         dragDownSent = true
-                                        isDraggingVisual = true
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val (snx, sny) = ScreenMath.screenToNormalized(
                                             startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                         )
-                                        client.sendMouseAbs(snx, sny, "down", latestMonitor)
+                                        client.sendMouseAbsFast(snx, sny, "down", latestMonitor)
                                         val (nx, ny) = ScreenMath.screenToNormalized(
                                             pos.x, pos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                         )
-                                        cursorX = nx
-                                        cursorY = ny
-                                        lastLocalCursorMoveMs = System.currentTimeMillis()
-                                        client.sendMouseAbs(nx, ny, "move", latestMonitor)
+                                        lastAbsSendMs = ptr.uptimeMillis
+                                        client.sendMouseAbsFast(nx, ny, "move", latestMonitor)
                                     } else {
                                         val initDtSec = ((ptr.uptimeMillis - firstDown.uptimeMillis).coerceAtLeast(1L)) / 1000f
                                         val res = ScreenMath.scaleTouchDelta(
@@ -840,17 +801,7 @@ fun RemoteDesktopScreen(
                                             prevSpeedDpPerSec = speedEma
                                         )
                                         speedEma = res.speedDpPerSec
-                                        if (isDoubleTapCandidate && !latestDragLocked) {
-                                            state = ScreenGestureState.DOUBLE_TAP_DRAG
-                                            dragDownSent = true
-                                            isDraggingVisual = true
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            client.sendMouseClick("left", "down")
-                                        } else {
-                                            state = ScreenGestureState.SINGLE_MOVE
-                                            isDraggingVisual = latestDragLocked
-                                        }
-                                        predictLocalCursor(res.dx, res.dy)
+                                        state = ScreenGestureState.SINGLE_MOVE
                                         lastRelSendMs = ptr.uptimeMillis
                                         client.sendMouseMoveFast(res.dx, res.dy)
                                     }
@@ -862,17 +813,13 @@ fun RemoteDesktopScreen(
                                         val (nx, ny) = ScreenMath.screenToNormalized(
                                             pos.x, pos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                         )
-                                        cursorX = nx
-                                        cursorY = ny
-                                        lastLocalCursorMoveMs = System.currentTimeMillis()
                                         val nowMs = ptr.uptimeMillis
-                                        if (nowMs - lastAbsSendMs >= 16L) {
+                                        if (nowMs - lastAbsSendMs >= 8L) {
                                             lastAbsSendMs = nowMs
-                                            client.sendMouseAbs(nx, ny, "move", latestMonitor)
+                                            client.sendMouseAbsFast(nx, ny, "move", latestMonitor)
                                         }
                                     }
-                                    ScreenGestureState.SINGLE_MOVE,
-                                    ScreenGestureState.DOUBLE_TAP_DRAG -> {
+                                    ScreenGestureState.SINGLE_MOVE -> {
                                         if (abs(dx) > 0.05f || abs(dy) > 0.05f) {
                                             val res = ScreenMath.scaleTouchDelta(
                                                 dxPx = dx,
@@ -887,8 +834,6 @@ fun RemoteDesktopScreen(
                                             speedEma = res.speedDpPerSec
                                             pendingRelDx += res.dx
                                             pendingRelDy += res.dy
-
-                                            predictLocalCursor(res.dx, res.dy)
 
                                             val nowMs = ptr.uptimeMillis
                                             if (nowMs - lastRelSendMs >= 6L) {
@@ -918,7 +863,6 @@ fun RemoteDesktopScreen(
                             }
                             } finally {
                                 if (!completedNormally) {
-                                    isDraggingVisual = false
                                     if (abs(pendingRelDx) > 0.05f || abs(pendingRelDy) > 0.05f) {
                                         client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
                                     }
@@ -927,7 +871,7 @@ fun RemoteDesktopScreen(
                                             val (nx, ny) = ScreenMath.screenToNormalized(
                                                 prevPos.x, prevPos.y, latestViewport, latestRenderZoom, latestRenderPanX, latestRenderPanY
                                             )
-                                            client.sendMouseAbs(nx, ny, "up", latestMonitor)
+                                            client.sendMouseAbsFast(nx, ny, "up", latestMonitor)
                                         } else {
                                             client.sendMouseClick("left", "up")
                                         }
@@ -951,16 +895,7 @@ fun RemoteDesktopScreen(
                         }
                 )
 
-                CursorOverlayCanvas(
-                    cursorXProvider = { cursorX },
-                    cursorYProvider = { cursorY },
-                    viewport = viewport,
-                    renderZoom = renderZoom,
-                    renderPanX = renderPanX,
-                    renderPanY = renderPanY,
-                    showHalo = isDraggingVisual || dragLocked,
-                    precisionMode = precisionMode,
-                    cursorVisible = cursorVisible || isDraggingVisual,
+                TapRippleCanvas(
                     ripplePos = ripplePos,
                     rippleColor = rippleColor,
                     rippleAlpha = rippleAlpha
@@ -1385,7 +1320,7 @@ fun RemoteDesktopScreen(
                 .align(Alignment.TopCenter)
         )
 
-        if (uipiBlocked || screenStreamState == ScreenStreamState.RECONNECTING) {
+        if (secureDesktopActive || uipiBlocked || screenStreamState == ScreenStreamState.RECONNECTING) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = VeloColors.Canvas.copy(alpha = 0.92f),
@@ -1396,10 +1331,13 @@ fun RemoteDesktopScreen(
                     .align(Alignment.TopCenter)
             ) {
                 Text(
-                    text = if (screenStreamState == ScreenStreamState.RECONNECTING) {
-                        "Screen stream interrupted · reconnecting…"
-                    } else {
-                        "Admin window focused · run VeloDeck as Admin on PC to control it"
+                    text = when {
+                        screenStreamState == ScreenStreamState.RECONNECTING ->
+                            "Screen stream interrupted · reconnecting…"
+                        secureDesktopActive ->
+                            "Windows UAC prompt open · confirm on PC to resume"
+                        else ->
+                            "Admin window focused · run VeloDeck as Admin on PC to control it"
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelMedium,
@@ -1465,19 +1403,26 @@ private fun HoldMouseButton(
             .height(44.dp)
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val down = event.changes.any { it.pressed }
-                        event.changes.forEach { it.consume() }
-                        if (down && !pressed) {
-                            pressed = true
-                            client.sendMouseClick("left", "down")
-                        } else if (!down) {
-                            if (pressed) {
-                                pressed = false
-                                client.sendMouseClick("left", "up")
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val down = event.changes.any { it.pressed }
+                            event.changes.forEach { it.consume() }
+                            if (down && !pressed) {
+                                pressed = true
+                                client.sendMouseClick("left", "down")
+                            } else if (!down) {
+                                if (pressed) {
+                                    pressed = false
+                                    client.sendMouseClick("left", "up")
+                                }
+                                break
                             }
-                            break
+                        }
+                    } finally {
+                        if (pressed) {
+                            pressed = false
+                            client.sendMouseClick("left", "up")
                         }
                     }
                 }
@@ -1512,70 +1457,19 @@ private fun QuickKeyChip(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun CursorOverlayCanvas(
-    cursorXProvider: () -> Float,
-    cursorYProvider: () -> Float,
-    viewport: ViewportMetrics,
-    renderZoom: Float,
-    renderPanX: Float,
-    renderPanY: Float,
-    showHalo: Boolean,
-    precisionMode: Boolean,
-    cursorVisible: Boolean,
+private fun TapRippleCanvas(
     ripplePos: Offset?,
     rippleColor: Color,
     rippleAlpha: Float
 ) {
+    if (ripplePos == null || rippleAlpha <= 0f) return
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val (cx, cy) = ScreenMath.normalizedToScreen(
-            cursorXProvider(),
-            cursorYProvider(),
-            viewport,
-            renderZoom,
-            renderPanX,
-            renderPanY
+        drawCircle(
+            color = rippleColor.copy(alpha = rippleAlpha),
+            radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
+            center = ripplePos,
+            style = Stroke(width = 2.5.dp.toPx())
         )
-        val cPos = Offset(cx, cy)
-        if (cursorVisible) {
-            if (precisionMode) {
-                drawCircle(
-                    color = VeloColors.Cyan.copy(alpha = 0.55f),
-                    radius = 12.dp.toPx(),
-                    center = cPos,
-                    style = Stroke(width = 1.5.dp.toPx())
-                )
-            }
-            if (showHalo) {
-                drawCircle(
-                    color = VeloColors.Amber.copy(alpha = 0.35f),
-                    radius = 16.dp.toPx(),
-                    center = cPos,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            }
-            val s = 18.dp.toPx()
-            val arrow = Path().apply {
-                moveTo(cPos.x, cPos.y)
-                lineTo(cPos.x, cPos.y + s)
-                lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
-                lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
-                lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
-                lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
-                lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
-                close()
-            }
-            drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
-            drawPath(arrow, color = Color.White)
-        }
-
-        if (ripplePos != null && rippleAlpha > 0f) {
-            drawCircle(
-                color = rippleColor.copy(alpha = rippleAlpha),
-                radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
-                center = ripplePos,
-                style = Stroke(width = 2.5.dp.toPx())
-            )
-        }
     }
 }
 

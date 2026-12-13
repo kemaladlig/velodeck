@@ -52,6 +52,7 @@ from .pc_media_engine import (
 )
 from .protocol import (
     PKT_GAMEPAD,
+    PKT_MOUSE_ABS,
     PKT_MOUSE_MOVE,
     PKT_MOUSE_STATE,
     PKT_RACE,
@@ -59,6 +60,7 @@ from .protocol import (
     VALID_MODES,
     clamp_float,
     decode_gamepad_packet,
+    decode_mouse_abs_packet,
     decode_mouse_move_packet,
     decode_mouse_state_packet,
     decode_race_packet,
@@ -334,41 +336,50 @@ def _require_local(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Local PC access only")
 
 
+def _dispatch_binary_control(rt: VeloDeckRuntime, payload: bytes, allow_udp_ping: bool = False) -> bool:
+    if not payload:
+        return False
+    tag = payload[0]
+    if tag == PKT_RACE:
+        rt.gamepad.update_race(decode_race_packet(payload))
+    elif tag == PKT_GAMEPAD:
+        rt.gamepad.update_gamepad(decode_gamepad_packet(payload))
+    elif tag == PKT_MOUSE_MOVE:
+        dx, dy = decode_mouse_move_packet(payload)
+        rt.input.move_mouse(
+            dx,
+            dy,
+            rt.state.mouse_sensitivity,
+            rt.state.mouse_acceleration,
+            rt.state.mouse_precision,
+        )
+    elif tag == PKT_MOUSE_STATE:
+        rt.input.apply_mouse_state(
+            decode_mouse_state_packet(payload),
+            rt.state.mouse_sensitivity,
+            rt.state.scroll_sensitivity,
+            rt.state.natural_scroll,
+        )
+    elif tag == PKT_MOUSE_ABS:
+        pkt = decode_mouse_abs_packet(payload)
+        mon_rect = rt.screen.get_monitor_rect(pkt.monitor)
+        rt.input.apply_mouse_abs_packet(pkt, mon_rect)
+    elif allow_udp_ping and tag == PKT_UDP_PING:
+        decode_udp_ping_packet(payload)
+    else:
+        return False
+    rt.state.last_packet_ts = time.monotonic()
+    return True
+
+
 def handle_udp_datagram(rt: VeloDeckRuntime, data: bytes, source_ip: str = "") -> bool:
     """Authenticate 4-byte session key + client IP and dispatch binary input packets."""
     if source_ip and rt.state.client_ip and source_ip != rt.state.client_ip:
         return False
     if len(data) <= 4 or not secrets.compare_digest(data[:4], rt.state.udp_key):
         return False
-    payload = data[4:]
-    tag = payload[0]
     try:
-        if tag == PKT_RACE:
-            rt.gamepad.update_race(decode_race_packet(payload))
-        elif tag == PKT_GAMEPAD:
-            rt.gamepad.update_gamepad(decode_gamepad_packet(payload))
-        elif tag == PKT_MOUSE_MOVE:
-            dx, dy = decode_mouse_move_packet(payload)
-            rt.input.move_mouse(
-                dx,
-                dy,
-                rt.state.mouse_sensitivity,
-                rt.state.mouse_acceleration,
-                rt.state.mouse_precision,
-            )
-        elif tag == PKT_MOUSE_STATE:
-            rt.input.apply_mouse_state(
-                decode_mouse_state_packet(payload),
-                rt.state.mouse_sensitivity,
-                rt.state.scroll_sensitivity,
-                rt.state.natural_scroll,
-            )
-        elif tag == PKT_UDP_PING:
-            decode_udp_ping_packet(payload)
-        else:
-            return False
-        rt.state.last_packet_ts = time.monotonic()
-        return True
+        return _dispatch_binary_control(rt, data[4:], allow_udp_ping=True)
     except ValueError:
         return False
 
@@ -1169,11 +1180,24 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
             async def _telemetry_forwarder() -> None:
                 last_uipi: bool | None = None
+                last_secure: bool | None = None
                 last_uipi_check = 0.0
                 while rt.active_control_ws is websocket:
                     mode = rt.state.active_mode
                     if mode in ("screen", "touchpad"):
                         now = time.monotonic()
+                        sec = rt.screen.is_secure_desktop()
+                        if sec != last_secure:
+                            last_secure = sec
+                            await websocket.send_text(
+                                json.dumps(
+                                    {
+                                        "type": "input_notice",
+                                        "code": "secure_desktop",
+                                        "active": sec,
+                                    }
+                                )
+                            )
                         if now - last_uipi_check >= 0.45:
                             last_uipi_check = now
                             blocked = await asyncio.to_thread(rt.input.check_uipi_blocked)
@@ -1188,11 +1212,17 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                                         }
                                     )
                                 )
-                    elif last_uipi:
-                        last_uipi = False
-                        await websocket.send_text(
-                            json.dumps({"type": "input_notice", "code": "uipi_blocked", "blocked": False})
-                        )
+                    else:
+                        if last_uipi:
+                            last_uipi = False
+                            await websocket.send_text(
+                                json.dumps({"type": "input_notice", "code": "uipi_blocked", "blocked": False})
+                            )
+                        if last_secure:
+                            last_secure = False
+                            await websocket.send_text(
+                                json.dumps({"type": "input_notice", "code": "secure_desktop", "active": False})
+                            )
 
                     if mode in ("race", "custom_pad"):
                         latest = rt.telemetry.get_latest()
@@ -1241,30 +1271,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
                 raw_bytes = msg.get("bytes")
                 if raw_bytes is not None:
-                    if not raw_bytes:
-                        continue
-                    tag = raw_bytes[0]
-                    if tag == PKT_RACE:
-                        rt.gamepad.update_race(decode_race_packet(raw_bytes))
-                    elif tag == PKT_GAMEPAD:
-                        rt.gamepad.update_gamepad(decode_gamepad_packet(raw_bytes))
-                    elif tag == PKT_MOUSE_MOVE:
-                        dx, dy = decode_mouse_move_packet(raw_bytes)
-                        rt.input.move_mouse(
-                            dx,
-                            dy,
-                            rt.state.mouse_sensitivity,
-                            rt.state.mouse_acceleration,
-                            rt.state.mouse_precision,
-                        )
-                    elif tag == PKT_MOUSE_STATE:
-                        rt.input.apply_mouse_state(
-                            decode_mouse_state_packet(raw_bytes),
-                            rt.state.mouse_sensitivity,
-                            rt.state.scroll_sensitivity,
-                            rt.state.natural_scroll,
-                        )
-                    rt.state.last_packet_ts = time.monotonic()
+                    try:
+                        _dispatch_binary_control(rt, raw_bytes, allow_udp_ping=False)
+                    except ValueError:
+                        pass
                     continue
 
                 raw_text = msg.get("text")
@@ -1825,6 +1835,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             cfg["monitor"],
                             rt.input.get_cursor_normalized,
                             skip_unchanged=True,
+                            draw_cursor=True,
                         )
                         if jpeg:
                             loop.call_soon_threadsafe(_offer_frame, jpeg)

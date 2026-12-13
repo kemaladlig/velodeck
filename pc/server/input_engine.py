@@ -12,6 +12,7 @@ import time
 from ctypes import wintypes
 
 from .protocol import (
+    MouseAbsPacket,
     MouseStatePacket,
     clamp_float,
     wrap_diff_i16,
@@ -288,6 +289,9 @@ if IS_WINDOWS:
     _GetCursorPos = _user32.GetCursorPos
     _GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
     _GetCursorPos.restype = wintypes.BOOL
+    _SetCursorPos = _user32.SetCursorPos
+    _SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)
+    _SetCursorPos.restype = wintypes.BOOL
 
     class CURSORINFO(ctypes.Structure):
         _fields_ = [
@@ -463,6 +467,8 @@ class InputEngine:
         self._stream_left_taps = 0
         self._stream_right_taps = 0
         self._stream_middle_taps = 0
+        self._abs_epoch: int | None = None
+        self._abs_seq = 0
         self._timer_active = False
         if IS_WINDOWS and _timeBeginPeriod is not None:
             try:
@@ -495,6 +501,8 @@ class InputEngine:
             self._stream_left_taps = 0
             self._stream_right_taps = 0
             self._stream_middle_taps = 0
+            self._abs_epoch = None
+            self._abs_seq = 0
             self._rem_x = 0.0
             self._rem_y = 0.0
             self._scroll_rem_x = 0.0
@@ -714,12 +722,31 @@ class InputEngine:
         ny = clamp_float((py - my) / max(1, mh - 1), 0.0, 1.0)
         return nx, ny, showing and inside
 
+    def apply_mouse_abs_packet(
+        self,
+        pkt: MouseAbsPacket,
+        monitor_rect: tuple[int, int, int, int] | None = None,
+    ) -> bool:
+        """Apply an ordered binary PKT_MOUSE_ABS packet without blocking the UDP loop."""
+        with self._lock:
+            if getattr(self, "_abs_epoch", None) != pkt.epoch:
+                self._abs_epoch = pkt.epoch
+                self._abs_seq = pkt.seq
+            else:
+                seq_diff = wrap_diff_u16(pkt.seq, self._abs_seq)
+                if seq_diff == 0 or seq_diff >= 32768:
+                    return False
+                self._abs_seq = pkt.seq
+        self.move_mouse_abs(pkt.nx, pkt.ny, pkt.action, monitor_rect, non_blocking=True)
+        return True
+
     def move_mouse_abs(
         self,
         nx: float,
         ny: float,
         action: str = "move",
         monitor_rect: tuple[int, int, int, int] | None = None,
+        non_blocking: bool = False,
     ) -> None:
         ux = clamp_float(nx, 0.0, 1.0)
         uy = clamp_float(ny, 0.0, 1.0)
@@ -755,13 +782,19 @@ class InputEngine:
             ),
         )
 
+        def _sync_cursor_pos() -> None:
+            if IS_WINDOWS:
+                _SetCursorPos(int(round(px)), int(round(py)))
+
         if action in ("down", "up"):
             flag = MOUSEEVENTF_LEFTDOWN if action == "down" else MOUSEEVENTF_LEFTUP
             btn_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, flag, 0, 0))
             with self._lock:
                 self._rem_x = 0.0
                 self._rem_y = 0.0
-                self._send([move_item, btn_item], f"mouse_abs_{action}")
+                _sync_cursor_pos()
+                self._send([move_item], f"mouse_abs_{action}_move")
+                self._send([btn_item], f"mouse_abs_{action}")
                 if action == "down":
                     self._held_mouse_buttons.add("left")
                 else:
@@ -776,9 +809,19 @@ class InputEngine:
             )
             down_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0))
             up_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0))
+            if non_blocking:
+                with self._lock:
+                    self._rem_x = 0.0
+                    self._rem_y = 0.0
+                    _sync_cursor_pos()
+                    self._send([move_item], f"mouse_abs_{action}_move")
+                    self._send([down_item], f"mouse_abs_{action}_down")
+                    self._send([up_item], f"mouse_abs_{action}")
+                return
             with self._lock:
                 self._rem_x = 0.0
                 self._rem_y = 0.0
+                _sync_cursor_pos()
                 self._send([move_item], f"mouse_abs_{action}_move")
             time.sleep(0.008)
             with self._lock:
@@ -791,6 +834,7 @@ class InputEngine:
         with self._lock:
             self._rem_x = 0.0
             self._rem_y = 0.0
+            _sync_cursor_pos()
             self._send([move_item], f"mouse_abs_{action}")
 
     def mouse_click(self, button: str = "left", action: str = "click") -> None:

@@ -9,11 +9,14 @@ import pytest
 
 from server.protocol import (
     PKT_GAMEPAD,
+    PKT_MOUSE_ABS,
     PKT_MOUSE_MOVE,
     PKT_MOUSE_STATE,
     PKT_RACE,
     PKT_UDP_PING,
+    ABS_ACTION_MAP,
     decode_gamepad_packet,
+    decode_mouse_abs_packet,
     decode_mouse_move_packet,
     decode_mouse_state_packet,
     decode_race_packet,
@@ -121,3 +124,22 @@ def test_decode_mouse_state_packet_and_wrapping() -> None:
         decode_mouse_state_packet(b"\x05\x00")
     with pytest.raises(ValueError):
         decode_mouse_state_packet(struct.pack("<BBHiihhBBBB", 0x7E, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0))
+
+
+def test_decode_mouse_abs_packet() -> None:
+    for action_id, expected_action in enumerate(ABS_ACTION_MAP):
+        raw = struct.pack("<BBHHHBB", PKT_MOUSE_ABS, 3, 42 + action_id, 16384, 49151, 2, action_id)
+        pkt = decode_mouse_abs_packet(raw)
+        assert pkt.epoch == 3
+        assert pkt.seq == 42 + action_id
+        assert math.isclose(pkt.nx, 16384 / 65535.0, rel_tol=1e-4)
+        assert math.isclose(pkt.ny, 49151 / 65535.0, rel_tol=1e-4)
+        assert pkt.monitor == 2
+        assert pkt.action == expected_action
+
+    with pytest.raises(ValueError):
+        decode_mouse_abs_packet(b"\x07\x00\x01")
+    with pytest.raises(ValueError):
+        decode_mouse_abs_packet(struct.pack("<BBHHHBB", 0x7E, 1, 1, 0, 0, 1, 0))
+    with pytest.raises(ValueError):
+        decode_mouse_abs_packet(struct.pack("<BBHHHBB", PKT_MOUSE_ABS, 1, 1, 0, 0, 1, 9))
