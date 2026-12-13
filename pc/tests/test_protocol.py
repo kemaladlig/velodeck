@@ -10,14 +10,20 @@ import pytest
 from server.protocol import (
     PKT_GAMEPAD,
     PKT_MOUSE_MOVE,
+    PKT_MOUSE_STATE,
     PKT_RACE,
     PKT_UDP_PING,
     decode_gamepad_packet,
     decode_mouse_move_packet,
+    decode_mouse_state_packet,
     decode_race_packet,
     decode_udp_ping_packet,
     parse_gamepad_json,
     parse_race_json,
+    wrap_diff_i16,
+    wrap_diff_i32,
+    wrap_diff_u8,
+    wrap_diff_u16,
 )
 
 
@@ -90,3 +96,28 @@ def test_decode_udp_ping_packet() -> None:
         decode_udp_ping_packet(b"\x04\x00")
     with pytest.raises(ValueError):
         decode_udp_ping_packet(struct.pack("<BI", 0x99, 1))
+
+
+def test_decode_mouse_state_packet_and_wrapping() -> None:
+    raw = struct.pack("<BBHiihhBBBB", PKT_MOUSE_STATE, 3, 42, -125, 340, -15, 25, 0x05, 2, 1, 0)
+    pkt = decode_mouse_state_packet(raw)
+    assert pkt.epoch == 3
+    assert pkt.seq == 42
+    assert pkt.cum_dx10 == -125
+    assert pkt.cum_dy10 == 340
+    assert pkt.cum_sx10 == -15
+    assert pkt.cum_sy10 == 25
+    assert pkt.held_mask == 0x05
+    assert pkt.left_taps == 2
+    assert pkt.right_taps == 1
+    assert pkt.middle_taps == 0
+
+    assert wrap_diff_u16(2, 65535) == 3
+    assert wrap_diff_i16(-32766, 32767) == 3
+    assert wrap_diff_i32(-2147483646, 2147483647) == 3
+    assert wrap_diff_u8(1, 255) == 2
+
+    with pytest.raises(ValueError):
+        decode_mouse_state_packet(b"\x05\x00")
+    with pytest.raises(ValueError):
+        decode_mouse_state_packet(struct.pack("<BBHiihhBBBB", 0x7E, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0))

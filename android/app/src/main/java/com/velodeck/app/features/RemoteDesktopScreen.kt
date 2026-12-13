@@ -110,7 +110,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.flow.collect
 
-private const val LOCAL_CURSOR_HOLD_MS = 90L
+private const val LOCAL_CURSOR_HOLD_MS = 45L
 
 private enum class ScreenGestureState {
     MAYBE_SINGLE,
@@ -324,6 +324,7 @@ fun RemoteDesktopScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            client.setUdpCursorListener(null)
             client.sendPrecisionMode(false)
             if (dragLocked) {
                 client.sendMouseClick("left", "up")
@@ -334,6 +335,9 @@ fun RemoteDesktopScreen(
     }
 
     DisposableEffect(sessionId) {
+        client.setUdpCursorListener { cursor ->
+            cursorTarget.value = cursor
+        }
         val initPreset = streamPreset
         client.startScreenStream(
             width = initPreset.width,
@@ -431,8 +435,8 @@ fun RemoteDesktopScreen(
                     cursorVisible = target.visible
                     // Absolute touch input is already exact locally; let the PC catch up first.
                     if (System.currentTimeMillis() - lastLocalCursorMoveMs > LOCAL_CURSOR_HOLD_MS) {
-                        val nx = ScreenMath.smoothCursor(cursorX, target.x, dt)
-                        val ny = ScreenMath.smoothCursor(cursorY, target.y, dt)
+                        val nx = ScreenMath.smoothCursor(cursorX, target.x, dt, tauSec = 0.008f)
+                        val ny = ScreenMath.smoothCursor(cursorY, target.y, dt, tauSec = 0.008f)
                         if (nx != cursorX) cursorX = nx
                         if (ny != cursorY) cursorY = ny
                     }
@@ -460,8 +464,10 @@ fun RemoteDesktopScreen(
         val density = LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val moveSlopPx = with(density) { 8.dp.toPx() }
-        val tapSlopPx = with(density) { 11.dp.toPx() }
+        val moveSlopTouchPx = with(density) { 8.dp.toPx() }
+        val moveSlopMousePx = with(density) { 2.5.dp.toPx() }
+        val tapSlopPx = with(density) { 10.dp.toPx() }
+        val mouseTapSlopPx = with(density) { 5.5.dp.toPx() }
         val edgeMarginPx = with(density) { 48.dp.toPx() }
 
         val bmp = activeBitmap
@@ -497,6 +503,7 @@ fun RemoteDesktopScreen(
             val latestRenderPanY by rememberUpdatedState(renderPanY)
             val latestMonitors by rememberUpdatedState(monitors)
             val latestSens by rememberUpdatedState(tpConfig.mouseSens)
+            val latestAcceleration by rememberUpdatedState(tpConfig.acceleration)
             val latestZoom by rememberUpdatedState(zoom)
             val latestPanX by rememberUpdatedState(panX)
             val latestPanY by rememberUpdatedState(panY)
@@ -513,6 +520,8 @@ fun RemoteDesktopScreen(
                             val startTs = System.currentTimeMillis()
                             val startPos = firstDown.position
                             var prevPos = firstDown.position
+                            var prevTimeMs = firstDown.uptimeMillis
+                            var speedEma = 0f
 
                             var state = ScreenGestureState.MAYBE_SINGLE
                             var maxPointers = 1
@@ -526,8 +535,21 @@ fun RemoteDesktopScreen(
                             var lastRelSendMs = 0L
                             var pendingRelDx = 0f
                             var pendingRelDy = 0f
+                            var pendingScrollDx = 0f
+                            var pendingScrollDy = 0f
+                            var lastScrollSendMs = 0L
                             val isDoubleTapCandidate = (startTs - lastTapTime) < 260L
                             var completedNormally = false
+
+                            fun predictLocalCursor(sdx: Float, sdy: Float) {
+                                val mon = latestMonitors.firstOrNull { it.index == latestMonitor }
+                                val monW = (mon?.width ?: 1920).toFloat().coerceAtLeast(1f)
+                                val monH = (mon?.height ?: 1080).toFloat().coerceAtLeast(1f)
+                                val sens = latestSens.coerceIn(0.4f, 3.0f)
+                                cursorX = (cursorX + (sdx * sens) / monW).coerceIn(0f, 1f)
+                                cursorY = (cursorY + (sdy * sens) / monH).coerceIn(0f, 1f)
+                                lastLocalCursorMoveMs = System.currentTimeMillis()
+                            }
 
                             try {
                                 while (true) {
@@ -573,12 +595,26 @@ fun RemoteDesktopScreen(
                                 if (active.isEmpty()) {
                                     event.changes.forEach { it.consume() }
                                     isDraggingVisual = false
-                                    if (abs(pendingRelDx) > 0.05f || abs(pendingRelDy) > 0.05f) {
+                                    if (abs(pendingRelDx) > 0.03f || abs(pendingRelDy) > 0.03f) {
                                         client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
                                         pendingRelDx = 0f
                                         pendingRelDy = 0f
                                     }
+                                    if (abs(pendingScrollDx) > 0.02f || abs(pendingScrollDy) > 0.02f) {
+                                        client.sendMouseScroll(pendingScrollDx, pendingScrollDy)
+                                        pendingScrollDx = 0f
+                                        pendingScrollDy = 0f
+                                    }
                                     val elapsed = System.currentTimeMillis() - startTs
+                                    val isMouseQuickTap = !latestTouchMode &&
+                                        !longPressSent &&
+                                        !dragDownSent &&
+                                        (state == ScreenGestureState.MAYBE_SINGLE ||
+                                            (state == ScreenGestureState.SINGLE_MOVE && elapsed < 160L && totalMoved < mouseTapSlopPx))
+                                    val isTouchTap = latestTouchMode &&
+                                        state == ScreenGestureState.MAYBE_SINGLE &&
+                                        !longPressSent &&
+                                        totalMoved < tapSlopPx
                                     if (dragDownSent) {
                                         if (latestTouchMode) {
                                             val (nx, ny) = ScreenMath.screenToNormalized(
@@ -591,10 +627,7 @@ fun RemoteDesktopScreen(
                                         } else {
                                             client.sendMouseClick("left", "up")
                                         }
-                                    } else if (state == ScreenGestureState.MAYBE_SINGLE &&
-                                        !longPressSent &&
-                                        totalMoved < tapSlopPx
-                                    ) {
+                                    } else if (isTouchTap || isMouseQuickTap) {
                                         if (latestTouchMode) {
                                             val (nx, ny) = ScreenMath.screenToNormalized(
                                                 startPos.x, startPos.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
@@ -658,6 +691,11 @@ fun RemoteDesktopScreen(
                                     state != ScreenGestureState.MULTI_SCROLL &&
                                     state != ScreenGestureState.MULTI_ZOOM_PAN
                                 ) {
+                                    if (abs(pendingRelDx) > 0.03f || abs(pendingRelDy) > 0.03f) {
+                                        client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
+                                        pendingRelDx = 0f
+                                        pendingRelDy = 0f
+                                    }
                                     if (dragDownSent) {
                                         if (latestTouchMode) {
                                             val (nx, ny) = ScreenMath.screenToNormalized(
@@ -690,9 +728,9 @@ fun RemoteDesktopScreen(
                                         multiTotalPan += hypot(pan.x, pan.y)
 
                                         if (state == ScreenGestureState.MULTI_UNDECIDED) {
-                                            if (pinchAccum > 0.08f || (multiTotalPan > moveSlopPx * 1.2f && latestZoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
+                                            if (pinchAccum > 0.08f || (multiTotalPan > moveSlopTouchPx * 1.2f && latestZoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
                                                 state = ScreenGestureState.MULTI_ZOOM_PAN
-                                            } else if (multiTotalPan > moveSlopPx * 1.2f) {
+                                            } else if (multiTotalPan > moveSlopTouchPx * 1.2f) {
                                                 state = ScreenGestureState.MULTI_SCROLL
                                             }
                                         }
@@ -701,10 +739,15 @@ fun RemoteDesktopScreen(
                                             ScreenGestureState.MULTI_SCROLL -> {
                                                 if (abs(pan.x) > 0.4f || abs(pan.y) > 0.4f) {
                                                     val dScale = latestDensity.coerceAtLeast(1f)
-                                                    client.sendMouseScroll(
-                                                        ScreenMath.applyScrollCurve(pan.x, dScale),
-                                                        ScreenMath.applyScrollCurve(pan.y, dScale)
-                                                    )
+                                                    pendingScrollDx += ScreenMath.applyScrollCurve(pan.x, dScale)
+                                                    pendingScrollDy += ScreenMath.applyScrollCurve(pan.y, dScale)
+                                                    val nowMs = active.maxOf { it.uptimeMillis }
+                                                    if (nowMs - lastScrollSendMs >= 8L) {
+                                                        lastScrollSendMs = nowMs
+                                                        client.sendMouseScroll(pendingScrollDx, pendingScrollDy)
+                                                        pendingScrollDx = 0f
+                                                        pendingScrollDy = 0f
+                                                    }
                                                 }
                                             }
                                             ScreenGestureState.MULTI_ZOOM_PAN -> {
@@ -761,10 +804,13 @@ fun RemoteDesktopScreen(
 
                                 val dx = pos.x - prevPos.x
                                 val dy = pos.y - prevPos.y
+                                val dtSec = ((ptr.uptimeMillis - prevTimeMs).coerceAtLeast(1L)) / 1000f
+                                prevTimeMs = ptr.uptimeMillis
                                 totalMoved += hypot(dx, dy)
                                 prevPos = pos
 
-                                if (state == ScreenGestureState.MAYBE_SINGLE && totalMoved >= moveSlopPx) {
+                                val activeMoveSlop = if (latestTouchMode) moveSlopTouchPx else moveSlopMousePx
+                                if (state == ScreenGestureState.MAYBE_SINGLE && totalMoved >= activeMoveSlop) {
                                     if (latestTouchMode) {
                                         state = ScreenGestureState.TOUCH_DRAG
                                         dragDownSent = true
@@ -781,23 +827,32 @@ fun RemoteDesktopScreen(
                                         cursorY = ny
                                         lastLocalCursorMoveMs = System.currentTimeMillis()
                                         client.sendMouseAbs(nx, ny, "move", latestMonitor)
-                                    } else if (isDoubleTapCandidate && !latestDragLocked) {
-                                        state = ScreenGestureState.DOUBLE_TAP_DRAG
-                                        dragDownSent = true
-                                        isDraggingVisual = true
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        client.sendMouseClick("left", "down")
-                                        val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
-                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, latestZoom, latestPrecisionMode
-                                        )
-                                        client.sendMouseMoveFast(sdx, sdy)
                                     } else {
-                                        state = ScreenGestureState.SINGLE_MOVE
-                                        isDraggingVisual = latestDragLocked
-                                        val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
-                                            pos.x - startPos.x, pos.y - startPos.y, latestDensity, latestZoom, latestPrecisionMode
+                                        val initDtSec = ((ptr.uptimeMillis - firstDown.uptimeMillis).coerceAtLeast(1L)) / 1000f
+                                        val res = ScreenMath.scaleTouchDelta(
+                                            dxPx = pos.x - startPos.x,
+                                            dyPx = pos.y - startPos.y,
+                                            dtSec = initDtSec,
+                                            density = latestDensity,
+                                            zoom = latestZoom,
+                                            acceleration = latestAcceleration && client.supportsMouseStatePacket(),
+                                            precisionMode = latestPrecisionMode,
+                                            prevSpeedDpPerSec = speedEma
                                         )
-                                        client.sendMouseMoveFast(sdx, sdy)
+                                        speedEma = res.speedDpPerSec
+                                        if (isDoubleTapCandidate && !latestDragLocked) {
+                                            state = ScreenGestureState.DOUBLE_TAP_DRAG
+                                            dragDownSent = true
+                                            isDraggingVisual = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            client.sendMouseClick("left", "down")
+                                        } else {
+                                            state = ScreenGestureState.SINGLE_MOVE
+                                            isDraggingVisual = latestDragLocked
+                                        }
+                                        predictLocalCursor(res.dx, res.dy)
+                                        lastRelSendMs = ptr.uptimeMillis
+                                        client.sendMouseMoveFast(res.dx, res.dy)
                                     }
                                     continue
                                 }
@@ -810,7 +865,7 @@ fun RemoteDesktopScreen(
                                         cursorX = nx
                                         cursorY = ny
                                         lastLocalCursorMoveMs = System.currentTimeMillis()
-                                        val nowMs = System.currentTimeMillis()
+                                        val nowMs = ptr.uptimeMillis
                                         if (nowMs - lastAbsSendMs >= 16L) {
                                             lastAbsSendMs = nowMs
                                             client.sendMouseAbs(nx, ny, "move", latestMonitor)
@@ -819,23 +874,24 @@ fun RemoteDesktopScreen(
                                     ScreenGestureState.SINGLE_MOVE,
                                     ScreenGestureState.DOUBLE_TAP_DRAG -> {
                                         if (abs(dx) > 0.05f || abs(dy) > 0.05f) {
-                                            val (sdx, sdy) = ScreenMath.scaleRelativeDelta(
-                                                dx, dy, latestDensity, latestZoom, latestPrecisionMode
+                                            val res = ScreenMath.scaleTouchDelta(
+                                                dxPx = dx,
+                                                dyPx = dy,
+                                                dtSec = dtSec,
+                                                density = latestDensity,
+                                                zoom = latestZoom,
+                                                acceleration = latestAcceleration && client.supportsMouseStatePacket(),
+                                                precisionMode = latestPrecisionMode,
+                                                prevSpeedDpPerSec = speedEma
                                             )
-                                            pendingRelDx += sdx
-                                            pendingRelDy += sdy
+                                            speedEma = res.speedDpPerSec
+                                            pendingRelDx += res.dx
+                                            pendingRelDy += res.dy
 
-                                            // Hybrid zero-latency cursor prediction; VC stream reconciles after LOCAL_CURSOR_HOLD_MS.
-                                            val mon = latestMonitors.firstOrNull { it.index == latestMonitor }
-                                            val monW = (mon?.width ?: 1920).toFloat().coerceAtLeast(1f)
-                                            val monH = (mon?.height ?: 1080).toFloat().coerceAtLeast(1f)
-                                            val sens = latestSens.coerceIn(0.4f, 3.0f)
-                                            cursorX = (cursorX + (sdx * sens) / monW).coerceIn(0f, 1f)
-                                            cursorY = (cursorY + (sdy * sens) / monH).coerceIn(0f, 1f)
-                                            lastLocalCursorMoveMs = System.currentTimeMillis()
+                                            predictLocalCursor(res.dx, res.dy)
 
-                                            val nowMs = System.currentTimeMillis()
-                                            if (nowMs - lastRelSendMs >= 8L) {
+                                            val nowMs = ptr.uptimeMillis
+                                            if (nowMs - lastRelSendMs >= 6L) {
                                                 lastRelSendMs = nowMs
                                                 client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
                                                 pendingRelDx = 0f

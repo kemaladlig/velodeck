@@ -4,6 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +66,7 @@ import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.ControlTransportPath
 import com.velodeck.app.core.MonitorInfo
 import com.velodeck.app.core.RemoteCursorPosition
+import com.velodeck.app.core.ScreenMath
 import com.velodeck.app.ui.components.VeloBackdrop
 import com.velodeck.app.ui.components.VeloGlassCard
 import com.velodeck.app.ui.components.VeloScreenHeader
@@ -99,11 +104,11 @@ fun TouchpadScreen(
         client.sendInputSettings(config)
     }
 
-    LaunchedEffect(config.showRemoteCursor, config.cursorMonitor) {
-        if (!config.showRemoteCursor) return@LaunchedEffect
+    LaunchedEffect(config.showRemoteCursor, config.cursorMonitor, transportPath) {
+        if (!config.showRemoteCursor || transportPath == ControlTransportPath.UDP_FAST) return@LaunchedEffect
         while (isActive) {
             client.requestCursorPosition(config.cursorMonitor)
-            delay(90)
+            delay(110)
         }
     }
 
@@ -172,6 +177,12 @@ fun TouchpadScreen(
                 }
             }
 
+            val density = LocalDensity.current
+            val latestDensity by rememberUpdatedState(density.density)
+            val latestConfig by rememberUpdatedState(config)
+            val moveSlopPx = with(density) { 2.5.dp.toPx() }
+            val tapSlopPx = with(density) { 7.dp.toPx() }
+
             // Precision Multi-Touch Trackpad Surface with Locked Gesture State Machine
             VeloGlassCard(
                 accent = if (isDraggingVisual) VeloColors.Amber else VeloColors.Cyan,
@@ -182,10 +193,21 @@ fun TouchpadScreen(
                     .pointerInput(Unit) {
                         var lastSingleTapUpTime = 0L
                         awaitEachGesture {
+                            val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            firstDown.consume()
                             var state = PadGestureState.MAYBE_SINGLE
-                            var maxPointers = 0
+                            var maxPointers = 1
                             var totalMoved = 0f
-                            var prevPos = Offset.Zero
+                            val startPos = firstDown.position
+                            var prevPos = startPos
+                            var prevTimeMs = firstDown.uptimeMillis
+                            var speedEma = 0f
+                            var pendingDx = 0f
+                            var pendingDy = 0f
+                            var lastMoveSendMs = 0L
+                            var pendingScrollDx = 0f
+                            var pendingScrollDy = 0f
+                            var lastScrollSendMs = 0L
                             var prevCentroid = Offset.Zero
                             var multiStartCentroid = Offset.Zero
                             var threeFingerFired = false
@@ -193,6 +215,29 @@ fun TouchpadScreen(
                             val startTime = System.currentTimeMillis()
                             var isDoubleTapCandidate = (startTime - lastSingleTapUpTime) < 260L
                             var completedNormally = false
+                            activeTouchPoints = listOf(startPos)
+
+                            fun flushPendingMove(force: Boolean, nowMs: Long) {
+                                if (abs(pendingDx) > 0.03f || abs(pendingDy) > 0.03f) {
+                                    if (force || nowMs - lastMoveSendMs >= 6L) {
+                                        lastMoveSendMs = nowMs
+                                        client.sendMouseMoveFast(pendingDx, pendingDy)
+                                        pendingDx = 0f
+                                        pendingDy = 0f
+                                    }
+                                }
+                            }
+
+                            fun flushPendingScroll(force: Boolean, nowMs: Long) {
+                                if (abs(pendingScrollDx) > 0.02f || abs(pendingScrollDy) > 0.02f) {
+                                    if (force || nowMs - lastScrollSendMs >= 8L) {
+                                        lastScrollSendMs = nowMs
+                                        client.sendMouseScroll(pendingScrollDx, pendingScrollDy)
+                                        pendingScrollDx = 0f
+                                        pendingScrollDy = 0f
+                                    }
+                                }
+                            }
 
                             try {
                                 while (true) {
@@ -205,10 +250,13 @@ fun TouchpadScreen(
                                 if (active.isEmpty()) {
                                     isDraggingVisual = false
                                     activeTouchPoints = emptyList()
+                                    val nowUp = event.changes.maxOfOrNull { it.uptimeMillis } ?: System.currentTimeMillis()
+                                    flushPendingMove(force = true, nowMs = nowUp)
+                                    flushPendingScroll(force = true, nowMs = nowUp)
                                     val elapsed = System.currentTimeMillis() - startTime
                                     if (dragDownSent) {
                                         client.sendMouseClick("left", "up")
-                                    } else if (elapsed < 260L && totalMoved < 18f) {
+                                    } else if (elapsed < 260L && totalMoved < tapSlopPx) {
                                         when (maxPointers) {
                                             1 -> {
                                                 client.sendMouseClick("left", "click")
@@ -226,6 +274,8 @@ fun TouchpadScreen(
                                 }
 
                                 if (active.size >= 2 && state != PadGestureState.MULTI_LOCKED) {
+                                    val nowMs = active.maxOf { it.uptimeMillis }
+                                    flushPendingMove(force = true, nowMs = nowMs)
                                     if (dragDownSent) {
                                         client.sendMouseClick("left", "up")
                                         dragDownSent = false
@@ -245,6 +295,7 @@ fun TouchpadScreen(
                                     val dy = c.y - prevCentroid.y
                                     totalMoved += hypot(dx, dy)
                                     prevCentroid = c
+                                    val nowMs = active.maxOf { it.uptimeMillis }
 
                                     if (active.size >= 3 && !threeFingerFired) {
                                         val netX = c.x - multiStartCentroid.x
@@ -259,28 +310,40 @@ fun TouchpadScreen(
                                             }
                                         }
                                     } else if (active.size == 2) {
-                                        if (abs(dy) > 1.0f || abs(dx) > 1.0f) {
-                                            client.sendMouseScroll(dx * 0.04f, dy * 0.06f)
+                                        if (abs(dy) > 0.4f || abs(dx) > 0.4f) {
+                                            pendingScrollDx += ScreenMath.applyScrollCurve(dx, latestDensity)
+                                            pendingScrollDy += ScreenMath.applyScrollCurve(dy, latestDensity)
+                                            flushPendingScroll(force = false, nowMs = nowMs)
                                         }
                                     }
                                     continue
                                 }
 
                                 // Single pointer handling
-                                val pos = active[0].position
-                                if (prevPos == Offset.Zero) {
-                                    prevPos = pos
-                                    continue
-                                }
+                                val ptr = active[0]
+                                val pos = ptr.position
                                 val dx = pos.x - prevPos.x
                                 val dy = pos.y - prevPos.y
+                                val dtSec = ((ptr.uptimeMillis - prevTimeMs).coerceAtLeast(1L)) / 1000f
+                                prevTimeMs = ptr.uptimeMillis
                                 val stepDist = hypot(dx, dy)
                                 totalMoved += stepDist
                                 prevPos = pos
 
                                 if (state == PadGestureState.MAYBE_SINGLE) {
-                                    val elapsed = System.currentTimeMillis() - startTime
-                                    if (elapsed >= 65L || totalMoved > 10f) {
+                                    if (totalMoved >= moveSlopPx) {
+                                        val initDtSec = ((ptr.uptimeMillis - firstDown.uptimeMillis).coerceAtLeast(1L)) / 1000f
+                                        val res = ScreenMath.scaleTouchDelta(
+                                            dxPx = pos.x - startPos.x,
+                                            dyPx = pos.y - startPos.y,
+                                            dtSec = initDtSec,
+                                            density = latestDensity,
+                                            zoom = 1f,
+                                            acceleration = latestConfig.acceleration && client.supportsMouseStatePacket(),
+                                            precisionMode = false,
+                                            prevSpeedDpPerSec = speedEma
+                                        )
+                                        speedEma = res.speedDpPerSec
                                         if (isDoubleTapCandidate) {
                                             state = PadGestureState.DOUBLE_TAP_DRAG
                                             dragDownSent = true
@@ -290,12 +353,29 @@ fun TouchpadScreen(
                                         } else {
                                             state = PadGestureState.SINGLE_MOVE
                                         }
+                                        pendingDx += res.dx
+                                        pendingDy += res.dy
+                                        flushPendingMove(force = true, nowMs = ptr.uptimeMillis)
                                     }
+                                    continue
                                 }
 
                                 if (state == PadGestureState.SINGLE_MOVE || state == PadGestureState.DOUBLE_TAP_DRAG) {
-                                    if (abs(dx) > 0.1f || abs(dy) > 0.1f) {
-                                        client.sendMouseMoveFast(dx, dy)
+                                    if (abs(dx) > 0.05f || abs(dy) > 0.05f) {
+                                        val res = ScreenMath.scaleTouchDelta(
+                                            dxPx = dx,
+                                            dyPx = dy,
+                                            dtSec = dtSec,
+                                            density = latestDensity,
+                                            zoom = 1f,
+                                            acceleration = latestConfig.acceleration && client.supportsMouseStatePacket(),
+                                            precisionMode = false,
+                                            prevSpeedDpPerSec = speedEma
+                                        )
+                                        speedEma = res.speedDpPerSec
+                                        pendingDx += res.dx
+                                        pendingDy += res.dy
+                                        flushPendingMove(force = false, nowMs = ptr.uptimeMillis)
                                     }
                                 }
                             }
@@ -303,6 +383,9 @@ fun TouchpadScreen(
                                 if (!completedNormally) {
                                     isDraggingVisual = false
                                     activeTouchPoints = emptyList()
+                                    if (abs(pendingDx) > 0.03f || abs(pendingDy) > 0.03f) {
+                                        client.sendMouseMoveFast(pendingDx, pendingDy)
+                                    }
                                     if (dragDownSent) {
                                         client.sendMouseClick("left", "up")
                                     }
@@ -312,40 +395,34 @@ fun TouchpadScreen(
                     }
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val step = 24.dp.toPx()
-                        var x = step
-                        while (x < size.width) {
-                            var y = step
-                            while (y < size.height) {
-                                drawCircle(
-                                    color = Color.White.copy(alpha = 0.065f),
-                                    radius = 1.2.dp.toPx(),
-                                    center = Offset(x, y)
-                                )
-                                y += step
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val step = 24.dp.toPx()
+                                val radius = 1.2.dp.toPx()
+                                val dotColor = Color.White.copy(alpha = 0.065f)
+                                onDrawBehind {
+                                    var x = step
+                                    while (x < size.width) {
+                                        var y = step
+                                        while (y < size.height) {
+                                            drawCircle(
+                                                color = dotColor,
+                                                radius = radius,
+                                                center = Offset(x, y)
+                                            )
+                                            y += step
+                                        }
+                                        x += step
+                                    }
+                                }
                             }
-                            x += step
-                        }
-                        val haloColor = if (isDraggingVisual) VeloColors.Amber else VeloColors.Cyan
-                        val haloRadius = 46.dp.toPx()
-                        activeTouchPoints.forEach { pt ->
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(haloColor.copy(alpha = 0.42f), Color.Transparent),
-                                    center = pt,
-                                    radius = haloRadius
-                                ),
-                                radius = haloRadius,
-                                center = pt
-                            )
-                            drawCircle(
-                                color = haloColor.copy(alpha = 0.9f),
-                                radius = 7.dp.toPx(),
-                                center = pt
-                            )
-                        }
-                    }
+                    )
+                    TouchHaloCanvas(
+                        pointsProvider = { activeTouchPoints },
+                        isDragging = isDraggingVisual
+                    )
 
                     Row(
                         modifier = Modifier
@@ -416,6 +493,36 @@ fun TouchpadScreen(
             },
             onDismiss = { showSettings = false }
         )
+    }
+}
+
+@Composable
+private fun TouchHaloCanvas(
+    pointsProvider: () -> List<Offset>,
+    isDragging: Boolean
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val points = pointsProvider()
+        if (points.isEmpty()) return@Canvas
+        val haloColor = if (isDragging) VeloColors.Amber else VeloColors.Cyan
+        val haloRadius = 46.dp.toPx()
+        val dotRadius = 7.dp.toPx()
+        points.forEach { pt ->
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(haloColor.copy(alpha = 0.42f), Color.Transparent),
+                    center = pt,
+                    radius = haloRadius
+                ),
+                radius = haloRadius,
+                center = pt
+            )
+            drawCircle(
+                color = haloColor.copy(alpha = 0.9f),
+                radius = dotRadius,
+                center = pt
+            )
+        }
     }
 }
 

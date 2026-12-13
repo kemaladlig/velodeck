@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import os
+import socket
 import sys
 import threading
 import time
@@ -206,7 +207,16 @@ def _run_main() -> int:
         ws_ping_interval=None,
     )
     server = uvicorn.Server(config)
-    server_thread = threading.Thread(target=server.run, name="VeloDeckServer", daemon=True)
+
+    def _run_server() -> None:
+        bound_sock = config.bind_socket()
+        try:
+            bound_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        server.run(sockets=[bound_sock])
+
+    server_thread = threading.Thread(target=_run_server, name="VeloDeckServer", daemon=True)
     server_thread.start()
 
     wait_for_server(args.port)

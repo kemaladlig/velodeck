@@ -53,12 +53,14 @@ from .pc_media_engine import (
 from .protocol import (
     PKT_GAMEPAD,
     PKT_MOUSE_MOVE,
+    PKT_MOUSE_STATE,
     PKT_RACE,
     PKT_UDP_PING,
     VALID_MODES,
     clamp_float,
     decode_gamepad_packet,
     decode_mouse_move_packet,
+    decode_mouse_state_packet,
     decode_race_packet,
     decode_udp_ping_packet,
     parse_gamepad_json,
@@ -218,6 +220,27 @@ class VeloDeckRuntime:
         # APK path on every poll.
         self._apk_ready_cache: bool | None = None
         self._apk_ready_ts: float = 0.0
+        self._udp_protocol: _UdpControlProtocol | None = None
+
+    def set_udp_protocol(self, proto: _UdpControlProtocol | None) -> None:
+        self._udp_protocol = proto
+
+    def clear_udp_peer(self) -> None:
+        if self._udp_protocol is not None:
+            self._udp_protocol.client_addr = None
+
+    def has_udp_peer(self) -> bool:
+        return (
+            self.state.connected
+            and self.state.transport == "wifi"
+            and self._udp_protocol is not None
+            and self._udp_protocol.client_addr is not None
+        )
+
+    def send_udp_cursor(self, packet: bytes) -> bool:
+        if not self.has_udp_peer() or self._udp_protocol is None:
+            return False
+        return self._udp_protocol.send_authenticated(packet)
 
     def cancel_phone_fs_pending(self, reason: str = "Phone connection lost.") -> None:
         err_payload = {"ok": False, "error": reason}
@@ -333,6 +356,13 @@ def handle_udp_datagram(rt: VeloDeckRuntime, data: bytes, source_ip: str = "") -
                 rt.state.mouse_acceleration,
                 rt.state.mouse_precision,
             )
+        elif tag == PKT_MOUSE_STATE:
+            rt.input.apply_mouse_state(
+                decode_mouse_state_packet(payload),
+                rt.state.mouse_sensitivity,
+                rt.state.scroll_sensitivity,
+                rt.state.natural_scroll,
+            )
         elif tag == PKT_UDP_PING:
             decode_udp_ping_packet(payload)
         else:
@@ -347,14 +377,26 @@ class _UdpControlProtocol(asyncio.DatagramProtocol):
     def __init__(self, runtime: VeloDeckRuntime) -> None:
         self._rt = runtime
         self._transport: asyncio.DatagramTransport | None = None
+        self.client_addr: tuple[str, int] | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         self._transport = transport  # type: ignore[assignment]
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         ok = handle_udp_datagram(self._rt, data, addr[0] if addr else "")
-        if ok and len(data) == 9 and data[4] == PKT_UDP_PING and self._transport is not None:
-            self._transport.sendto(data, addr)
+        if ok:
+            self.client_addr = addr
+            if len(data) == 9 and data[4] == PKT_UDP_PING and self._transport is not None:
+                self._transport.sendto(data, addr)
+
+    def send_authenticated(self, body: bytes) -> bool:
+        if self._transport is None or self.client_addr is None:
+            return False
+        try:
+            self._transport.sendto(self._rt.state.udp_key + body, self.client_addr)
+            return True
+        except Exception:
+            return False
 
 
 def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
@@ -366,15 +408,17 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         if rt.state.udp_port >= 0:
             loop = asyncio.get_running_loop()
             try:
-                transport, _ = await loop.create_datagram_endpoint(
+                transport, proto = await loop.create_datagram_endpoint(
                     lambda: _UdpControlProtocol(rt),
                     local_addr=("0.0.0.0", rt.state.udp_port),
                 )
+                rt.set_udp_protocol(proto)  # type: ignore[arg-type]
             except OSError:
                 transport = None
         try:
             yield
         finally:
+            rt.set_udp_protocol(None)
             if transport is not None:
                 transport.close()
 
@@ -1063,6 +1107,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
         authenticated = False
         telemetry_task: asyncio.Task[None] | None = None
+        touchpad_cursor_task: asyncio.Task[None] | None = None
         try:
             raw_auth = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
             auth_msg = json.loads(raw_auth)
@@ -1101,6 +1146,8 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
             rt.active_control_ws = websocket
             authenticated = True
+            rt.clear_udp_peer()
+            rt.input.reset_stream_state()
             rt.state.set_connected(device, transport, client_ip=client_ip, device_id=paired_id)
             auth_ok_payload: dict[str, Any] = {
                 "type": "auth_ok",
@@ -1108,6 +1155,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 "pc_name": rt.state.pc_name,
                 "udp_port": rt.state.udp_port,
                 "udp_key": rt.state.udp_key.hex(),
+                "mouse_state": True,
                 "monitors": rt.screen.get_monitors(),
                 "custom_race_presets": rt.custom_presets.list_presets(),
                 "virtual_pad_suspended": rt.gamepad.is_suspended(),
@@ -1154,7 +1202,37 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             continue
                     await asyncio.sleep(0.25)
 
+            async def _touchpad_cursor_forwarder() -> None:
+                last_packet = b""
+                settled_sent = True
+                rect: tuple[int, int, int, int] | None = None
+                rect_monitor = -1
+                rect_at = 0.0
+                while rt.active_control_ws is websocket:
+                    if rt.state.active_mode == "touchpad" and rt.has_udp_peer():
+                        now = time.monotonic()
+                        mon = rt.state.cursor_monitor
+                        if rect is None or rect_monitor != mon or now - rect_at >= 1.0:
+                            rect_monitor = mon
+                            rect = await asyncio.to_thread(rt.screen.get_monitor_rect, mon)
+                            rect_at = now
+                        nx, ny, visible = rt.input.get_cursor_state(rect)
+                        packet = pack_cursor_packet(nx, ny, visible)
+                        if packet != last_packet:
+                            if rt.send_udp_cursor(packet):
+                                last_packet = packet
+                                settled_sent = False
+                        elif not settled_sent and last_packet:
+                            rt.send_udp_cursor(last_packet)
+                            settled_sent = True
+                        await asyncio.sleep(0.016)
+                    else:
+                        last_packet = b""
+                        settled_sent = True
+                        await asyncio.sleep(0.15)
+
             telemetry_task = asyncio.create_task(_telemetry_forwarder())
+            touchpad_cursor_task = asyncio.create_task(_touchpad_cursor_forwarder())
 
             while True:
                 msg = await websocket.receive()
@@ -1178,6 +1256,13 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             rt.state.mouse_sensitivity,
                             rt.state.mouse_acceleration,
                             rt.state.mouse_precision,
+                        )
+                    elif tag == PKT_MOUSE_STATE:
+                        rt.input.apply_mouse_state(
+                            decode_mouse_state_packet(raw_bytes),
+                            rt.state.mouse_sensitivity,
+                            rt.state.scroll_sensitivity,
+                            rt.state.natural_scroll,
                         )
                     rt.state.last_packet_ts = time.monotonic()
                     continue
@@ -1274,6 +1359,8 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         rt.state.natural_scroll = bool(data["natural_scroll"])
                     if "precision" in data:
                         rt.state.mouse_precision = bool(data["precision"])
+                    if "cursor_monitor" in data:
+                        rt.state.cursor_monitor = max(1, int(data["cursor_monitor"]))
                 elif mtype == "race_settings":
                     rt.state.update_race_settings(data)
                 elif mtype == "custom_race_presets":
@@ -1406,8 +1493,12 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         finally:
             if telemetry_task is not None:
                 telemetry_task.cancel()
+            if touchpad_cursor_task is not None:
+                touchpad_cursor_task.cancel()
             if authenticated and rt.active_control_ws is websocket:
                 rt.active_control_ws = None
+                rt.clear_udp_peer()
+                rt.input.reset_stream_state()
                 rt.cancel_phone_fs_pending("Phone connection lost.")
                 rt.gamepad.reset_neutral()
                 rt.input.release_held_mouse_buttons()
@@ -1753,8 +1844,9 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
         async def _cursor_stream() -> None:
             # The cursor is streamed on its own ~120 Hz cadence, decoupled from JPEG FPS and
-            # encode latency, so the phone overlay tracks the real pointer smoothly.
+            # encode latency, and routed over UDP when available so JPEG frames never block it.
             last_packet = b""
+            settled_sent = True
             rect: tuple[int, int, int, int] | None = None
             rect_monitor = -1
             rect_at = 0.0
@@ -1767,10 +1859,18 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         rect_at = now
                     nx, ny, visible = rt.input.get_cursor_state(rect)
                     packet = pack_cursor_packet(nx, ny, visible)
-                    if packet != last_packet and not send_lock.locked():
-                        async with send_lock:
-                            await asyncio.wait_for(websocket.send_bytes(packet), timeout=1.0)
-                        last_packet = packet
+                    if packet != last_packet:
+                        if rt.send_udp_cursor(packet):
+                            last_packet = packet
+                            settled_sent = False
+                        elif not send_lock.locked():
+                            async with send_lock:
+                                await asyncio.wait_for(websocket.send_bytes(packet), timeout=1.0)
+                            last_packet = packet
+                            settled_sent = True
+                    elif not settled_sent and last_packet:
+                        rt.send_udp_cursor(last_packet)
+                        settled_sent = True
                     await asyncio.sleep(CURSOR_STREAM_INTERVAL_S)
             except Exception:
                 stop_event.set()

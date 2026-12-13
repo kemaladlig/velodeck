@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -68,6 +69,14 @@ import com.velodeck.app.ui.theme.VeloDeckTheme
 
 class MainActivity : ComponentActivity() {
     var volumeKeyHandler: ((isUp: Boolean) -> Boolean)? = null
+    var unbufferedTouchEnabled: Boolean = false
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (unbufferedTouchEnabled && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            runCatching { window?.decorView?.requestUnbufferedDispatch(ev) }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -120,19 +129,31 @@ fun VeloDeckApp() {
             "screen" -> Triple(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR, true, true)
             else -> Triple(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, false, true)
         }
+        val useUnbuffered = currentRoute in setOf("screen", "touchpad")
+        val useLowLatencyWifi = currentRoute in setOf("screen", "touchpad", "race", "gamepad", "custom_pad")
+        val mainAct = activity as? MainActivity
         val applyMode: () -> Unit = {
             if (activity != null) {
                 applyScreenMode(activity, orientation, immersive, keepOn)
             }
+            mainAct?.unbufferedTouchEnabled = useUnbuffered
+            client.setLowLatencyWifi(useLowLatencyWifi)
         }
         applyMode()
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 applyMode()
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                mainAct?.unbufferedTouchEnabled = false
+                client.setLowLatencyWifi(false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            mainAct?.unbufferedTouchEnabled = false
+            client.setLowLatencyWifi(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     fun returnHome() {

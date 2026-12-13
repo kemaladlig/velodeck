@@ -195,7 +195,12 @@ object Protocol {
     const val PKT_GAMEPAD: Byte = 0x02
     const val PKT_MOUSE_MOVE: Byte = 0x03
     const val PKT_UDP_PING: Byte = 0x04
+    const val PKT_MOUSE_STATE: Byte = 0x05
     const val SCREEN_ACK_BYTE: Byte = 0x06
+
+    const val MOUSE_BTN_LEFT = 0x01
+    const val MOUSE_BTN_RIGHT = 0x02
+    const val MOUSE_BTN_MIDDLE = 0x04
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -274,6 +279,54 @@ object Protocol {
         buf.put(PKT_UDP_PING)
         buf.putInt(nonce)
         return out
+    }
+
+    fun packMouseState(
+        epoch: Int,
+        seq: Int,
+        cumDx10: Int,
+        cumDy10: Int,
+        cumSx10: Int,
+        cumSy10: Int,
+        heldMask: Int,
+        leftTaps: Int,
+        rightTaps: Int,
+        middleTaps: Int,
+        out: ByteArray = ByteArray(20)
+    ): ByteArray {
+        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(PKT_MOUSE_STATE)
+        buf.put((epoch and 0xFF).toByte())
+        buf.putShort((seq and 0xFFFF).toShort())
+        buf.putInt(cumDx10)
+        buf.putInt(cumDy10)
+        buf.putShort((cumSx10 and 0xFFFF).toShort())
+        buf.putShort((cumSy10 and 0xFFFF).toShort())
+        buf.put((heldMask and 0x07).toByte())
+        buf.put((leftTaps and 0xFF).toByte())
+        buf.put((rightTaps and 0xFF).toByte())
+        buf.put((middleTaps and 0xFF).toByte())
+        return out
+    }
+
+    /** Parses an 11-byte authenticated UDP cursor packet (`4-byte udp_key + VC`). */
+    fun parseUdpCursorPacket(
+        bytes: ByteArray,
+        length: Int,
+        keyBytes: ByteArray
+    ): CursorPacket? {
+        if (length != 11 || keyBytes.size != 4) return null
+        if (bytes[0] != keyBytes[0] ||
+            bytes[1] != keyBytes[1] ||
+            bytes[2] != keyBytes[2] ||
+            bytes[3] != keyBytes[3]
+        ) return null
+        if (bytes[4] != 'V'.code.toByte() || bytes[5] != 'C'.code.toByte()) return null
+        val buf = ByteBuffer.wrap(bytes, 6, 5).order(ByteOrder.LITTLE_ENDIAN)
+        val cx = (buf.short.toInt() and 0xFFFF) / 65535f
+        val cy = (buf.short.toInt() and 0xFFFF) / 65535f
+        val flags = buf.get().toInt() and 0xFF
+        return CursorPacket(cx, cy, (flags and 0x01) != 0)
     }
 
     fun parseScreenFrame(bytes: ByteArray): ScreenFrame {

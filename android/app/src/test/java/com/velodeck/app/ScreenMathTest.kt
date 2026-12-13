@@ -120,4 +120,42 @@ class ScreenMathTest {
         assertEquals(-gentle, ScreenMath.applyScrollCurve(-2f, density = 2f), 1e-5f)
         assertEquals(6f, ScreenMath.applyScrollCurve(10000f, density = 1f), 1e-5f)
     }
+
+    @Test
+    fun scaleTouchDeltaNormalizesSpeedAcrossRefreshRates() {
+        // 120 Hz step (4dp in 8ms) vs 60 Hz step (8dp in 16ms) represent the same 500 dp/s velocity.
+        val density = 3.0f
+        val r120 = ScreenMath.scaleTouchDelta(
+            dxPx = 4f * density,
+            dyPx = 0f,
+            dtSec = 0.008f,
+            density = density,
+            acceleration = true,
+            precisionMode = false,
+            prevSpeedDpPerSec = 500f
+        )
+        val r60 = ScreenMath.scaleTouchDelta(
+            dxPx = 8f * density,
+            dyPx = 0f,
+            dtSec = 0.016f,
+            density = density,
+            acceleration = true,
+            precisionMode = false,
+            prevSpeedDpPerSec = 500f
+        )
+        assertEquals(r120.dx * 2f, r60.dx, 1e-3f)
+
+        // Precision mode uses linear 0.45x without slow attenuation or boost
+        val slow = ScreenMath.scaleTouchDelta(
+            dxPx = 2f * density,
+            dyPx = 0f,
+            dtSec = 0.016f,
+            density = density,
+            acceleration = true,
+            precisionMode = true,
+            prevSpeedDpPerSec = 0f
+        )
+        assertEquals(2f * 2.4f * 0.45f, slow.dx, 1e-3f)
+        assertEquals(0f, ScreenMath.scaleTouchDelta(Float.NaN, 5f, 0.016f, density).dx, 0f)
+    }
 }

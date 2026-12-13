@@ -2407,3 +2407,120 @@ def test_updater_sha256_and_frozen_installer_update(tmp_path, monkeypatch) -> No
     assert f"/DIR={target_install.resolve()}" in cmd
     assert any(p.get("state") == "launching" for p in progress_events)
     assert exit_called.wait(timeout=2.0) is True
+
+
+def test_input_engine_mouse_state_cumulative_drop_recovery_and_buttons(monkeypatch) -> None:
+    from server import input_engine as ie_mod
+    from server.input_engine import (
+        InputEngine,
+        MOUSEEVENTF_LEFTDOWN,
+        MOUSEEVENTF_LEFTUP,
+        MOUSEEVENTF_MOVE,
+        MOUSEEVENTF_RIGHTDOWN,
+        MOUSEEVENTF_RIGHTUP,
+        MOUSEEVENTF_WHEEL,
+    )
+    from server.protocol import MouseStatePacket
+
+    monkeypatch.setattr(ie_mod, "IS_WINDOWS", False)
+    batches: list[list[tuple[int, int, int, int]]] = []
+    eng = InputEngine()
+
+    def _fake_send(items, action_label=""):
+        batches.append(
+            [(int(i.mi.dx), int(i.mi.dy), int(i.mi.mouseData), int(i.mi.dwFlags)) for i in items]
+        )
+        eng._events_sent += len(items)
+        eng._last_action = action_label
+
+    monkeypatch.setattr(eng, "_send", _fake_send)
+    try:
+        # Packet seq=1 dropped; seq=2 arrives directly -> recovers full cumulative motion + hold + tap + scroll.
+        p2 = MouseStatePacket(
+            epoch=1,
+            seq=2,
+            cum_dx10=120,
+            cum_dy10=-50,
+            cum_sx10=0,
+            cum_sy10=10,
+            held_mask=0x01,
+            left_taps=0,
+            right_taps=1,
+            middle_taps=0,
+        )
+        assert eng.apply_mouse_state(p2, sensitivity=1.0, scroll_sensitivity=1.0, natural_scroll=False) is True
+        assert len(batches) == 1
+        flags = [ev[3] for ev in batches[0]]
+        assert flags == [
+            MOUSEEVENTF_MOVE,
+            MOUSEEVENTF_LEFTDOWN,
+            MOUSEEVENTF_RIGHTDOWN,
+            MOUSEEVENTF_RIGHTUP,
+            MOUSEEVENTF_WHEEL,
+        ]
+        assert batches[0][0][:2] == (12, -5)
+        assert batches[0][4][2] == 120
+        assert "left" in eng._held_mouse_buttons
+
+        # Out-of-order / duplicate seq=1 and seq=2 are ignored without double-clicking.
+        assert eng.apply_mouse_state(MouseStatePacket(1, 1, 50, 0, 0, 0, 0, 0, 0, 0), sensitivity=1.0) is False
+        assert eng.apply_mouse_state(p2, sensitivity=1.0) is False
+        assert len(batches) == 1
+
+        # Seq wrap-around (advance through upper half -> 65535 -> 1) + releasing held left button.
+        assert eng.apply_mouse_state(MouseStatePacket(1, 30000, 130, -50, 0, 10, 0x01, 0, 1, 0), sensitivity=1.0) is True
+        assert eng.apply_mouse_state(MouseStatePacket(1, 60000, 135, -50, 0, 10, 0x01, 0, 1, 0), sensitivity=1.0) is True
+        p_wrap1 = MouseStatePacket(1, 65535, 140, -50, 0, 10, 0x01, 0, 1, 0)
+        p_wrap2 = MouseStatePacket(1, 1, 160, -50, 0, 10, 0x00, 0, 1, 0)
+        assert eng.apply_mouse_state(p_wrap1, sensitivity=1.0) is True
+        assert eng.apply_mouse_state(p_wrap2, sensitivity=1.0) is True
+        assert batches[-1][0][:2] == (2, 0)
+        assert batches[-1][1][3] == MOUSEEVENTF_LEFTUP
+        assert "left" not in eng._held_mouse_buttons
+
+        # New epoch resets baseline cleanly without subtracting prior epoch's cumulative counter.
+        p_epoch2 = MouseStatePacket(2, 1, 30, 40, 0, 0, 0x00, 1, 0, 0)
+        assert eng.apply_mouse_state(p_epoch2, sensitivity=1.0) is True
+        assert batches[-1][0][:2] == (3, 4)
+        assert [ev[3] for ev in batches[-1][1:]] == [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP]
+    finally:
+        eng.close()
+
+
+def test_udp_mouse_state_and_cursor_push() -> None:
+    from server.app import _UdpControlProtocol
+    from server.protocol import PKT_MOUSE_STATE, PKT_UDP_PING
+    from server.screen_engine import pack_cursor_packet
+
+    state = SessionState(pin="111111", token="tok-u2", udp_key=b"\x11\x22\x33\x44")
+    state.set_connected("Phone", "wifi", client_ip="192.168.1.40")
+    rt = VeloDeckRuntime(state)
+    rt.gamepad = _StubGamepadEngine()
+    recorded: list[object] = []
+    rt.input.apply_mouse_state = lambda pkt, *_args: recorded.append(pkt) or True  # type: ignore[method-assign]
+
+    sent: list[tuple[bytes, tuple[str, int]]] = []
+
+    class _FakeTransport:
+        def sendto(self, data: bytes, addr: tuple[str, int]) -> None:
+            sent.append((data, addr))
+
+    proto = _UdpControlProtocol(rt)
+    proto.connection_made(_FakeTransport())  # type: ignore[arg-type]
+    rt.set_udp_protocol(proto)
+    try:
+        ping = b"\x11\x22\x33\x44" + struct.pack("<BI", PKT_UDP_PING, 99)
+        proto.datagram_received(ping, ("192.168.1.40", 51234))
+        assert rt.has_udp_peer() is True
+
+        vc = pack_cursor_packet(0.4, 0.6, True)
+        assert rt.send_udp_cursor(vc) is True
+        assert sent[-1] == (b"\x11\x22\x33\x44" + vc, ("192.168.1.40", 51234))
+
+        mouse_pkt = b"\x11\x22\x33\x44" + struct.pack("<BBHiihhBBBB", PKT_MOUSE_STATE, 1, 5, 80, -30, 0, 0, 0, 1, 0, 0)
+        proto.datagram_received(mouse_pkt, ("192.168.1.40", 51234))
+        assert len(recorded) == 1
+        assert recorded[0].cum_dx10 == 80  # type: ignore[attr-defined]
+        assert recorded[0].left_taps == 1  # type: ignore[attr-defined]
+    finally:
+        rt.shutdown()

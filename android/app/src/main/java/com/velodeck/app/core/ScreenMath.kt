@@ -2,8 +2,15 @@ package com.velodeck.app.core
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
+
+data class PointerDeltaResult(
+    val dx: Float,
+    val dy: Float,
+    val speedDpPerSec: Float
+)
 
 data class ViewportMetrics(
     val boxW: Float,
@@ -128,6 +135,48 @@ object ScreenMath {
         val factor = (2.2f / density.coerceIn(0.75f, 5f)) /
             sqrt(zoom.coerceIn(1f, 4f)) * precisionScale
         return (dxPx * factor) to (dyPx * factor)
+    }
+
+    /**
+     * Time-normalized pointer curve computed in dp/sec so 60Hz, 120Hz, and
+     * coalesced touch batches produce identical acceleration without spikes.
+     */
+    fun scaleTouchDelta(
+        dxPx: Float,
+        dyPx: Float,
+        dtSec: Float,
+        density: Float,
+        zoom: Float = 1f,
+        acceleration: Boolean = true,
+        precisionMode: Boolean = false,
+        prevSpeedDpPerSec: Float = 0f
+    ): PointerDeltaResult {
+        if (dxPx.isNaN() || dyPx.isNaN()) {
+            return PointerDeltaResult(0f, 0f, prevSpeedDpPerSec)
+        }
+        val d = density.coerceIn(0.75f, 5f)
+        val dxDp = dxPx / d
+        val dyDp = dyPx / d
+        val safeDt = dtSec.coerceIn(0.002f, 0.050f)
+        val distDp = hypot(dxDp, dyDp)
+        val instSpeed = distDp / safeDt
+        val alpha = 1f - exp(-safeDt / 0.020f)
+        val smoothSpeed = if (prevSpeedDpPerSec <= 0f) {
+            instSpeed
+        } else {
+            prevSpeedDpPerSec + (instSpeed - prevSpeedDpPerSec) * alpha
+        }
+
+        val gain = when {
+            precisionMode -> 0.45f
+            !acceleration -> 1.0f
+            smoothSpeed < 90f -> 0.55f + (smoothSpeed / 90f) * 0.40f
+            smoothSpeed < 350f -> 0.95f + ((smoothSpeed - 90f) / 260f) * 0.60f
+            else -> 1.55f + minOf(((smoothSpeed - 350f) / 900f) * 0.80f, 0.80f)
+        }
+        val baseScale = 2.4f / sqrt(zoom.coerceIn(1f, 4f))
+        val factor = baseScale * gain
+        return PointerDeltaResult(dxDp * factor, dyDp * factor, smoothSpeed)
     }
 
     /**

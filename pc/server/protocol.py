@@ -9,11 +9,13 @@ PKT_RACE = 0x01
 PKT_GAMEPAD = 0x02
 PKT_MOUSE_MOVE = 0x03
 PKT_UDP_PING = 0x04
+PKT_MOUSE_STATE = 0x05
 
 RACE_STRUCT = struct.Struct("<BhHHH")
 GAMEPAD_STRUCT = struct.Struct("<BhhhhHHH")
 MOUSE_MOVE_STRUCT = struct.Struct("<Bhh")
 UDP_PING_STRUCT = struct.Struct("<BI")
+MOUSE_STATE_STRUCT = struct.Struct("<BBHiihhBBBB")
 
 VALID_MODES = frozenset({"home", "race", "gamepad", "custom_pad", "touchpad", "camera", "pc_media", "screen", "files", "macros", "monitor", "mixer"})
 
@@ -45,6 +47,20 @@ class GamepadInput:
     lt: float
     rt: float
     buttons: int
+
+
+@dataclass(frozen=True)
+class MouseStatePacket:
+    epoch: int
+    seq: int
+    cum_dx10: int
+    cum_dy10: int
+    cum_sx10: int
+    cum_sy10: int
+    held_mask: int
+    left_taps: int
+    right_taps: int
+    middle_taps: int
 
 
 def decode_race_packet(data: bytes) -> RaceInput:
@@ -98,6 +114,61 @@ def decode_udp_ping_packet(data: bytes) -> int:
     if pkt_type != PKT_UDP_PING:
         raise ValueError(f"Invalid udp ping packet tag: {pkt_type:#x}")
     return int(nonce)
+
+
+def decode_mouse_state_packet(data: bytes) -> MouseStatePacket:
+    """Decode a 20-byte ordered cumulative mouse packet (<BBHiihhBBBB)."""
+    if len(data) != MOUSE_STATE_STRUCT.size:
+        raise ValueError(f"Expected {MOUSE_STATE_STRUCT.size} bytes for mouse state packet, got {len(data)}")
+    (
+        pkt_type,
+        epoch,
+        seq,
+        cum_dx10,
+        cum_dy10,
+        cum_sx10,
+        cum_sy10,
+        held_mask,
+        left_taps,
+        right_taps,
+        middle_taps,
+    ) = MOUSE_STATE_STRUCT.unpack(data)
+    if pkt_type != PKT_MOUSE_STATE:
+        raise ValueError(f"Invalid mouse state packet tag: {pkt_type:#x}")
+    return MouseStatePacket(
+        epoch=epoch,
+        seq=seq,
+        cum_dx10=cum_dx10,
+        cum_dy10=cum_dy10,
+        cum_sx10=cum_sx10,
+        cum_sy10=cum_sy10,
+        held_mask=held_mask & 0x07,
+        left_taps=left_taps,
+        right_taps=right_taps,
+        middle_taps=middle_taps,
+    )
+
+
+def wrap_diff_u16(new_val: int, old_val: int) -> int:
+    """Return unsigned modular difference mod 65536."""
+    return (new_val - old_val) & 0xFFFF
+
+
+def wrap_diff_i16(new_val: int, old_val: int) -> int:
+    """Return signed modular difference for wrapping 16-bit counters."""
+    diff = (new_val - old_val) & 0xFFFF
+    return diff - 65536 if diff >= 32768 else diff
+
+
+def wrap_diff_i32(new_val: int, old_val: int) -> int:
+    """Return signed modular difference for wrapping 32-bit counters."""
+    diff = (new_val - old_val) & 0xFFFFFFFF
+    return diff - 0x100000000 if diff >= 0x80000000 else diff
+
+
+def wrap_diff_u8(new_val: int, old_val: int) -> int:
+    """Return unsigned modular difference mod 256."""
+    return (new_val - old_val) & 0xFF
 
 
 def parse_race_json(msg: dict[str, object]) -> RaceInput:

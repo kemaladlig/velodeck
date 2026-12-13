@@ -11,7 +11,14 @@ import threading
 import time
 from ctypes import wintypes
 
-from .protocol import clamp_float
+from .protocol import (
+    MouseStatePacket,
+    clamp_float,
+    wrap_diff_i16,
+    wrap_diff_i32,
+    wrap_diff_u8,
+    wrap_diff_u16,
+)
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -421,17 +428,23 @@ def is_foreground_elevated() -> bool:
         _CloseHandle(proc)
 
 
+_MOUSE_BUTTON_SPECS = (
+    (0x01, "left", MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+    (0x02, "right", MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+    (0x04, "middle", MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+)
+
+
 class InputEngine:
-    """Thread-safe Windows input injection with 144Hz interpolated cursor smoothing."""
+    """Thread-safe Windows input injection with immediate sub-pixel SendInput dispatch."""
 
     def __init__(self) -> None:
         enable_dpi_awareness()
         self._lock = threading.Lock()
-        self._cond = threading.Condition(self._lock)
-        self._pending_x = 0.0
-        self._pending_y = 0.0
         self._rem_x = 0.0
         self._rem_y = 0.0
+        self._scroll_rem_x = 0.0
+        self._scroll_rem_y = 0.0
         self._events_sent = 0
         self._last_action = ""
         self._last_error = 0
@@ -441,7 +454,15 @@ class InputEngine:
         # Held key specs from custom-controller keyboard buttons ("shift+w" ->
         # (VK_SHIFT, VK_W) in press order) so press/release stay paired.
         self._held_combos: dict[str, tuple[int, ...]] = {}
-        self._running = True
+        self._stream_epoch: int | None = None
+        self._stream_seq = 0
+        self._stream_dx10 = 0
+        self._stream_dy10 = 0
+        self._stream_sx10 = 0
+        self._stream_sy10 = 0
+        self._stream_left_taps = 0
+        self._stream_right_taps = 0
+        self._stream_middle_taps = 0
         self._timer_active = False
         if IS_WINDOWS and _timeBeginPeriod is not None:
             try:
@@ -449,26 +470,35 @@ class InputEngine:
                 self._timer_active = True
             except Exception:
                 pass
-        self._worker = threading.Thread(target=self._mouse_loop, name="VeloDeckMouse", daemon=True)
-        self._worker.start()
 
     def close(self) -> None:
         self.release_held_mouse_buttons()
         self.release_all_modifiers()
         self.release_held_keys()
-        with self._lock:
-            self._running = False
-            self._pending_x = 0.0
-            self._pending_y = 0.0
-            self._cond.notify_all()
-        if self._worker.is_alive():
-            self._worker.join(timeout=1.0)
+        self.reset_stream_state()
         if IS_WINDOWS and self._timer_active and _timeEndPeriod is not None:
             try:
                 _timeEndPeriod(1)
             except Exception:
                 pass
             self._timer_active = False
+
+    def reset_stream_state(self) -> None:
+        """Reset cumulative PKT_MOUSE_STATE sequence tracking on disconnect."""
+        with self._lock:
+            self._stream_epoch = None
+            self._stream_seq = 0
+            self._stream_dx10 = 0
+            self._stream_dy10 = 0
+            self._stream_sx10 = 0
+            self._stream_sy10 = 0
+            self._stream_left_taps = 0
+            self._stream_right_taps = 0
+            self._stream_middle_taps = 0
+            self._rem_x = 0.0
+            self._rem_y = 0.0
+            self._scroll_rem_x = 0.0
+            self._scroll_rem_y = 0.0
 
     def _send(self, items: list[INPUT], action_label: str = "") -> None:
         if not IS_WINDOWS or not items:
@@ -486,35 +516,40 @@ class InputEngine:
         elif sent > 0:
             self._uipi_blocked = False
 
-    def _mouse_loop(self) -> None:
-        step_dt = 1.0 / 144.0
-        while True:
-            with self._lock:
-                while self._running and abs(self._pending_x) < 0.005 and abs(self._pending_y) < 0.005:
-                    self._cond.wait(timeout=0.5)
-                if not self._running:
-                    break
+    def _append_rel_move_locked(self, items: list[INPUT], sx: float, sy: float) -> None:
+        self._rem_x += sx
+        self._rem_y += sy
+        ix = int(self._rem_x)
+        iy = int(self._rem_y)
+        self._rem_x -= ix
+        self._rem_y -= iy
+        if ix != 0 or iy != 0:
+            items.append(
+                INPUT(
+                    type=INPUT_MOUSE,
+                    mi=MOUSEINPUT(dx=ix, dy=iy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0),
+                )
+            )
 
-                # Crisp exponential interpolation: 60Hz touch updates become fluid 144Hz motion
-                sx = self._pending_x if abs(self._pending_x) < 0.75 else self._pending_x * 0.72
-                sy = self._pending_y if abs(self._pending_y) < 0.75 else self._pending_y * 0.72
-                self._pending_x -= sx
-                self._pending_y -= sy
-
-                self._rem_x += sx
-                self._rem_y += sy
-                ix = int(self._rem_x)
-                iy = int(self._rem_y)
-                self._rem_x -= ix
-                self._rem_y -= iy
-
-                if ix != 0 or iy != 0:
-                    inp = INPUT(
-                        type=INPUT_MOUSE,
-                        mi=MOUSEINPUT(dx=ix, dy=iy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0),
-                    )
-                    self._send([inp], "mouse_move")
-            time.sleep(step_dt)
+    def _append_scroll_locked(
+        self,
+        items: list[INPUT],
+        dx: float,
+        dy: float,
+        sensitivity: float,
+        natural: bool,
+    ) -> None:
+        scale = clamp_float(sensitivity, 0.2, 4.0) * (-1.0 if natural else 1.0)
+        self._scroll_rem_y += clamp_float(dy, -40.0, 40.0) * 120.0 * scale
+        self._scroll_rem_x += clamp_float(dx, -40.0, 40.0) * 120.0 * scale
+        wy = int(self._scroll_rem_y)
+        wx = int(self._scroll_rem_x)
+        self._scroll_rem_y -= wy
+        self._scroll_rem_x -= wx
+        if wy != 0:
+            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, wy & 0xFFFFFFFF, MOUSEEVENTF_WHEEL, 0, 0)))
+        if wx != 0:
+            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, wx & 0xFFFFFFFF, MOUSEEVENTF_HWHEEL, 0, 0)))
 
     def check_uipi_blocked(self) -> bool:
         """True if Windows UIPI is blocking input to an elevated foreground window."""
@@ -539,18 +574,100 @@ class InputEngine:
         sensitivity: float = 1.1,
         acceleration: bool = True,
         precision: bool = False,
+        apply_curve: bool = True,
     ) -> None:
-        sx, sy = apply_pointer_curve(
-            dx,
-            dy,
-            sensitivity=sensitivity,
-            acceleration=acceleration,
-            precision=precision,
-        )
+        if apply_curve:
+            sx, sy = apply_pointer_curve(
+                dx,
+                dy,
+                sensitivity=sensitivity,
+                acceleration=acceleration,
+                precision=precision,
+            )
+        else:
+            sens = clamp_float(sensitivity, 0.2, 5.0)
+            sx = clamp_float(dx, -2000.0, 2000.0) * sens
+            sy = clamp_float(dy, -2000.0, 2000.0) * sens
+        items: list[INPUT] = []
         with self._lock:
-            self._pending_x += sx
-            self._pending_y += sy
-            self._cond.notify()
+            self._append_rel_move_locked(items, sx, sy)
+            if items:
+                self._send(items, "mouse_move")
+
+    def apply_mouse_state(
+        self,
+        pkt: MouseStatePacket,
+        sensitivity: float = 1.1,
+        scroll_sensitivity: float = 1.0,
+        natural_scroll: bool = False,
+    ) -> bool:
+        """Apply an ordered cumulative PKT_MOUSE_STATE packet atomically in one SendInput batch."""
+        sens = clamp_float(sensitivity, 0.2, 5.0)
+        items: list[INPUT] = []
+        with self._lock:
+            if self._stream_epoch != pkt.epoch:
+                self._stream_epoch = pkt.epoch
+                self._stream_seq = pkt.seq
+                self._stream_dx10 = 0
+                self._stream_dy10 = 0
+                self._stream_sx10 = 0
+                self._stream_sy10 = 0
+                self._stream_left_taps = 0
+                self._stream_right_taps = 0
+                self._stream_middle_taps = 0
+            else:
+                seq_diff = wrap_diff_u16(pkt.seq, self._stream_seq)
+                if seq_diff == 0 or seq_diff >= 32768:
+                    return False
+                self._stream_seq = pkt.seq
+
+            dx = clamp_float(wrap_diff_i32(pkt.cum_dx10, self._stream_dx10) / 10.0, -2000.0, 2000.0)
+            dy = clamp_float(wrap_diff_i32(pkt.cum_dy10, self._stream_dy10) / 10.0, -2000.0, 2000.0)
+            sx = clamp_float(wrap_diff_i16(pkt.cum_sx10, self._stream_sx10) / 10.0, -40.0, 40.0)
+            sy = clamp_float(wrap_diff_i16(pkt.cum_sy10, self._stream_sy10) / 10.0, -40.0, 40.0)
+            self._stream_dx10 = pkt.cum_dx10
+            self._stream_dy10 = pkt.cum_dy10
+            self._stream_sx10 = pkt.cum_sx10
+            self._stream_sy10 = pkt.cum_sy10
+
+            left_taps = min(8, wrap_diff_u8(pkt.left_taps, self._stream_left_taps))
+            right_taps = min(8, wrap_diff_u8(pkt.right_taps, self._stream_right_taps))
+            middle_taps = min(8, wrap_diff_u8(pkt.middle_taps, self._stream_middle_taps))
+            self._stream_left_taps = pkt.left_taps
+            self._stream_right_taps = pkt.right_taps
+            self._stream_middle_taps = pkt.middle_taps
+
+            if dx != 0.0 or dy != 0.0:
+                self._append_rel_move_locked(items, dx * sens, dy * sens)
+
+            for bit, name, down_flag, up_flag in _MOUSE_BUTTON_SPECS:
+                want_down = bool(pkt.held_mask & bit)
+                is_down = name in self._held_mouse_buttons
+                if want_down and not is_down:
+                    items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0)))
+                    self._held_mouse_buttons.add(name)
+                elif not want_down and is_down:
+                    items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0)))
+                    self._held_mouse_buttons.discard(name)
+
+            tap_counts = (
+                ("left", left_taps, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+                ("right", right_taps, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+                ("middle", middle_taps, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+            )
+            for name, count, down_flag, up_flag in tap_counts:
+                if count <= 0 or name in self._held_mouse_buttons:
+                    continue
+                for _ in range(count):
+                    items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0)))
+                    items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0)))
+
+            if sx != 0.0 or sy != 0.0:
+                self._append_scroll_locked(items, sx, sy, scroll_sensitivity, natural_scroll)
+
+            if items:
+                self._send(items, "mouse_state")
+            return True
 
     def get_cursor_normalized(
         self,
@@ -642,8 +759,8 @@ class InputEngine:
             flag = MOUSEEVENTF_LEFTDOWN if action == "down" else MOUSEEVENTF_LEFTUP
             btn_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, flag, 0, 0))
             with self._lock:
-                self._pending_x = 0.0
-                self._pending_y = 0.0
+                self._rem_x = 0.0
+                self._rem_y = 0.0
                 self._send([move_item, btn_item], f"mouse_abs_{action}")
                 if action == "down":
                     self._held_mouse_buttons.add("left")
@@ -660,8 +777,8 @@ class InputEngine:
             down_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, down_flag, 0, 0))
             up_item = INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, 0, up_flag, 0, 0))
             with self._lock:
-                self._pending_x = 0.0
-                self._pending_y = 0.0
+                self._rem_x = 0.0
+                self._rem_y = 0.0
                 self._send([move_item], f"mouse_abs_{action}_move")
             time.sleep(0.008)
             with self._lock:
@@ -672,8 +789,8 @@ class InputEngine:
             return
 
         with self._lock:
-            self._pending_x = 0.0
-            self._pending_y = 0.0
+            self._rem_x = 0.0
+            self._rem_y = 0.0
             self._send([move_item], f"mouse_abs_{action}")
 
     def mouse_click(self, button: str = "left", action: str = "click") -> None:
@@ -729,16 +846,11 @@ class InputEngine:
         sensitivity: float = 1.0,
         natural: bool = False,
     ) -> None:
-        scale = clamp_float(sensitivity, 0.2, 4.0) * (-1.0 if natural else 1.0)
         items: list[INPUT] = []
-        wy = int(clamp_float(dy, -20.0, 20.0) * 120.0 * scale)
-        wx = int(clamp_float(dx, -20.0, 20.0) * 120.0 * scale)
-        if wy != 0:
-            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, wy & 0xFFFFFFFF, MOUSEEVENTF_WHEEL, 0, 0)))
-        if wx != 0:
-            items.append(INPUT(type=INPUT_MOUSE, mi=MOUSEINPUT(0, 0, wx & 0xFFFFFFFF, MOUSEEVENTF_HWHEEL, 0, 0)))
         with self._lock:
-            self._send(items, "mouse_scroll")
+            self._append_scroll_locked(items, dx, dy, sensitivity, natural)
+            if items:
+                self._send(items, "mouse_scroll")
 
     def key_action(self, key_name: str, action: str = "tap") -> bool:
         vk = SAFE_KEYS.get(key_name)

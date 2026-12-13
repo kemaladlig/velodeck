@@ -2,7 +2,9 @@ package com.velodeck.app.core
 
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import org.json.JSONArray
 import java.io.File
 import java.io.FileInputStream
@@ -35,7 +37,9 @@ import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.Socket
 import java.net.URLEncoder
+import javax.net.SocketFactory
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -89,11 +93,37 @@ class ConnectionClient(context: Context) {
     private val prefs = appContext.getSharedPreferences("velodeck_prefs", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val noDelaySocketFactory = object : SocketFactory() {
+        private val base = getDefault()
+        private fun Socket.withNoDelay(): Socket = apply { runCatching { tcpNoDelay = true } }
+        override fun createSocket(): Socket = base.createSocket().withNoDelay()
+        override fun createSocket(host: String?, port: Int): Socket = base.createSocket(host, port).withNoDelay()
+        override fun createSocket(host: String?, port: Int, localHost: InetAddress?, localPort: Int): Socket =
+            base.createSocket(host, port, localHost, localPort).withNoDelay()
+        override fun createSocket(host: InetAddress?, port: Int): Socket = base.createSocket(host, port).withNoDelay()
+        override fun createSocket(address: InetAddress?, port: Int, localAddress: InetAddress?, localPort: Int): Socket =
+            base.createSocket(address, port, localAddress, localPort).withNoDelay()
+    }
+
     private val httpClient = OkHttpClient.Builder()
+        .socketFactory(noDelaySocketFactory)
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)
         .build()
+
+    private val wifiLock: WifiManager.WifiLock? = runCatching {
+        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return@runCatching null
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        } else {
+            @Suppress("DEPRECATION")
+            WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        }
+        wm.createWifiLock(mode, "VeloDeck:LowLatency").apply {
+            setReferenceCounted(false)
+        }
+    }.getOrNull()
 
     private val controlWs = AtomicReference<WebSocket?>(null)
     private val cameraWs = AtomicReference<WebSocket?>(null)
@@ -104,12 +134,26 @@ class ConnectionClient(context: Context) {
     private val udpExecutor = Executors.newSingleThreadExecutor()
     private val udpSocketRef = AtomicReference<DatagramSocket?>(null)
 
-    // Latest-wins single-slot UDP sender: absolute-state packets (race/gamepad)
-    // replace a not-yet-sent packet instead of queueing behind it, so a network
-    // stall can never turn into ever-growing stale-packet lag. Relative mouse
-    // deltas coalesce (sum) into the pending slot instead of being dropped.
+    // Latest-wins single-slot sender for controller packets (race/gamepad) plus
+    // ordered cumulative mouse state (`0x05`) coalesced without dropping clicks.
     private val udpPendingLock = Object()
     private var udpPendingPacket: ByteArray? = null
+    private var mouseDirty: Boolean = false
+    private var mouseButtonChanged: Boolean = false
+    private var mouseEpoch: Int = 1
+    private var mouseSeq: Int = 0
+    private var mouseCumDx10: Int = 0
+    private var mouseCumDy10: Int = 0
+    private var mouseCumSx10: Int = 0
+    private var mouseCumSy10: Int = 0
+    private var mouseFracDx: Float = 0f
+    private var mouseFracDy: Float = 0f
+    private var mouseFracSx: Float = 0f
+    private var mouseFracSy: Float = 0f
+    private var mouseHeldMask: Int = 0
+    private var mouseLeftTaps: Int = 0
+    private var mouseRightTaps: Int = 0
+    private var mouseMiddleTaps: Int = 0
     private val udpSenderThread = Thread({ udpSenderLoop() }, "VeloDeckUdpSender").apply { isDaemon = true }
     private var pingJob: Job? = null
     private var reconnectJob: Job? = null
@@ -126,6 +170,18 @@ class ConnectionClient(context: Context) {
 
     @Volatile
     private var udpVerified: Boolean = false
+
+    @Volatile
+    private var serverSupportsMouseState: Boolean = false
+
+    @Volatile
+    private var activeCursorMonitor: Int = 1
+
+    @Volatile
+    private var lowLatencyWifiDesired: Boolean = false
+
+    @Volatile
+    private var onUdpCursorListener: ((CursorPacket) -> Unit)? = null
 
     @Volatile
     private var screenStreamDesired: Boolean = false
@@ -887,6 +943,8 @@ class ConnectionClient(context: Context) {
 
                             val uPort = obj.optInt("udp_port", 0)
                             val uKeyHex = obj.optString("udp_key", "")
+                            serverSupportsMouseState = obj.optBoolean("mouse_state", false)
+                            resetMouseStreamState()
                             _uipiBlocked.value = false
                             _sessionId.value = _sessionId.value + 1
                             if (transport == "wifi" && uPort in 1..65535 && uKeyHex.length == 8) {
@@ -896,6 +954,7 @@ class ConnectionClient(context: Context) {
                                 _controlTransportPath.value = ControlTransportPath.WS_TCP
                             }
                             _status.value = ConnectionStatus.Connected(pcName, cleanHost, transport)
+                            applyLowLatencyWifiState()
                             if (_telemetryHudEnabled.value) {
                                 sendTelemetryConfig(true, 5300)
                             }
@@ -1183,6 +1242,52 @@ class ConnectionClient(context: Context) {
         }
     }
 
+    fun supportsMouseStatePacket(): Boolean = serverSupportsMouseState
+
+    fun setUdpCursorListener(listener: ((CursorPacket) -> Unit)?) {
+        onUdpCursorListener = listener
+    }
+
+    fun setLowLatencyWifi(enabled: Boolean) {
+        lowLatencyWifiDesired = enabled
+        applyLowLatencyWifiState()
+    }
+
+    private fun applyLowLatencyWifiState() {
+        val lock = wifiLock ?: return
+        val shouldAcquire = lowLatencyWifiDesired &&
+            currentTransport == "wifi" &&
+            _status.value is ConnectionStatus.Connected
+        runCatching {
+            if (shouldAcquire) {
+                if (!lock.isHeld) lock.acquire()
+            } else if (lock.isHeld) {
+                lock.release()
+            }
+        }
+    }
+
+    private fun resetMouseStreamState() {
+        synchronized(udpPendingLock) {
+            mouseEpoch = ((mouseEpoch + 1) and 0xFF).let { if (it == 0) 1 else it }
+            mouseSeq = 0
+            mouseCumDx10 = 0
+            mouseCumDy10 = 0
+            mouseCumSx10 = 0
+            mouseCumSy10 = 0
+            mouseFracDx = 0f
+            mouseFracDy = 0f
+            mouseFracSx = 0f
+            mouseFracSy = 0f
+            mouseHeldMask = 0
+            mouseLeftTaps = 0
+            mouseRightTaps = 0
+            mouseMiddleTaps = 0
+            mouseDirty = false
+            mouseButtonChanged = false
+        }
+    }
+
     private fun setupUdpFastPath(host: String, port: Int, hexKey: String) {
         udpExecutor.execute {
             runCatching {
@@ -1232,9 +1337,33 @@ class ConnectionClient(context: Context) {
                 if (udpSocketRef.get() === sock && verified) {
                     udpVerified = true
                     _controlTransportPath.value = ControlTransportPath.UDP_FAST
+                    startUdpCursorReader(sock, key)
                 }
             }
         }
+    }
+
+    private fun startUdpCursorReader(sock: DatagramSocket, key: ByteArray) {
+        Thread({
+            val buf = ByteArray(32)
+            val pkt = DatagramPacket(buf, buf.size)
+            while (udpSocketRef.get() === sock && !sock.isClosed) {
+                try {
+                    sock.receive(pkt)
+                    val cursor = Protocol.parseUdpCursorPacket(buf, pkt.length, key)
+                    if (cursor != null) {
+                        _remoteCursor.value = RemoteCursorPosition(
+                            nx = cursor.x.coerceIn(0f, 1f),
+                            ny = cursor.y.coerceIn(0f, 1f),
+                            monitor = activeCursorMonitor
+                        )
+                        onUdpCursorListener?.invoke(cursor)
+                    }
+                } catch (_: Exception) {
+                    if (udpSocketRef.get() !== sock || sock.isClosed) break
+                }
+            }
+        }, "VeloDeckUdpRecv").apply { isDaemon = true }.start()
     }
 
     fun sendBinaryControl(bytes: ByteArray, length: Int = bytes.size) {
@@ -1267,36 +1396,132 @@ class ConnectionClient(context: Context) {
     }
 
     private fun udpSenderLoop() {
+        val mouseBody = ByteArray(20)
+        val mouseUdpPacket = ByteArray(24)
+        var lastButtonRetransmitPkt: ByteArray? = null
+        var retransmitAtMs = 0L
+
         while (!Thread.currentThread().isInterrupted) {
-            val pkt: ByteArray
+            var ctrlPkt: ByteArray? = null
+            var sendMouseNow = false
+            var btnChanged = false
+            var doRetransmit = false
+
             synchronized(udpPendingLock) {
-                while (udpPendingPacket == null) {
-                    try {
-                        udpPendingLock.wait(1000)
-                    } catch (_: InterruptedException) {
-                        return
+                while (true) {
+                    if (mouseDirty || udpPendingPacket != null) break
+                    val nowMs = SystemClock.uptimeMillis()
+                    if (retransmitAtMs > 0L) {
+                        val rem = retransmitAtMs - nowMs
+                        if (rem <= 0L) {
+                            doRetransmit = true
+                            retransmitAtMs = 0L
+                            break
+                        }
+                        try {
+                            udpPendingLock.wait(rem)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
+                    } else {
+                        try {
+                            udpPendingLock.wait(1000)
+                        } catch (_: InterruptedException) {
+                            return
+                        }
                     }
                 }
-                pkt = udpPendingPacket!!
-                udpPendingPacket = null
+
+                if (mouseDirty) {
+                    mouseSeq = ((mouseSeq + 1) and 0xFFFF).let { if (it == 0) 1 else it }
+                    Protocol.packMouseState(
+                        epoch = mouseEpoch,
+                        seq = mouseSeq,
+                        cumDx10 = mouseCumDx10,
+                        cumDy10 = mouseCumDy10,
+                        cumSx10 = mouseCumSx10,
+                        cumSy10 = mouseCumSy10,
+                        heldMask = mouseHeldMask,
+                        leftTaps = mouseLeftTaps,
+                        rightTaps = mouseRightTaps,
+                        middleTaps = mouseMiddleTaps,
+                        out = mouseBody
+                    )
+                    mouseDirty = false
+                    btnChanged = mouseButtonChanged
+                    mouseButtonChanged = false
+                    sendMouseNow = true
+                }
+                if (udpPendingPacket != null) {
+                    ctrlPkt = udpPendingPacket
+                    udpPendingPacket = null
+                }
             }
+
             val sock = udpSocketRef.get()
             val addr = udpAddress
             val port = udpPort
-            if (sock == null || addr == null || port <= 0) {
-                if (pkt.size > 4) {
-                    controlWs.get()?.send(pkt.toByteString(4, pkt.size - 4))
+            val key = udpKeyBytes
+            val udpReady = udpVerified && sock != null && addr != null && key != null && port > 0 && currentTransport == "wifi"
+
+            if (sendMouseNow) {
+                if (udpReady) {
+                    System.arraycopy(key, 0, mouseUdpPacket, 0, 4)
+                    System.arraycopy(mouseBody, 0, mouseUdpPacket, 4, 20)
+                    try {
+                        sock.send(DatagramPacket(mouseUdpPacket, 24, addr, port))
+                        if (btnChanged) {
+                            lastButtonRetransmitPkt = mouseUdpPacket.copyOf()
+                            retransmitAtMs = SystemClock.uptimeMillis() + 7L
+                        } else {
+                            retransmitAtMs = 0L
+                        }
+                    } catch (_: Exception) {
+                        udpVerified = false
+                        _controlTransportPath.value = ControlTransportPath.WS_TCP
+                        retransmitAtMs = 0L
+                        controlWs.get()?.send(mouseBody.toByteString(0, 20))
+                    }
+                } else {
+                    retransmitAtMs = 0L
+                    val ws = controlWs.get()
+                    if (ws != null) {
+                        if (ws.queueSize() <= 4096L) {
+                            ws.send(mouseBody.toByteString(0, 20))
+                        } else {
+                            // Backpressure active on TCP: keep coalescing deltas until queue drains.
+                            synchronized(udpPendingLock) {
+                                mouseDirty = true
+                                try {
+                                    udpPendingLock.wait(6L)
+                                } catch (_: InterruptedException) {
+                                    return
+                                }
+                            }
+                        }
+                    }
                 }
-                continue
+            } else if (doRetransmit) {
+                val pktCopy = lastButtonRetransmitPkt
+                if (pktCopy != null && udpReady) {
+                    runCatching { sock.send(DatagramPacket(pktCopy, pktCopy.size, addr, port)) }
+                }
+                lastButtonRetransmitPkt = null
             }
-            try {
-                sock.send(DatagramPacket(pkt, pkt.size, addr, port))
-            } catch (_: Exception) {
-                // UDP send failed (network switch/firewall): immediately fall back to TCP.
-                udpVerified = false
-                _controlTransportPath.value = ControlTransportPath.WS_TCP
-                if (pkt.size > 4) {
-                    controlWs.get()?.send(pkt.toByteString(4, pkt.size - 4))
+
+            if (ctrlPkt != null) {
+                if (udpReady) {
+                    try {
+                        sock.send(DatagramPacket(ctrlPkt, ctrlPkt.size, addr, port))
+                    } catch (_: Exception) {
+                        udpVerified = false
+                        _controlTransportPath.value = ControlTransportPath.WS_TCP
+                        if (ctrlPkt.size > 4) {
+                            controlWs.get()?.send(ctrlPkt.toByteString(4, ctrlPkt.size - 4))
+                        }
+                    }
+                } else if (ctrlPkt.size > 4) {
+                    controlWs.get()?.send(ctrlPkt.toByteString(4, ctrlPkt.size - 4))
                 }
             }
         }
@@ -1326,8 +1551,26 @@ class ConnectionClient(context: Context) {
     }
 
     fun sendMouseMoveFast(dx: Float, dy: Float) {
-        val buf = Protocol.packMouseMove(dx, dy)
-        sendBinaryControl(buf, buf.size)
+        if (!serverSupportsMouseState) {
+            val buf = Protocol.packMouseMove(dx, dy)
+            sendBinaryControl(buf, buf.size)
+            return
+        }
+        if (dx.isNaN() || dy.isNaN()) return
+        synchronized(udpPendingLock) {
+            mouseFracDx += dx * 10f
+            mouseFracDy += dy * 10f
+            val ix = mouseFracDx.toInt()
+            val iy = mouseFracDy.toInt()
+            if (ix != 0 || iy != 0) {
+                mouseFracDx -= ix
+                mouseFracDy -= iy
+                mouseCumDx10 += ix
+                mouseCumDy10 += iy
+                mouseDirty = true
+                udpPendingLock.notify()
+            }
+        }
     }
 
     fun sendMouseAbs(nx: Float, ny: Float, action: String = "move", monitor: Int = 1) {
@@ -1341,19 +1584,61 @@ class ConnectionClient(context: Context) {
     }
 
     fun sendMouseClick(button: String, action: String = "click") {
-        val obj = JSONObject()
-            .put("type", "mouse_click")
-            .put("button", button)
-            .put("action", action)
-        sendJson(obj)
+        if (!serverSupportsMouseState) {
+            val obj = JSONObject()
+                .put("type", "mouse_click")
+                .put("button", button)
+                .put("action", action)
+            sendJson(obj)
+            return
+        }
+        val maskBit = when (button) {
+            "left" -> Protocol.MOUSE_BTN_LEFT
+            "right" -> Protocol.MOUSE_BTN_RIGHT
+            "middle" -> Protocol.MOUSE_BTN_MIDDLE
+            else -> return
+        }
+        synchronized(udpPendingLock) {
+            when (action) {
+                "down" -> mouseHeldMask = mouseHeldMask or maskBit
+                "up" -> mouseHeldMask = mouseHeldMask and maskBit.inv()
+                "click" -> when (button) {
+                    "left" -> mouseLeftTaps = (mouseLeftTaps + 1) and 0xFF
+                    "right" -> mouseRightTaps = (mouseRightTaps + 1) and 0xFF
+                    "middle" -> mouseMiddleTaps = (mouseMiddleTaps + 1) and 0xFF
+                }
+                else -> return
+            }
+            mouseDirty = true
+            mouseButtonChanged = true
+            udpPendingLock.notify()
+        }
     }
 
     fun sendMouseScroll(dx: Float, dy: Float) {
-        val obj = JSONObject()
-            .put("type", "mouse_scroll")
-            .put("dx", dx.toDouble())
-            .put("dy", dy.toDouble())
-        sendJson(obj)
+        if (!serverSupportsMouseState) {
+            val obj = JSONObject()
+                .put("type", "mouse_scroll")
+                .put("dx", dx.toDouble())
+                .put("dy", dy.toDouble())
+            sendJson(obj)
+            return
+        }
+        if (dx.isNaN() || dy.isNaN()) return
+        synchronized(udpPendingLock) {
+            mouseFracSx += dx * 10f
+            mouseFracSy += dy * 10f
+            val ix = mouseFracSx.toInt()
+            val iy = mouseFracSy.toInt()
+            if (ix != 0 || iy != 0) {
+                mouseFracSx -= ix
+                mouseFracSy -= iy
+                mouseCumSx10 = (mouseCumSx10 + ix) and 0xFFFF
+                mouseCumSy10 = (mouseCumSy10 + iy) and 0xFFFF
+                mouseDirty = true
+                udpPendingLock.notify()
+            }
+        }
     }
 
     fun sendKeyText(text: String) {
@@ -1393,12 +1678,14 @@ class ConnectionClient(context: Context) {
     }
 
     fun sendInputSettings(cfg: TouchpadConfig, precision: Boolean? = null) {
+        activeCursorMonitor = cfg.cursorMonitor.coerceAtLeast(1)
         val obj = JSONObject()
             .put("type", "input_settings")
             .put("mouse_sensitivity", cfg.mouseSens.toDouble())
             .put("scroll_sensitivity", cfg.scrollSens.toDouble())
             .put("acceleration", cfg.acceleration)
             .put("natural_scroll", cfg.naturalScroll)
+            .put("cursor_monitor", activeCursorMonitor)
         if (precision != null) {
             obj.put("precision", precision)
         }
@@ -2215,10 +2502,15 @@ class ConnectionClient(context: Context) {
         screenReconnectJob?.cancel()
         screenReconnectJob = null
         udpVerified = false
+        serverSupportsMouseState = false
+        onUdpCursorListener = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
         _controlTransportPath.value = ControlTransportPath.WS_TCP
         _uipiBlocked.value = false
         synchronized(udpPendingLock) {
             udpPendingPacket = null
+            mouseDirty = false
+            mouseButtonChanged = false
             udpPendingLock.notify()
         }
         udpSocketRef.getAndSet(null)?.close()

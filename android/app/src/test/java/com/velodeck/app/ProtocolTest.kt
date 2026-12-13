@@ -139,4 +139,54 @@ class ProtocolTest {
         assertEquals(4, parsed.pcmLength)
         assertNull(Protocol.parsePcAudioPacket(byteArrayOf('P'.code.toByte(), 'A'.code.toByte(), 0, 0, 0, 0)))
     }
+
+    @Test
+    fun packMouseStateProducesExpected20Bytes() {
+        val bytes = Protocol.packMouseState(
+            epoch = 2,
+            seq = 1234,
+            cumDx10 = -250,
+            cumDy10 = 420,
+            cumSx10 = -30,
+            cumSy10 = 15,
+            heldMask = Protocol.MOUSE_BTN_LEFT or Protocol.MOUSE_BTN_RIGHT,
+            leftTaps = 3,
+            rightTaps = 1,
+            middleTaps = 0
+        )
+        assertEquals(20, bytes.size)
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(Protocol.PKT_MOUSE_STATE, buf.get())
+        assertEquals(2.toByte(), buf.get())
+        assertEquals(1234.toShort(), buf.short)
+        assertEquals(-250, buf.int)
+        assertEquals(420, buf.int)
+        assertEquals((-30).toShort(), buf.short)
+        assertEquals(15.toShort(), buf.short)
+        assertEquals(0x03.toByte(), buf.get())
+        assertEquals(3.toByte(), buf.get())
+        assertEquals(1.toByte(), buf.get())
+        assertEquals(0.toByte(), buf.get())
+    }
+
+    @Test
+    fun parseUdpCursorPacketValidatesKeyAndParsesVc() {
+        val key = byteArrayOf(0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
+        val buf = ByteBuffer.allocate(11).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(key)
+        buf.put('V'.code.toByte())
+        buf.put('C'.code.toByte())
+        buf.putShort(32768.toShort())
+        buf.putShort(16384.toShort())
+        buf.put(0x01.toByte())
+        val parsed = Protocol.parseUdpCursorPacket(buf.array(), 11, key)
+        assertNotNull(parsed)
+        assertEquals(32768f / 65535f, parsed!!.x, 1e-4f)
+        assertEquals(16384f / 65535f, parsed.y, 1e-4f)
+        assertEquals(true, parsed.visible)
+
+        val wrongKey = byteArrayOf(0x01, 0x02, 0x03, 0x04)
+        assertNull(Protocol.parseUdpCursorPacket(buf.array(), 11, wrongKey))
+        assertNull(Protocol.parseUdpCursorPacket(buf.array(), 7, key))
+    }
 }

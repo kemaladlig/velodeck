@@ -126,6 +126,7 @@ class SessionState:
     mouse_acceleration: bool = True
     mouse_precision: bool = False
     natural_scroll: bool = False
+    cursor_monitor: int = 1
     race_settings: dict[str, object] = field(default_factory=default_race_settings)
 
     _auth_failures: dict[str, list[float]] = field(default_factory=dict, repr=False)
@@ -168,6 +169,7 @@ class SessionState:
             self.active_mode = "home"
             self.ping_ms = 0
             self.mouse_precision = False
+            self.cursor_monitor = 1
             self.last_packet_ts = time.monotonic()
 
     def set_disconnected(self) -> None:
@@ -180,6 +182,7 @@ class SessionState:
             self.active_mode = "home"
             self.ping_ms = 0
             self.mouse_precision = False
+            self.cursor_monitor = 1
             self.token = generate_token()
             self.udp_key = secrets.token_bytes(4)
 
