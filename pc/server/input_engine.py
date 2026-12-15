@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from ctypes import wintypes
 
 from .protocol import (
@@ -453,6 +454,7 @@ class InputEngine:
         self._last_action = ""
         self._last_error = 0
         self._uipi_blocked = False
+        self._uipi_blocked_hwnd = 0
         self._held_modifiers: set[int] = set()
         self._held_mouse_buttons: set[str] = set()
         # Held key specs from custom-controller keyboard buttons ("shift+w" ->
@@ -507,6 +509,10 @@ class InputEngine:
             self._rem_y = 0.0
             self._scroll_rem_x = 0.0
             self._scroll_rem_y = 0.0
+            self._uipi_blocked = False
+            self._uipi_blocked_hwnd = 0
+            if getattr(self, "_last_error", 0) == 5:
+                self._last_error = 0
 
     def _send(self, items: list[INPUT], action_label: str = "") -> None:
         if not IS_WINDOWS or not items:
@@ -521,8 +527,10 @@ class InputEngine:
         self._last_error = int(err)
         if sent == 0 and err == 5:
             self._uipi_blocked = True
+            self._uipi_blocked_hwnd = int(_GetForegroundWindow() or 0) if IS_WINDOWS else 0
         elif sent > 0:
             self._uipi_blocked = False
+            self._uipi_blocked_hwnd = 0
 
     def _append_rel_move_locked(self, items: list[INPUT], sx: float, sy: float) -> None:
         self._rem_x += sx
@@ -563,7 +571,22 @@ class InputEngine:
         """True if Windows UIPI is blocking input to an elevated foreground window."""
         if is_process_elevated():
             return False
-        return bool(getattr(self, "_uipi_blocked", False)) or is_foreground_elevated()
+        if is_foreground_elevated():
+            return True
+        lock = getattr(self, "_lock", None) or nullcontext()
+        with lock:
+            if not bool(getattr(self, "_uipi_blocked", False)):
+                return False
+            if IS_WINDOWS:
+                cur_hwnd = int(_GetForegroundWindow() or 0)
+                blocked_hwnd = int(getattr(self, "_uipi_blocked_hwnd", 0) or 0)
+                if cur_hwnd != blocked_hwnd:
+                    self._uipi_blocked = False
+                    self._uipi_blocked_hwnd = 0
+                    if getattr(self, "_last_error", 0) == 5:
+                        self._last_error = 0
+                    return False
+            return True
 
     def get_stats(self) -> dict[str, object]:
         with self._lock:

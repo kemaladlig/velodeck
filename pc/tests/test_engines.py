@@ -2676,3 +2676,32 @@ def test_screen_session_secure_desktop_recovery(monkeypatch) -> None:
         assert eng.is_secure_desktop() is False
         assert eng.get_stats()["capture_backend"] == "mss"
         assert reopen_count["count"] == reopens_before + 1
+
+
+def test_input_engine_uipi_clears_on_foreground_change(monkeypatch) -> None:
+    from server import input_engine as ie_mod
+
+    state = {"hwnd": 1001, "fg_elevated": False}
+    monkeypatch.setattr(ie_mod, "IS_WINDOWS", True)
+    monkeypatch.setattr(ie_mod, "is_process_elevated", lambda: False)
+    monkeypatch.setattr(ie_mod, "is_foreground_elevated", lambda: state["fg_elevated"])
+    monkeypatch.setattr(ie_mod, "_GetForegroundWindow", lambda: state["hwnd"])
+
+    eng = InputEngine.__new__(InputEngine)
+    eng._uipi_blocked = True
+    eng._uipi_blocked_hwnd = 1001
+    eng._last_error = 5
+
+    # Still on the blocked window: remains True even before next SendInput.
+    assert eng.check_uipi_blocked() is True
+
+    # User switches to a normal non-elevated window on PC without sending phone input.
+    state["hwnd"] = 2002
+    assert eng.check_uipi_blocked() is False
+    assert eng._uipi_blocked is False
+    assert eng._uipi_blocked_hwnd == 0
+    assert eng._last_error == 0
+
+    # Focusing another elevated window reports True immediately.
+    state["fg_elevated"] = True
+    assert eng.check_uipi_blocked() is True

@@ -5,8 +5,12 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
@@ -45,6 +50,7 @@ import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -88,6 +94,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
@@ -153,6 +160,7 @@ fun RemoteDesktopScreen(
 
     // Default to Mouse mode at 60 FPS with Windows' real native cursor rendered on PC frames
     var touchMode by remember { mutableStateOf(false) }
+    var viewOnly by remember { mutableStateOf(false) }
     var followZoomMode by remember { mutableStateOf(FollowZoomMode.OFF) }
     var streamPreset by rememberSaveable { mutableStateOf(StreamPreset.HD_60) }
     var autoQuality by rememberSaveable { mutableStateOf(true) }
@@ -169,6 +177,10 @@ fun RemoteDesktopScreen(
     var tpConfig by remember { mutableStateOf(client.loadTouchpadConfig()) }
     var dragLocked by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
+    var uipiToastVisible by remember { mutableStateOf(false) }
+    var uipiDismissedForSession by remember { mutableStateOf(false) }
+    var lastUipiShownMs by remember { mutableLongStateOf(0L) }
+    val showHudLatest by rememberUpdatedState(showHud)
     val monitors by client.monitors.collectAsStateWithLifecycle()
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
     val sessionId by client.sessionId.collectAsStateWithLifecycle()
@@ -206,6 +218,41 @@ fun RemoteDesktopScreen(
         if (toastMessage != null) {
             delay(1700)
             toastMessage = null
+        }
+    }
+
+    LaunchedEffect(uipiToastVisible) {
+        if (uipiToastVisible) {
+            delay(4000)
+            uipiToastVisible = false
+        }
+    }
+
+    LaunchedEffect(showHud) {
+        if (!showHud) {
+            uipiToastVisible = false
+        }
+    }
+
+    LaunchedEffect(uipiBlocked, viewOnly) {
+        if (!uipiBlocked || viewOnly) {
+            uipiToastVisible = false
+        } else if (!uipiDismissedForSession && showHudLatest) {
+            val now = System.currentTimeMillis()
+            if (now - lastUipiShownMs >= 20_000L) {
+                lastUipiShownMs = now
+                uipiToastVisible = true
+            }
+        }
+    }
+
+    fun maybeRemindUipiBlocked() {
+        if (uipiBlocked && !viewOnly && showHud && !uipiDismissedForSession && !uipiToastVisible) {
+            val now = System.currentTimeMillis()
+            if (now - lastUipiShownMs >= 12_000L) {
+                lastUipiShownMs = now
+                uipiToastVisible = true
+            }
         }
     }
 
@@ -485,7 +532,9 @@ fun RemoteDesktopScreen(
 
             // Keep live state fresh inside pointerInput(Unit) so frames/rotations/mode switches never break gestures
             val latestTouchMode by rememberUpdatedState(touchMode)
+            val latestViewOnly by rememberUpdatedState(viewOnly)
             val latestFollowZoomMode by rememberUpdatedState(followZoomMode)
+            val latestRemindUipi by rememberUpdatedState(::maybeRemindUipiBlocked)
             val latestMonitor by rememberUpdatedState(activeMonitor)
             val latestViewport by rememberUpdatedState(viewport)
             val latestDragLocked by rememberUpdatedState(dragLocked)
@@ -531,7 +580,7 @@ fun RemoteDesktopScreen(
 
                             try {
                                 while (true) {
-                                val event = if (state == ScreenGestureState.MAYBE_SINGLE && !longPressSent) {
+                                val event = if (state == ScreenGestureState.MAYBE_SINGLE && !longPressSent && !latestViewOnly) {
                                     val remaining = (520L - (System.currentTimeMillis() - startTs)).coerceAtLeast(1L)
                                     val timedEvent = withTimeoutOrNull(remaining) { awaitPointerEvent() }
                                     if (timedEvent == null) {
@@ -553,6 +602,7 @@ fun RemoteDesktopScreen(
                                                 )
                                                 ripplePos = Offset(cx, cy)
                                             }
+                                            latestRemindUipi()
                                             rippleColor = VeloColors.Amber
                                             rippleTs = System.currentTimeMillis()
                                         }
@@ -569,6 +619,13 @@ fun RemoteDesktopScreen(
 
                                 if (active.isEmpty()) {
                                     event.changes.forEach { it.consume() }
+                                    if (latestViewOnly) {
+                                        if (dragDownSent) {
+                                            client.sendMouseClick("left", "up")
+                                        }
+                                        completedNormally = true
+                                        break
+                                    }
                                     if (abs(pendingRelDx) > 0.03f || abs(pendingRelDy) > 0.03f) {
                                         client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
                                         pendingRelDx = 0f
@@ -589,6 +646,12 @@ fun RemoteDesktopScreen(
                                         state == ScreenGestureState.MAYBE_SINGLE &&
                                         !longPressSent &&
                                         totalMoved < tapSlopPx
+                                    val isTwoFingerTap = state == ScreenGestureState.MULTI_UNDECIDED &&
+                                        maxPointers == 2 &&
+                                        !longPressSent &&
+                                        elapsed < 300L &&
+                                        multiTotalPan < tapSlopPx * 1.6f &&
+                                        pinchAccum < 0.08f
                                     if (dragDownSent) {
                                         val liftPos = event.changes.firstOrNull()?.position ?: prevPos
                                         if (latestTouchMode) {
@@ -622,13 +685,7 @@ fun RemoteDesktopScreen(
                                             rippleColor = VeloColors.Cyan
                                             rippleTs = System.currentTimeMillis()
                                         }
-                                    } else if (state == ScreenGestureState.MULTI_UNDECIDED &&
-                                        maxPointers == 2 &&
-                                        !longPressSent &&
-                                        elapsed < 300L &&
-                                        multiTotalPan < tapSlopPx * 1.6f &&
-                                        pinchAccum < 0.08f
-                                    ) {
+                                    } else if (isTwoFingerTap) {
                                         if (latestTouchMode) {
                                             val (nx, ny) = ScreenMath.screenToNormalized(
                                                 multiStartCentroid.x, multiStartCentroid.y, vp, latestRenderZoom, latestRenderPanX, latestRenderPanY
@@ -645,6 +702,9 @@ fun RemoteDesktopScreen(
                                         rippleColor = VeloColors.Amber
                                         rippleTs = System.currentTimeMillis()
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    if (isTouchTap || isMouseQuickTap || isTwoFingerTap) {
+                                        latestRemindUipi()
                                     }
                                     completedNormally = true
                                     break
@@ -692,7 +752,11 @@ fun RemoteDesktopScreen(
                                         multiTotalPan += hypot(pan.x, pan.y)
 
                                         if (state == ScreenGestureState.MULTI_UNDECIDED) {
-                                            if (pinchAccum > 0.08f || (multiTotalPan > moveSlopTouchPx * 1.2f && latestZoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
+                                            if (latestViewOnly) {
+                                                if (pinchAccum > 0.04f || multiTotalPan > moveSlopTouchPx * 1.2f) {
+                                                    state = ScreenGestureState.MULTI_ZOOM_PAN
+                                                }
+                                            } else if (pinchAccum > 0.08f || (multiTotalPan > moveSlopTouchPx * 1.2f && latestZoom > 1.04f && latestFollowZoomMode == FollowZoomMode.OFF)) {
                                                 state = ScreenGestureState.MULTI_ZOOM_PAN
                                             } else if (multiTotalPan > moveSlopTouchPx * 1.2f) {
                                                 state = ScreenGestureState.MULTI_SCROLL
@@ -773,9 +837,21 @@ fun RemoteDesktopScreen(
                                 totalMoved += hypot(dx, dy)
                                 prevPos = pos
 
-                                val activeMoveSlop = if (latestTouchMode) moveSlopTouchPx else moveSlopMousePx
+                                val activeMoveSlop = if (latestTouchMode || latestViewOnly) moveSlopTouchPx else moveSlopMousePx
                                 if (state == ScreenGestureState.MAYBE_SINGLE && totalMoved >= activeMoveSlop) {
-                                    if (latestTouchMode) {
+                                    if (latestViewOnly) {
+                                        state = ScreenGestureState.SINGLE_MOVE
+                                        if (latestZoom > 1.02f && latestFollowZoomMode == FollowZoomMode.OFF) {
+                                            val (clampedX, clampedY) = ScreenMath.clampPan(
+                                                latestPanX + (pos.x - startPos.x),
+                                                latestPanY + (pos.y - startPos.y),
+                                                vp,
+                                                latestZoom
+                                            )
+                                            panX = clampedX
+                                            panY = clampedY
+                                        }
+                                    } else if (latestTouchMode) {
                                         state = ScreenGestureState.TOUCH_DRAG
                                         dragDownSent = true
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -820,42 +896,55 @@ fun RemoteDesktopScreen(
                                         }
                                     }
                                     ScreenGestureState.SINGLE_MOVE -> {
-                                        if (abs(dx) > 0.05f || abs(dy) > 0.05f) {
-                                            val res = ScreenMath.scaleTouchDelta(
-                                                dxPx = dx,
-                                                dyPx = dy,
-                                                dtSec = dtSec,
-                                                density = latestDensity,
-                                                zoom = latestZoom,
-                                                acceleration = latestAcceleration && client.supportsMouseStatePacket(),
-                                                precisionMode = latestPrecisionMode,
-                                                prevSpeedDpPerSec = speedEma
-                                            )
-                                            speedEma = res.speedDpPerSec
-                                            pendingRelDx += res.dx
-                                            pendingRelDy += res.dy
-
-                                            val nowMs = ptr.uptimeMillis
-                                            if (nowMs - lastRelSendMs >= 6L) {
-                                                lastRelSendMs = nowMs
-                                                client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
-                                                pendingRelDx = 0f
-                                                pendingRelDy = 0f
+                                        if (latestViewOnly) {
+                                            if (latestZoom > 1.02f && latestFollowZoomMode == FollowZoomMode.OFF) {
+                                                val (clampedX, clampedY) = ScreenMath.clampPan(
+                                                    latestPanX + dx,
+                                                    latestPanY + dy,
+                                                    vp,
+                                                    latestZoom
+                                                )
+                                                panX = clampedX
+                                                panY = clampedY
                                             }
-                                        }
-                                        if (latestZoom > 1.05f && latestFollowZoomMode == FollowZoomMode.OFF) {
-                                            val (cx, cy) = ScreenMath.normalizedToScreen(
-                                                cursorX, cursorY, vp, latestZoom, latestPanX, latestPanY
-                                            )
-                                            var rawPanX = latestPanX
-                                            var rawPanY = latestPanY
-                                            if (cx < edgeMarginPx) rawPanX += (edgeMarginPx - cx) * 0.25f
-                                            if (cx > vp.boxW - edgeMarginPx) rawPanX -= (cx - (vp.boxW - edgeMarginPx)) * 0.25f
-                                            if (cy < edgeMarginPx) rawPanY += (edgeMarginPx - cy) * 0.25f
-                                            if (cy > vp.boxH - edgeMarginPx) rawPanY -= (cy - (vp.boxH - edgeMarginPx)) * 0.25f
-                                            val (clampedX, clampedY) = ScreenMath.clampPan(rawPanX, rawPanY, vp, latestZoom)
-                                            panX = clampedX
-                                            panY = clampedY
+                                        } else {
+                                            if (abs(dx) > 0.05f || abs(dy) > 0.05f) {
+                                                val res = ScreenMath.scaleTouchDelta(
+                                                    dxPx = dx,
+                                                    dyPx = dy,
+                                                    dtSec = dtSec,
+                                                    density = latestDensity,
+                                                    zoom = latestZoom,
+                                                    acceleration = latestAcceleration && client.supportsMouseStatePacket(),
+                                                    precisionMode = latestPrecisionMode,
+                                                    prevSpeedDpPerSec = speedEma
+                                                )
+                                                speedEma = res.speedDpPerSec
+                                                pendingRelDx += res.dx
+                                                pendingRelDy += res.dy
+
+                                                val nowMs = ptr.uptimeMillis
+                                                if (nowMs - lastRelSendMs >= 6L) {
+                                                    lastRelSendMs = nowMs
+                                                    client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
+                                                    pendingRelDx = 0f
+                                                    pendingRelDy = 0f
+                                                }
+                                            }
+                                            if (latestZoom > 1.05f && latestFollowZoomMode == FollowZoomMode.OFF) {
+                                                val (cx, cy) = ScreenMath.normalizedToScreen(
+                                                    cursorX, cursorY, vp, latestZoom, latestPanX, latestPanY
+                                                )
+                                                var rawPanX = latestPanX
+                                                var rawPanY = latestPanY
+                                                if (cx < edgeMarginPx) rawPanX += (edgeMarginPx - cx) * 0.25f
+                                                if (cx > vp.boxW - edgeMarginPx) rawPanX -= (cx - (vp.boxW - edgeMarginPx)) * 0.25f
+                                                if (cy < edgeMarginPx) rawPanY += (edgeMarginPx - cy) * 0.25f
+                                                if (cy > vp.boxH - edgeMarginPx) rawPanY -= (cy - (vp.boxH - edgeMarginPx)) * 0.25f
+                                                val (clampedX, clampedY) = ScreenMath.clampPan(rawPanX, rawPanY, vp, latestZoom)
+                                                panX = clampedX
+                                                panY = clampedY
+                                            }
                                         }
                                     }
                                     else -> Unit
@@ -930,7 +1019,11 @@ fun RemoteDesktopScreen(
                                 dragLocked = false
                                 client.sendMouseClick("left", "up")
                             }
-                            touchMode = !touchMode
+                            if (viewOnly) {
+                                viewOnly = false
+                            } else {
+                                touchMode = !touchMode
+                            }
                             if (touchMode && followZoomMode != FollowZoomMode.OFF) {
                                 followZoomMode = FollowZoomMode.OFF
                                 zoom = 1f
@@ -945,7 +1038,7 @@ fun RemoteDesktopScreen(
                             }
                         },
                         shape = RoundedCornerShape(999.dp),
-                        color = VeloColors.CyanMuted
+                        color = if (viewOnly) VeloColors.Surface else VeloColors.CyanMuted
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
@@ -955,13 +1048,49 @@ fun RemoteDesktopScreen(
                             Icon(
                                 if (touchMode) Icons.Rounded.TouchApp else Icons.Rounded.Mouse,
                                 contentDescription = null,
-                                tint = VeloColors.Cyan,
+                                tint = if (viewOnly) VeloColors.TextSecondary else VeloColors.Cyan,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = if (touchMode) "Touch" else "Mouse",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = VeloColors.Cyan
+                                color = if (viewOnly) VeloColors.TextSecondary else VeloColors.Cyan
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            if (dragLocked) {
+                                dragLocked = false
+                                client.sendMouseClick("left", "up")
+                            }
+                            viewOnly = !viewOnly
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            toastMessage = if (viewOnly) {
+                                "View only: pinch/drag to zoom & pan · PC input paused"
+                            } else {
+                                "Control resumed (${if (touchMode) "Touch" else "Mouse"})"
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (viewOnly) VeloColors.CyanMuted else VeloColors.Surface,
+                        border = if (viewOnly) BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.7f)) else null
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.PanTool,
+                                contentDescription = "View Only",
+                                tint = if (viewOnly) VeloColors.Cyan else VeloColors.TextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "View",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (viewOnly) VeloColors.Cyan else VeloColors.TextPrimary
                             )
                         }
                     }
@@ -972,6 +1101,7 @@ fun RemoteDesktopScreen(
                             followZoomMode = next
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (next != FollowZoomMode.OFF) {
+                                viewOnly = false
                                 touchMode = false
                                 zoom = next.zoom
                                 val vpNow = ScreenMath.computeViewport(
@@ -1230,7 +1360,7 @@ fun RemoteDesktopScreen(
         }
 
         // Compact bottom-right mouse & drag-lock pill
-        if (showHud && !showKeyboard) {
+        if (showHud && !showKeyboard && !viewOnly) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = VeloColors.Canvas.copy(alpha = 0.88f),
@@ -1265,6 +1395,7 @@ fun RemoteDesktopScreen(
                             dragLocked = next
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendMouseClick("left", if (next) "down" else "up")
+                            maybeRemindUipiBlocked()
                             toastMessage = if (next) "Drag lock on" else "Drag released"
                         },
                         shape = RoundedCornerShape(999.dp),
@@ -1294,6 +1425,7 @@ fun RemoteDesktopScreen(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             client.sendMouseClick("right", "click")
+                            maybeRemindUipiBlocked()
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = VeloColors.Surface,
@@ -1311,38 +1443,83 @@ fun RemoteDesktopScreen(
             }
         }
 
+        val bannerTopPadding = when {
+            showQuickBar && showHud -> 108.dp
+            showHud -> 62.dp
+            else -> 16.dp
+        }
+
         VeloActionToast(
             message = toastMessage,
             accent = if (dragLocked) VeloColors.Amber else VeloColors.Cyan,
             modifier = Modifier
                 .safeDrawingPadding()
-                .padding(top = 64.dp)
+                .padding(top = bannerTopPadding)
                 .align(Alignment.TopCenter)
         )
 
-        if (secureDesktopActive || uipiBlocked || screenStreamState == ScreenStreamState.RECONNECTING) {
+        val showStreamBanner = screenStreamState == ScreenStreamState.RECONNECTING || secureDesktopActive
+        if (showStreamBanner) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = VeloColors.Canvas.copy(alpha = 0.92f),
                 border = BorderStroke(1.dp, VeloColors.Amber),
                 modifier = Modifier
                     .safeDrawingPadding()
-                    .padding(top = if (showQuickBar && showHud) 108.dp else 62.dp)
+                    .padding(top = bannerTopPadding, start = 16.dp, end = 16.dp)
                     .align(Alignment.TopCenter)
             ) {
                 Text(
-                    text = when {
-                        screenStreamState == ScreenStreamState.RECONNECTING ->
-                            "Screen stream interrupted · reconnecting…"
-                        secureDesktopActive ->
-                            "Windows UAC prompt open · confirm on PC to resume"
-                        else ->
-                            "Admin window focused · run VeloDeck as Admin on PC to control it"
+                    text = if (screenStreamState == ScreenStreamState.RECONNECTING) {
+                        "Screen stream interrupted · reconnecting…"
+                    } else {
+                        "Windows UAC prompt open · confirm on PC to resume"
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = VeloColors.Amber
                 )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !showStreamBanner && toastMessage == null && uipiToastVisible && uipiBlocked && !viewOnly && showHud && !uipiDismissedForSession,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { -it / 2 },
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .safeDrawingPadding()
+                .padding(top = bannerTopPadding, start = 16.dp, end = 16.dp)
+                .align(Alignment.TopCenter)
+        ) {
+            Surface(
+                onClick = {
+                    uipiToastVisible = false
+                    uipiDismissedForSession = true
+                },
+                shape = RoundedCornerShape(999.dp),
+                color = VeloColors.Canvas.copy(alpha = 0.92f),
+                border = BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.85f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Admin window focused · run VeloDeck as Admin on PC to control it",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VeloColors.Amber,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss notice",
+                        tint = VeloColors.Amber,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
 

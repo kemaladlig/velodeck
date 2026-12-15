@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -98,6 +99,7 @@ fun TouchpadScreen(
     val monitors by client.monitors.collectAsStateWithLifecycle()
     val remoteCursor by client.remoteCursor.collectAsStateWithLifecycle()
     val uipiBlocked by client.uipiBlocked.collectAsStateWithLifecycle()
+    var uipiDismissedForSession by remember { mutableStateOf(false) }
     val transportPath by client.controlTransportPath.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -161,19 +163,32 @@ fun TouchpadScreen(
                 }
             )
 
-            if (uipiBlocked) {
+            if (uipiBlocked && !uipiDismissedForSession) {
                 Surface(
+                    onClick = { uipiDismissedForSession = true },
                     shape = RoundedCornerShape(12.dp),
                     color = VeloColors.AmberMuted.copy(alpha = 0.7f),
                     border = BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.65f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Admin window focused · run VeloDeck as Admin on PC to control it",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = VeloColors.Amber
-                    )
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Admin window focused · run VeloDeck as Admin on PC to control it",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = VeloColors.Amber
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss notice",
+                            tint = VeloColors.Amber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
