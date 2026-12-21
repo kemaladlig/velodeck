@@ -1,5 +1,7 @@
 package com.velodeck.app.features
 
+import android.app.Activity
+import android.view.Surface as AndroidSurface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -78,6 +82,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -96,6 +101,8 @@ import com.velodeck.app.core.ControllerOutputMode
 import com.velodeck.app.core.CustomControllerLayout
 import com.velodeck.app.core.CustomControllerMath
 import com.velodeck.app.core.CustomControllerPresets
+import com.velodeck.app.core.CustomMotionConfig
+import com.velodeck.app.core.CustomMotionTarget
 import com.velodeck.app.core.CustomWidget
 import com.velodeck.app.core.KeyboardKeyCatalog
 import com.velodeck.app.core.CustomWidgetType
@@ -104,6 +111,8 @@ import com.velodeck.app.core.PedalMode
 import com.velodeck.app.core.Protocol
 import com.velodeck.app.core.SliderBehavior
 import com.velodeck.app.core.SteeringMath
+import com.velodeck.app.core.SteeringSensor
+import com.velodeck.app.core.SteeringSensorSource
 import com.velodeck.app.core.WidgetAccent
 import com.velodeck.app.core.WidgetBinding
 import com.velodeck.app.core.WidgetOutput
@@ -145,6 +154,14 @@ fun CustomControllerScreen(
 ) {
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
     val virtualPadConnected by client.virtualPadConnected.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val sensor = remember {
+        SteeringSensor(context) {
+            @Suppress("DEPRECATION")
+            activity?.windowManager?.defaultDisplay?.rotation ?: AndroidSurface.ROTATION_90
+        }
+    }
     val haptic = LocalHapticFeedback.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
@@ -170,6 +187,7 @@ fun CustomControllerScreen(
     var selectedWidgetId by remember { mutableStateOf<String?>(null) }
     var showAddPalette by remember { mutableStateOf(false) }
     var showLayoutManager by remember { mutableStateOf(false) }
+    var showMotionSheet by remember { mutableStateOf(false) }
     var showInspector by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -235,6 +253,10 @@ fun CustomControllerScreen(
     }
 
     BackHandler {
+        if (showMotionSheet) {
+            showMotionSheet = false
+            return@BackHandler
+        }
         if (showInspector) {
             showInspector = false
             return@BackHandler
@@ -267,8 +289,25 @@ fun CustomControllerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            sensor.stop()
             clearAllOutputsAndNeutral()
         }
+    }
+
+    DisposableEffect(editMode, activeLayout.id, activeLayout.motion.enabled, showMotionSheet) {
+        if (activeLayout.motion.enabled && (!editMode || showMotionSheet)) {
+            sensor.updateConfig(activeLayout.motion.toSteeringConfig())
+            sensor.start()
+        } else {
+            sensor.stop()
+        }
+        onDispose {
+            sensor.stop()
+        }
+    }
+
+    LaunchedEffect(activeLayout.motion) {
+        sensor.updateConfig(activeLayout.motion.toSteeringConfig())
     }
 
     // Reset outputs cleanly when entering or leaving Edit Mode or switching layouts
@@ -300,12 +339,25 @@ fun CustomControllerScreen(
         val padBuf = ByteArray(15)
         while (isActive) {
             val cur = latestLayoutState.value
+            val motionRoll = if (cur.motion.enabled) sensor.steerValue.value else 0f
+            val motionPitch = if (cur.motion.enabled && cur.motion.target.is2D) sensor.pitchValue.value else 0f
             if (cur.outputMode == ControllerOutputMode.RACE) {
-                val frame = CustomControllerMath.aggregateRace(cur.widgets, outputs)
+                val frame = CustomControllerMath.aggregateRace(
+                    widgets = cur.widgets,
+                    outputs = outputs,
+                    motionRoll = motionRoll,
+                    motion = cur.motion
+                )
                 Protocol.packRace(frame.steer, frame.throttle, frame.brake, frame.buttons, raceBuf)
                 client.sendBinaryControl(raceBuf, 9)
             } else {
-                val frame = CustomControllerMath.aggregateGamepad(cur.widgets, outputs)
+                val frame = CustomControllerMath.aggregateGamepad(
+                    widgets = cur.widgets,
+                    outputs = outputs,
+                    motionRoll = motionRoll,
+                    motionPitch = motionPitch,
+                    motion = cur.motion
+                )
                 Protocol.packGamepad(
                     lx = frame.lx,
                     ly = frame.ly,
@@ -416,6 +468,47 @@ fun CustomControllerScreen(
                             }
                         }
                     )
+                    Surface(
+                        onClick = { showMotionSheet = true },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (activeLayout.motion.enabled) VeloColors.CyanMuted else VeloColors.Elevated,
+                        border = BorderStroke(1.dp, if (activeLayout.motion.enabled) VeloColors.Cyan else VeloColors.BorderStrong)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ScreenRotation,
+                                contentDescription = "Motion Sensor",
+                                tint = if (activeLayout.motion.enabled) VeloColors.Cyan else VeloColors.TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (activeLayout.motion.enabled) activeLayout.motion.target.wireName.uppercase() else "Sensor",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (activeLayout.motion.enabled) VeloColors.Cyan else VeloColors.TextPrimary
+                            )
+                        }
+                    }
+                    if (activeLayout.motion.enabled) {
+                        IconButton(
+                            onClick = {
+                                sensor.calibrateCenter()
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                toastMsg = "Sensor centered"
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.CenterFocusStrong,
+                                contentDescription = "Center Sensor",
+                                tint = VeloColors.Cyan,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
                     if (editMode) {
                         Surface(
                             onClick = { showAddPalette = true },
@@ -829,6 +922,30 @@ fun CustomControllerScreen(
                             .padding(top = 4.dp)
                             .size(width = 36.dp, height = 5.dp)
                     ) {}
+                }
+                if (activeLayout.motion.enabled) {
+                    Surface(
+                        onClick = {
+                            sensor.calibrateCenter()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            toastMsg = "Sensor centered"
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = VeloColors.Canvas.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.CenterFocusStrong,
+                            contentDescription = "Center Sensor",
+                            tint = VeloColors.Cyan,
+                            modifier = Modifier
+                                .padding(7.dp)
+                                .size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1865,6 +1982,172 @@ fun CustomControllerScreen(
                     Text("Cancel", color = VeloColors.TextSecondary)
                 }
             }
+        )
+    }
+
+    if (showMotionSheet) {
+        CustomMotionSettingsSheet(
+            outputMode = activeLayout.outputMode,
+            config = activeLayout.motion,
+            sensor = sensor,
+            onConfigChange = { nextMotion ->
+                updateActiveLayout { it.copy(motion = nextMotion) }
+            },
+            onCenter = {
+                sensor.calibrateCenter()
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                toastMsg = "Sensor centered"
+            },
+            onDismiss = { showMotionSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomMotionSettingsSheet(
+    outputMode: ControllerOutputMode,
+    config: CustomMotionConfig,
+    sensor: SteeringSensor,
+    onConfigChange: (CustomMotionConfig) -> Unit,
+    onCenter: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val capabilities = remember(sensor) { sensor.queryCapabilities() }
+    val targetOptions = remember(outputMode) {
+        if (outputMode == ControllerOutputMode.RACE) {
+            listOf(CustomMotionTarget.STEER)
+        } else {
+            CustomMotionTarget.entries.filterNot { it == CustomMotionTarget.STEER }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = VeloColors.Surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Phone Motion Sensor", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = "Tilt phone to steer or aim while touch controls still override when pressed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VeloColors.TextSecondary
+                    )
+                }
+                Switch(
+                    checked = config.enabled,
+                    onCheckedChange = { onConfigChange(config.copy(enabled = it)) }
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Target Axis", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                targetOptions.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { target ->
+                            val active = config.target == target
+                            Surface(
+                                onClick = { onConfigChange(config.copy(target = target)) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = target.label,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) VeloColors.Cyan else VeloColors.TextPrimary,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+                                )
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+
+            SensorSourcePicker(
+                selected = SteeringSensorSource.fromWire(config.sensorSource),
+                capabilities = capabilities,
+                sensor = sensor,
+                showLiveMeter = config.enabled,
+                onSelect = { src -> onConfigChange(config.copy(sensorSource = src.wireName)) }
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onCenter) {
+                    Text("Center Now", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Invert", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = config.invert,
+                        onCheckedChange = { onConfigChange(config.copy(invert = it)) }
+                    )
+                }
+            }
+
+            CustomMotionSlider("Sensitivity", String.format(Locale.US, "%.2fx", config.sensitivity), config.sensitivity, 0.50f..2.00f) {
+                onConfigChange(config.copy(sensitivity = it))
+            }
+            CustomMotionSlider("Full Tilt Angle", "${config.maxAngleDeg.roundToInt()}°", config.maxAngleDeg, 25f..90f) {
+                onConfigChange(config.copy(maxAngleDeg = it))
+            }
+            CustomMotionSlider("Inner Deadzone", "%${(config.deadzone * 100f).roundToInt()}", config.deadzone, 0f..0.20f) {
+                onConfigChange(config.copy(deadzone = it))
+            }
+            CustomMotionSlider("Linearity Curve", String.format(Locale.US, "%.2f", config.linearity), config.linearity, 0.70f..2.50f) {
+                onConfigChange(config.copy(linearity = it))
+            }
+            CustomMotionSlider("Smoothing", "%${(config.smoothing * 100f).roundToInt()}", config.smoothing, 0f..0.65f) {
+                onConfigChange(config.copy(smoothing = it))
+            }
+
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun CustomMotionSlider(
+    title: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, style = MaterialTheme.typography.bodyMedium)
+            Text(valueText, style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
         )
     }
 }

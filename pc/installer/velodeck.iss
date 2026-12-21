@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.1"
+  #define MyAppVersion "2.2.0"
 #endif
 
 [Setup]
@@ -52,6 +52,11 @@ Filename: "cmd.exe"; Parameters: "/c netsh advfirewall firewall delete rule name
 Filename: "msiexec.exe"; Parameters: "/i ""{app}\_internal\drivers\ViGEmBusSetup_x64.msi"" /passive"; StatusMsg: "Installing ViGEmBus virtual controller driver..."; Flags: shellexec runascurrentuser waituntilterminated skipifsilent; Tasks: vigembus; Check: ShouldInstallViGEm
 Filename: "{app}\VeloDeck.exe"; Description: "{cm:LaunchProgram,VeloDeck}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\VeloDeck.exe"; Flags: nowait skipifnotsilent
+
+[UninstallRun]
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""VeloDeck"" /F"; Flags: runhidden; RunOnceId: "RemoveVeloDeckTask"
+Filename: "sc.exe"; Parameters: "stop VeloDeckUacHelper"; Flags: runhidden; RunOnceId: "StopVeloDeckUacSvc"
+Filename: "sc.exe"; Parameters: "delete VeloDeckUacHelper"; Flags: runhidden; RunOnceId: "DeleteVeloDeckUacSvc"
 
 [Code]
 function IsViGEmInstalled(): Boolean;

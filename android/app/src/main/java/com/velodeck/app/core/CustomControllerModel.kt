@@ -227,12 +227,45 @@ data class CustomWidget(
 )
 
 @Serializable
+enum class CustomMotionTarget(val wireName: String, val label: String, val is2D: Boolean) {
+    STEER("steer", "Steering (X)", false),
+    LEFT_STICK_X("lx", "Left Stick X", false),
+    LEFT_STICK_XY("lxy", "Left Stick X + Y", true),
+    RIGHT_STICK_X("rx", "Right Stick X", false),
+    RIGHT_STICK_XY("rxy", "Right Stick X + Y", true)
+}
+
+@Serializable
+data class CustomMotionConfig(
+    val enabled: Boolean = false,
+    val target: CustomMotionTarget = CustomMotionTarget.STEER,
+    val sensitivity: Float = 1.0f,
+    val maxAngleDeg: Float = 55f,
+    val deadzone: Float = 0.03f,
+    val linearity: Float = 1.35f,
+    val smoothing: Float = 0.25f,
+    val invert: Boolean = false,
+    val sensorSource: String = SteeringSensorSource.AUTO.wireName
+) {
+    fun toSteeringConfig(): SteeringConfig = SteeringConfig(
+        sensitivity = sensitivity.coerceIn(0.5f, 2.0f),
+        maxAngleDeg = maxAngleDeg.coerceIn(25f, 90f),
+        deadzone = deadzone.coerceIn(0f, 0.20f),
+        linearity = linearity.coerceIn(0.7f, 2.5f),
+        smoothing = smoothing.coerceIn(0f, 0.65f),
+        invert = invert,
+        sensorSource = SteeringSensorSource.fromWire(sensorSource)
+    )
+}
+
+@Serializable
 data class CustomControllerLayout(
     val id: String,
     val name: String,
     val outputMode: ControllerOutputMode = ControllerOutputMode.RACE,
     val gridSnap: Boolean = true,
-    val widgets: List<CustomWidget> = emptyList()
+    val widgets: List<CustomWidget> = emptyList(),
+    val motion: CustomMotionConfig = CustomMotionConfig()
 )
 
 data class WidgetOutput(
@@ -837,7 +870,9 @@ object CustomControllerMath {
 
     fun aggregateRace(
         widgets: List<CustomWidget>,
-        outputs: Map<String, WidgetOutput>
+        outputs: Map<String, WidgetOutput>,
+        motionRoll: Float = 0f,
+        motion: CustomMotionConfig? = null
     ): CombinedRaceFrame {
         var steer = 0f
         var btnSteerLeft = 0f
@@ -862,6 +897,9 @@ object CustomControllerMath {
         }
         val btnSteer = btnSteerRight - btnSteerLeft
         steer = dominantSigned(steer, btnSteer)
+        if (motion != null && motion.enabled) {
+            steer = dominantSigned(steer, Protocol.clampSigned(motionRoll))
+        }
         return CombinedRaceFrame(
             steer = Protocol.clampSigned(steer),
             throttle = Protocol.clampUnit(throttle),
@@ -872,7 +910,10 @@ object CustomControllerMath {
 
     fun aggregateGamepad(
         widgets: List<CustomWidget>,
-        outputs: Map<String, WidgetOutput>
+        outputs: Map<String, WidgetOutput>,
+        motionRoll: Float = 0f,
+        motionPitch: Float = 0f,
+        motion: CustomMotionConfig? = null
     ): CombinedGamepadFrame {
         var lx = 0f
         var ly = 0f
@@ -912,6 +953,23 @@ object CustomControllerMath {
         }
         val btnSteer = btnSteerRight - btnSteerLeft
         lx = dominantSigned(lx, btnSteer)
+        if (motion != null && motion.enabled) {
+            val roll = Protocol.clampSigned(motionRoll)
+            val pitch = Protocol.clampSigned(motionPitch)
+            when (motion.target) {
+                CustomMotionTarget.STEER,
+                CustomMotionTarget.LEFT_STICK_X -> lx = dominantSigned(lx, roll)
+                CustomMotionTarget.LEFT_STICK_XY -> {
+                    lx = dominantSigned(lx, roll)
+                    ly = dominantSigned(ly, pitch)
+                }
+                CustomMotionTarget.RIGHT_STICK_X -> rx = dominantSigned(rx, roll)
+                CustomMotionTarget.RIGHT_STICK_XY -> {
+                    rx = dominantSigned(rx, roll)
+                    ry = dominantSigned(ry, pitch)
+                }
+            }
+        }
         return CombinedGamepadFrame(
             lx = Protocol.clampSigned(lx),
             ly = Protocol.clampSigned(ly),
@@ -923,11 +981,21 @@ object CustomControllerMath {
         )
     }
 
+    fun sanitizeMotion(m: CustomMotionConfig): CustomMotionConfig = m.copy(
+        sensitivity = if (m.sensitivity.isFinite()) m.sensitivity.coerceIn(0.5f, 2.0f) else 1.0f,
+        maxAngleDeg = if (m.maxAngleDeg.isFinite()) m.maxAngleDeg.coerceIn(25f, 90f) else 55f,
+        deadzone = if (m.deadzone.isFinite()) m.deadzone.coerceIn(0f, 0.20f) else 0.03f,
+        linearity = if (m.linearity.isFinite()) m.linearity.coerceIn(0.7f, 2.5f) else 1.35f,
+        smoothing = if (m.smoothing.isFinite()) m.smoothing.coerceIn(0f, 0.65f) else 0.25f,
+        sensorSource = SteeringSensorSource.fromWire(m.sensorSource).wireName
+    )
+
     fun sanitizeLayout(layout: CustomControllerLayout): CustomControllerLayout {
         val cleanWidgets = layout.widgets.take(36).map { clampWidget(it, gridSnap = false) }
         return layout.copy(
             name = layout.name.trim().take(32).ifBlank { "Custom Layout" },
-            widgets = cleanWidgets
+            widgets = cleanWidgets,
+            motion = sanitizeMotion(layout.motion)
         )
     }
 

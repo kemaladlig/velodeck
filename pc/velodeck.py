@@ -137,6 +137,15 @@ def _set_windows_window_icon(icon_path: Path) -> None:
 
 
 def main() -> int:
+    # Dispatch SYSTEM UAC helper modes before redirecting stdio so anonymous pipes stay intact.
+    if "--uac-worker" in sys.argv[1:]:
+        from server.uac_helper import run_uac_worker
+
+        return run_uac_worker()
+    if "--uac-service" in sys.argv[1:]:
+        from server.uac_helper import run_uac_service
+
+        return run_uac_service()
     _ensure_stdio()
     try:
         return _run_main()
@@ -253,8 +262,10 @@ def _run_main() -> int:
         adb_bridge.connect_usb_reverse(args.port)
 
     def toggle_autostart(_icon=None, _item=None) -> None:
-        cur = bool(autostart.get_autostart_status().get("enabled", False))
-        autostart.set_autostart(not cur, minimized=True)
+        st = autostart.get_autostart_status()
+        cur = bool(st.get("enabled", False))
+        keep_admin = bool(st.get("run_as_admin", False)) or bool(st.get("runas_compat", False))
+        autostart.set_autostart(not cur, minimized=True, run_as_admin=keep_admin if not cur else None)
 
     def quit_app(icon=None, _item=None) -> None:
         quitting.set()

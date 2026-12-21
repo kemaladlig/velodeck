@@ -321,10 +321,14 @@ class CursorRenderer:
         if meta is None:
             return
         hx, hy, iw, ih = meta
-        draw_w = max(12, min(self._DIB_SIZE, int(round(iw * scale_x))))
-        draw_h = max(12, min(self._DIB_SIZE, int(round(ih * scale_y))))
-        draw_hx = int(round(hx * scale_x))
-        draw_hy = int(round(hy * scale_y))
+        min_draw = min(iw, 18) if iw > 0 else 16
+        min_draw_h = min(ih, 18) if ih > 0 else 16
+        draw_w = max(min_draw, min(self._DIB_SIZE, int(round(iw * scale_x))))
+        draw_h = max(min_draw_h, min(self._DIB_SIZE, int(round(ih * scale_y))))
+        eff_sx = draw_w / max(1, iw)
+        eff_sy = draw_h / max(1, ih)
+        draw_hx = int(round(hx * eff_sx))
+        draw_hy = int(round(hy * eff_sy))
 
         mx, my, _, _ = monitor_rect
         x0 = int(round((px - mx) * scale_x)) - draw_hx
@@ -372,7 +376,7 @@ def _build_secure_desktop_jpeg(width: int, height: int, quality: int) -> bytes:
     )
     draw.text(
         (cx, cy + 34),
-        "Approve or deny on your PC — live view resumes automatically.",
+        "Enable the optional UAC Helper on PC (Run as Admin) to approve remotely.",
         fill=(148, 163, 184),
         anchor="mm",
     )
@@ -415,11 +419,22 @@ def _encode_jpeg_frame(
 
     if cv2 is not None and np is not None:
         if is_bgr:
-            bgr = pixels
-            if cursor_renderer is not None and mon_rect is not None:
-                cursor_renderer.draw_on_bgr(bgr, mon_rect, cursor_state=cursor_state)
+            # Never mutate dxcam's reusable internal frame buffer in place (prevents ghost cursors
+            # and keeps dirty-frame signatures clean); resize first so the drawn cursor stays crisp.
             if out_w != src_w or out_h != src_h:
-                bgr = cv2.resize(bgr, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                bgr = cv2.resize(pixels, (out_w, out_h), interpolation=cv2.INTER_LINEAR)
+                if cursor_renderer is not None and mon_rect is not None:
+                    cursor_renderer.draw_on_bgr(
+                        bgr,
+                        mon_rect,
+                        cursor_state=cursor_state,
+                        scale_x=out_w / max(1, src_w),
+                        scale_y=out_h / max(1, src_h),
+                    )
+            else:
+                bgr = pixels.copy()
+                if cursor_renderer is not None and mon_rect is not None:
+                    cursor_renderer.draw_on_bgr(bgr, mon_rect, cursor_state=cursor_state)
         else:
             arr = np.frombuffer(pixels, dtype=np.uint8).reshape((src_h, src_w, 4))
             if out_w != src_w or out_h != src_h:
@@ -440,11 +455,14 @@ def _encode_jpeg_frame(
         if ok:
             return enc.tobytes(), out_w, out_h
 
-    if is_bgr and np is not None:
+    if np is not None:
+        if is_bgr:
+            bgr_copy = pixels.copy()
+        else:
+            bgr_copy = np.frombuffer(pixels, dtype=np.uint8).reshape((src_h, src_w, 4))[:, :, :3].copy()
         if cursor_renderer is not None and mon_rect is not None:
-            cursor_renderer.draw_on_bgr(pixels, mon_rect, cursor_state=cursor_state)
-        rgb = pixels[:, :, ::-1]
-        img = Image.fromarray(rgb, mode="RGB")
+            cursor_renderer.draw_on_bgr(bgr_copy, mon_rect, cursor_state=cursor_state)
+        img = Image.fromarray(bgr_copy[:, :, ::-1], mode="RGB")
     else:
         img = Image.frombytes("RGB", (src_w, src_h), bytes(pixels), "raw", "BGRX")
     if out_w != src_w or out_h != src_h:
@@ -468,9 +486,15 @@ class ScreenSession:
     KEYFRAME_INTERVAL_S = 0.75
     SECURE_HEARTBEAT_S = 0.45
 
-    def __init__(self, engine: ScreenEngine, use_dxcam: bool = False) -> None:
+    def __init__(
+        self,
+        engine: ScreenEngine,
+        use_dxcam: bool = False,
+        uac_capture_fn: Callable[[int, int, int, int], bytes | None] | None = None,
+    ) -> None:
         self._engine = engine
         self._use_dxcam = use_dxcam and (dxcam is not None)
+        self._uac_capture_fn = uac_capture_fn
         self._sct = None
         self._dx_cam = None
         self._dx_monitor = -1
@@ -569,6 +593,17 @@ class ScreenSession:
         skip_unchanged: bool,
         now: float,
     ) -> bytes | None:
+        if self._uac_capture_fn is not None:
+            try:
+                live_uac = self._uac_capture_fn(target_w, target_h, q, monitor_idx)
+            except Exception:
+                live_uac = None
+            if live_uac:
+                self._last_uac_sent_ts = now
+                self._engine._record_frame_meta(
+                    target_w, target_h, monitor_idx, backend="uac_live", secure_desktop=True
+                )
+                return live_uac
         if skip_unchanged and (now - self._last_uac_sent_ts) < self.SECURE_HEARTBEAT_S:
             return None
         key = (target_w, target_h, q)
@@ -712,8 +747,12 @@ class ScreenEngine:
         self._monitors_cache: list[dict[str, int]] = []
         self._monitors_cache_ts: float = 0.0
 
-    def open_session(self, use_dxcam: bool = False) -> ScreenSession:
-        return ScreenSession(self, use_dxcam=use_dxcam)
+    def open_session(
+        self,
+        use_dxcam: bool = False,
+        uac_capture_fn: Callable[[int, int, int, int], bytes | None] | None = None,
+    ) -> ScreenSession:
+        return ScreenSession(self, use_dxcam=use_dxcam, uac_capture_fn=uac_capture_fn)
 
     def _record_frame_meta(
         self,

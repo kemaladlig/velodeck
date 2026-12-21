@@ -4,6 +4,10 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +24,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -39,10 +45,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
@@ -52,6 +60,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TouchApp
@@ -82,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,30 +99,38 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.core.ControlTransportPath
 import com.velodeck.app.core.CursorPacket
 import com.velodeck.app.core.Protocol
+import com.velodeck.app.core.RemoteDesktopConfig
 import com.velodeck.app.core.ScreenMath
 import com.velodeck.app.core.ScreenStreamState
+import com.velodeck.app.core.ViewportMetrics
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.components.veloScreenBackground
 import com.velodeck.app.ui.theme.VeloColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collect
 
 private enum class ScreenGestureState {
@@ -131,16 +149,28 @@ private enum class OrientationLock(val label: String, val androidVal: Int) {
     PORTRAIT("Portrait", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 }
 
-private enum class StreamPreset(
+private data class StreamSpec(
     val label: String,
     val width: Int,
     val height: Int,
     val fps: Int,
     val quality: Int
-) {
-    HD_30("720p 30", 1280, 720, 30, 72),
-    HD_60("720p 60", 1280, 720, 60, 70),
-    FHD_30("1080p", 1920, 1080, 30, 78)
+)
+
+private val BUILT_IN_STREAM_PRESETS = listOf(
+    StreamSpec("480p 30", 854, 480, 30, 62),
+    StreamSpec("720p 30", 1280, 720, 30, 72),
+    StreamSpec("720p 60", 1280, 720, 60, 70),
+    StreamSpec("1080p 30", 1920, 1080, 30, 78),
+    StreamSpec("1080p 60", 1920, 1080, 60, 76)
+)
+
+private fun labelForStreamSpec(width: Int, height: Int, fps: Int): String = when {
+    height <= 480 -> "480p $fps"
+    height <= 540 -> "540p $fps"
+    height <= 720 -> "720p $fps"
+    height <= 900 -> "900p $fps"
+    else -> "1080p $fps"
 }
 
 private enum class FollowZoomMode(val label: String, val zoom: Float) {
@@ -158,12 +188,27 @@ fun RemoteDesktopScreen(
     val activity = context as? Activity
     val haptic = LocalHapticFeedback.current
 
-    // Default to Mouse mode at 60 FPS with Windows' real native cursor rendered on PC frames
+    var rdConfig by remember { mutableStateOf(client.loadRemoteDesktopConfig()) }
+    // Apply saved defaults for start mode, auto quality, stream quality, PC audio, and HUD placement/scale
     var touchMode by remember { mutableStateOf(false) }
-    var viewOnly by remember { mutableStateOf(false) }
+    var viewOnly by remember { mutableStateOf(rdConfig.defaultViewOnly) }
     var followZoomMode by remember { mutableStateOf(FollowZoomMode.OFF) }
-    var streamPreset by rememberSaveable { mutableStateOf(StreamPreset.HD_60) }
-    var autoQuality by rememberSaveable { mutableStateOf(true) }
+    var activeStreamSpec by remember {
+        mutableStateOf(
+            StreamSpec(
+                label = labelForStreamSpec(rdConfig.defaultWidth, rdConfig.defaultHeight, rdConfig.defaultFps),
+                width = rdConfig.defaultWidth,
+                height = rdConfig.defaultHeight,
+                fps = rdConfig.defaultFps,
+                quality = rdConfig.defaultQuality
+            )
+        )
+    }
+    var autoQuality by remember { mutableStateOf(rdConfig.defaultAutoQuality) }
+    var pcAudioEnabled by remember { mutableStateOf(rdConfig.pcAudioEnabled) }
+    var hudOffsetX by remember { mutableFloatStateOf(rdConfig.hudOffsetX) }
+    var hudOffsetY by remember { mutableFloatStateOf(rdConfig.hudOffsetY) }
+    var hudSizePx by remember { mutableStateOf(IntSize.Zero) }
     var precisionMode by rememberSaveable { mutableStateOf(false) }
     var controlsOnLeft by rememberSaveable { mutableStateOf(false) }
     var showHud by remember { mutableStateOf(true) }
@@ -187,11 +232,18 @@ fun RemoteDesktopScreen(
     val screenStreamState by client.screenStreamState.collectAsStateWithLifecycle()
     val uipiBlocked by client.uipiBlocked.collectAsStateWithLifecycle()
     val secureDesktopActive by client.secureDesktopActive.collectAsStateWithLifecycle()
+    val secureDesktopLive by client.secureDesktopLive.collectAsStateWithLifecycle()
     val transportPath by client.controlTransportPath.collectAsStateWithLifecycle()
     var liveFps by remember { mutableIntStateOf(0) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
-    val currentStreamPreset by rememberUpdatedState(streamPreset)
+    val currentStreamSpec by rememberUpdatedState(activeStreamSpec)
+    val currentRdConfig by rememberUpdatedState(rdConfig)
+
+    fun saveRdConfig(next: RemoteDesktopConfig) {
+        rdConfig = next
+        client.saveRemoteDesktopConfig(next)
+    }
 
     BackHandler {
         if (showKeyboard) {
@@ -296,24 +348,39 @@ fun RemoteDesktopScreen(
             }
             if (direction == 0) continue
 
-            val nextPreset = if (direction < 0) {
-                when (currentStreamPreset) {
-                    StreamPreset.FHD_30 -> StreamPreset.HD_60
-                    StreamPreset.HD_60, StreamPreset.HD_30 -> StreamPreset.HD_30
+            val targetSpec = StreamSpec(
+                label = labelForStreamSpec(currentRdConfig.defaultWidth, currentRdConfig.defaultHeight, currentRdConfig.defaultFps),
+                width = currentRdConfig.defaultWidth,
+                height = currentRdConfig.defaultHeight,
+                fps = currentRdConfig.defaultFps,
+                quality = currentRdConfig.defaultQuality
+            )
+            val nextSpec = if (direction < 0) {
+                when {
+                    currentStreamSpec.height > 720 -> BUILT_IN_STREAM_PRESETS[2]
+                    currentStreamSpec.height > 480 && currentStreamSpec.fps > 30 -> BUILT_IN_STREAM_PRESETS[1]
+                    currentStreamSpec.height > 480 -> BUILT_IN_STREAM_PRESETS[0]
+                    else -> currentStreamSpec
                 }
             } else {
-                when (currentStreamPreset) {
-                    StreamPreset.HD_30 -> StreamPreset.HD_60
-                    StreamPreset.HD_60, StreamPreset.FHD_30 -> currentStreamPreset
+                when {
+                    currentStreamSpec.height < targetSpec.height || currentStreamSpec.fps < targetSpec.fps -> {
+                        when {
+                            currentStreamSpec.height <= 480 && targetSpec.height >= 720 -> BUILT_IN_STREAM_PRESETS[1]
+                            currentStreamSpec.height <= 720 && currentStreamSpec.fps <= 30 && targetSpec.fps >= 45 -> BUILT_IN_STREAM_PRESETS[2]
+                            else -> targetSpec
+                        }
+                    }
+                    else -> currentStreamSpec
                 }
             }
-            if (nextPreset != currentStreamPreset) {
-                streamPreset = nextPreset
+            if (nextSpec != currentStreamSpec) {
+                activeStreamSpec = nextSpec
                 lastAdjustmentAt = now
                 toastMessage = if (direction < 0) {
-                    "High latency — stream reduced to ${streamPreset.label}"
+                    "High latency — stream reduced to ${nextSpec.label}"
                 } else {
-                    "Connection stable — stream raised to ${streamPreset.label}"
+                    "Connection stable — stream raised to ${nextSpec.label}"
                 }
             }
             highLatencySince = 0L
@@ -356,6 +423,9 @@ fun RemoteDesktopScreen(
     var rippleAlpha by remember { mutableFloatStateOf(0f) }
 
     val frameChannel = remember { Channel<ByteArray>(Channel.CONFLATED) }
+    val audioChannel = remember {
+        Channel<ByteArray>(capacity = 10, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    }
     var activeBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(Unit) {
@@ -378,25 +448,98 @@ fun RemoteDesktopScreen(
                 client.sendMouseClick("left", "up")
             }
             client.stopScreenStream()
+            client.stopScreenAudioStream()
             frameChannel.close()
+            audioChannel.close()
         }
     }
+
+    // Stream PC system audio (WASAPI loopback) while Remote Desktop is open and unmuted
+    DisposableEffect(sessionId, pcAudioEnabled) {
+        if (pcAudioEnabled) {
+            client.startScreenAudioStream(
+                onPacket = { raw -> audioChannel.trySend(raw) }
+            )
+        } else {
+            client.stopScreenAudioStream()
+            while (audioChannel.tryReceive().isSuccess) {
+                // Drop stale audio packets when muted so unmuting resumes live.
+            }
+        }
+        onDispose {
+            client.stopScreenAudioStream()
+        }
+    }
+
+    LaunchedEffect(pcAudioEnabled, sessionId) {
+        if (!pcAudioEnabled) return@LaunchedEffect
+        val sampleRate = 24000
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(1920)
+        val track = runCatching {
+            AudioTrack(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build(),
+                minBuf,
+                AudioTrack.MODE_STREAM,
+                AudioManager.AUDIO_SESSION_ID_GENERATE
+            )
+        }.getOrNull() ?: return@LaunchedEffect
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { track.release() }
+            return@LaunchedEffect
+        }
+        runCatching { track.play() }
+        try {
+            withContext(Dispatchers.IO) {
+                for (raw in audioChannel) {
+                    val pkt = Protocol.parsePcAudioPacket(raw) ?: continue
+                    val written = runCatching {
+                        track.write(raw, pkt.pcmOffset, pkt.pcmLength)
+                    }.getOrDefault(0)
+                    if (written < 0) break
+                }
+            }
+        } finally {
+            runCatching {
+                track.pause()
+                track.flush()
+                track.release()
+            }
+        }
+    }
+
+    val pcDrawsCursor = viewOnly || touchMode || rdConfig.cursorMode != "phone"
+    var cursorVisibleFromPc by remember { mutableStateOf<Boolean?>(null) }
 
     DisposableEffect(sessionId) {
         client.setUdpCursorListener { cursor ->
             cursorTarget.value = cursor
+            cursorVisibleFromPc = cursor.visible
         }
-        val initPreset = streamPreset
+        val initSpec = activeStreamSpec
         client.startScreenStream(
-            width = initPreset.width,
-            height = initPreset.height,
-            fps = initPreset.fps,
-            quality = initPreset.quality,
-            monitor = activeMonitor
+            width = initSpec.width,
+            height = initSpec.height,
+            fps = initSpec.fps,
+            quality = initSpec.quality,
+            monitor = activeMonitor,
+            drawCursor = pcDrawsCursor
         ) { bytes ->
             val cursor = Protocol.parseCursorPacket(bytes)
             if (cursor != null) {
                 cursorTarget.value = cursor
+                cursorVisibleFromPc = cursor.visible
             } else {
                 frameChannel.trySend(bytes)
             }
@@ -404,13 +547,14 @@ fun RemoteDesktopScreen(
         onDispose { }
     }
 
-    LaunchedEffect(streamPreset, activeMonitor) {
+    LaunchedEffect(activeStreamSpec, activeMonitor, pcDrawsCursor) {
         client.updateScreenConfig(
-            width = streamPreset.width,
-            height = streamPreset.height,
-            fps = streamPreset.fps,
-            quality = streamPreset.quality,
-            monitor = activeMonitor
+            width = activeStreamSpec.width,
+            height = activeStreamSpec.height,
+            fps = activeStreamSpec.fps,
+            quality = activeStreamSpec.quality,
+            monitor = activeMonitor,
+            drawCursor = pcDrawsCursor
         )
     }
 
@@ -503,10 +647,10 @@ fun RemoteDesktopScreen(
         val density = LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val boxH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val moveSlopTouchPx = with(density) { 4.5.dp.toPx() }
-        val moveSlopMousePx = with(density) { 2.5.dp.toPx() }
-        val tapSlopPx = with(density) { 10.dp.toPx() }
-        val mouseTapSlopPx = with(density) { 5.5.dp.toPx() }
+        val moveSlopTouchPx = with(density) { 12.dp.toPx() }
+        val moveSlopMousePx = with(density) { 4.5.dp.toPx() }
+        val tapSlopPx = with(density) { 12.dp.toPx() }
+        val mouseTapSlopPx = with(density) { 12.dp.toPx() }
         val edgeMarginPx = with(density) { 48.dp.toPx() }
 
         val bmp = activeBitmap
@@ -626,22 +770,12 @@ fun RemoteDesktopScreen(
                                         completedNormally = true
                                         break
                                     }
-                                    if (abs(pendingRelDx) > 0.03f || abs(pendingRelDy) > 0.03f) {
-                                        client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
-                                        pendingRelDx = 0f
-                                        pendingRelDy = 0f
-                                    }
-                                    if (abs(pendingScrollDx) > 0.02f || abs(pendingScrollDy) > 0.02f) {
-                                        client.sendMouseScroll(pendingScrollDx, pendingScrollDy)
-                                        pendingScrollDx = 0f
-                                        pendingScrollDy = 0f
-                                    }
                                     val elapsed = System.currentTimeMillis() - startTs
                                     val isMouseQuickTap = !latestTouchMode &&
                                         !longPressSent &&
                                         !dragDownSent &&
                                         (state == ScreenGestureState.MAYBE_SINGLE ||
-                                            (state == ScreenGestureState.SINGLE_MOVE && elapsed < 160L && totalMoved < mouseTapSlopPx))
+                                            (state == ScreenGestureState.SINGLE_MOVE && elapsed < 260L && totalMoved < mouseTapSlopPx))
                                     val isTouchTap = latestTouchMode &&
                                         state == ScreenGestureState.MAYBE_SINGLE &&
                                         !longPressSent &&
@@ -649,9 +783,26 @@ fun RemoteDesktopScreen(
                                     val isTwoFingerTap = state == ScreenGestureState.MULTI_UNDECIDED &&
                                         maxPointers == 2 &&
                                         !longPressSent &&
-                                        elapsed < 300L &&
+                                        elapsed < 320L &&
                                         multiTotalPan < tapSlopPx * 1.6f &&
                                         pinchAccum < 0.08f
+                                    if (!isMouseQuickTap && !isTouchTap) {
+                                        if (abs(pendingRelDx) > 0.03f || abs(pendingRelDy) > 0.03f) {
+                                            client.sendMouseMoveFast(pendingRelDx, pendingRelDy)
+                                            pendingRelDx = 0f
+                                            pendingRelDy = 0f
+                                        }
+                                        if (abs(pendingScrollDx) > 0.02f || abs(pendingScrollDy) > 0.02f) {
+                                            client.sendMouseScroll(pendingScrollDx, pendingScrollDy)
+                                            pendingScrollDx = 0f
+                                            pendingScrollDy = 0f
+                                        }
+                                    } else {
+                                        pendingRelDx = 0f
+                                        pendingRelDy = 0f
+                                        pendingScrollDx = 0f
+                                        pendingScrollDy = 0f
+                                    }
                                     if (dragDownSent) {
                                         val liftPos = event.changes.firstOrNull()?.position ?: prevPos
                                         if (latestTouchMode) {
@@ -984,7 +1135,20 @@ fun RemoteDesktopScreen(
                         }
                 )
 
-                TapRippleCanvas(
+                val showPhoneCursor = !viewOnly && !touchMode && (
+                    rdConfig.cursorMode == "phone" ||
+                        (rdConfig.cursorMode == "auto" && cursorVisibleFromPc != true)
+                    )
+                CursorOverlayCanvas(
+                    cursorXProvider = { cursorX },
+                    cursorYProvider = { cursorY },
+                    viewport = viewport,
+                    renderZoom = renderZoom,
+                    renderPanX = renderPanX,
+                    renderPanY = renderPanY,
+                    showHalo = dragLocked,
+                    precisionMode = precisionMode,
+                    cursorVisible = showPhoneCursor,
                     ripplePos = ripplePos,
                     rippleColor = rippleColor,
                     rippleAlpha = rippleAlpha
@@ -992,7 +1156,17 @@ fun RemoteDesktopScreen(
             }
         }
 
-        // Collapsible Floating HUD Pill
+        // Draggable & Resizable Floating HUD Pill
+        val hudScale = rdConfig.hudScale.coerceIn(0.65f, 1.45f)
+        val hudBtnSize = (34f * hudScale).dp
+        val hudIconSize = (17f * hudScale).dp
+        val hudFontSp = (12f * hudScale).sp
+        val hudSmallFontSp = (11f * hudScale).sp
+        val maxHudOffsetX = ((boxW - hudSizePx.width).coerceAtLeast(0f) / 2f)
+        val maxHudOffsetY = (boxH - hudSizePx.height).coerceAtLeast(0f)
+        val clampedHudX = hudOffsetX.coerceIn(-maxHudOffsetX, maxHudOffsetX)
+        val clampedHudY = hudOffsetY.coerceIn(0f, maxHudOffsetY)
+
         if (showHud) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
@@ -1000,18 +1174,49 @@ fun RemoteDesktopScreen(
                 border = BorderStroke(1.dp, VeloColors.BorderStrong),
                 modifier = Modifier
                     .safeDrawingPadding()
-                    .padding(8.dp)
+                    .padding((8f * hudScale).dp)
                     .align(Alignment.TopCenter)
+                    .offset { IntOffset(clampedHudX.roundToInt(), clampedHudY.roundToInt()) }
+                    .onSizeChanged { hudSizePx = it }
             ) {
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = (6f * hudScale).dp, vertical = (2f * hudScale).dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy((2f * hudScale).dp)
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = VeloColors.TextPrimary)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(hudBtnSize)
+                            .pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        saveRdConfig(
+                                            currentRdConfig.copy(
+                                                hudOffsetX = hudOffsetX,
+                                                hudOffsetY = hudOffsetY
+                                            )
+                                        )
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        hudOffsetX = (hudOffsetX + amount.x).coerceIn(-maxHudOffsetX, maxHudOffsetX)
+                                        hudOffsetY = (hudOffsetY + amount.y).coerceIn(0f, maxHudOffsetY)
+                                    }
+                                )
+                            }
+                    ) {
+                        Icon(
+                            Icons.Rounded.DragIndicator,
+                            contentDescription = "Drag toolbar",
+                            tint = VeloColors.TextSecondary,
+                            modifier = Modifier.size(hudIconSize)
+                        )
+                    }
+                    IconButton(onClick = onBack, modifier = Modifier.size(hudBtnSize)) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = VeloColors.TextPrimary, modifier = Modifier.size(hudIconSize))
                     }
                     Surface(
                         onClick = {
@@ -1041,19 +1246,19 @@ fun RemoteDesktopScreen(
                         color = if (viewOnly) VeloColors.Surface else VeloColors.CyanMuted
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = (9f * hudScale).dp, vertical = (6f * hudScale).dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy((4f * hudScale).dp)
                         ) {
                             Icon(
                                 if (touchMode) Icons.Rounded.TouchApp else Icons.Rounded.Mouse,
                                 contentDescription = null,
                                 tint = if (viewOnly) VeloColors.TextSecondary else VeloColors.Cyan,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size((15f * hudScale).dp)
                             )
                             Text(
                                 text = if (touchMode) "Touch" else "Mouse",
-                                style = MaterialTheme.typography.labelLarge,
+                                fontSize = hudFontSp,
                                 color = if (viewOnly) VeloColors.TextSecondary else VeloColors.Cyan
                             )
                         }
@@ -1077,22 +1282,38 @@ fun RemoteDesktopScreen(
                         border = if (viewOnly) BorderStroke(1.dp, VeloColors.Cyan.copy(alpha = 0.7f)) else null
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = (9f * hudScale).dp, vertical = (6f * hudScale).dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy((4f * hudScale).dp)
                         ) {
                             Icon(
                                 Icons.Rounded.PanTool,
                                 contentDescription = "View Only",
                                 tint = if (viewOnly) VeloColors.Cyan else VeloColors.TextSecondary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size((15f * hudScale).dp)
                             )
                             Text(
                                 text = "View",
-                                style = MaterialTheme.typography.labelLarge,
+                                fontSize = hudFontSp,
                                 color = if (viewOnly) VeloColors.Cyan else VeloColors.TextPrimary
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = !pcAudioEnabled
+                            pcAudioEnabled = next
+                            saveRdConfig(rdConfig.copy(pcAudioEnabled = next))
+                            toastMessage = if (next) "PC audio streaming on" else "PC audio muted"
+                        },
+                        modifier = Modifier.size(hudBtnSize)
+                    ) {
+                        Icon(
+                            imageVector = if (pcAudioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = if (pcAudioEnabled) "Mute PC audio" else "Hear PC audio",
+                            tint = if (pcAudioEnabled) VeloColors.Emerald else VeloColors.TextSecondary,
+                            modifier = Modifier.size(hudIconSize)
+                        )
                     }
                     Surface(
                         onClick = {
@@ -1125,37 +1346,40 @@ fun RemoteDesktopScreen(
                         border = if (followZoomMode != FollowZoomMode.OFF) BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.6f)) else null
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = (8f * hudScale).dp, vertical = (6f * hudScale).dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy((3f * hudScale).dp)
                         ) {
                             Icon(
                                 Icons.Rounded.MyLocation,
                                 contentDescription = "Cursor Zoom",
                                 tint = if (followZoomMode != FollowZoomMode.OFF) VeloColors.Amber else VeloColors.TextSecondary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size((14f * hudScale).dp)
                             )
                             Text(
                                 text = followZoomMode.label,
-                                style = MaterialTheme.typography.bodySmall,
+                                fontSize = hudSmallFontSp,
                                 color = if (followZoomMode != FollowZoomMode.OFF) VeloColors.Amber else VeloColors.TextPrimary
                             )
                         }
                     }
                     Surface(
                         onClick = {
-                            val entries = StreamPreset.entries
-                            streamPreset = entries[(streamPreset.ordinal + 1) % entries.size]
+                            val idx = BUILT_IN_STREAM_PRESETS.indexOfFirst {
+                                it.width == activeStreamSpec.width && it.height == activeStreamSpec.height && it.fps == activeStreamSpec.fps
+                            }
+                            val next = BUILT_IN_STREAM_PRESETS[(idx + 1) % BUILT_IN_STREAM_PRESETS.size]
+                            activeStreamSpec = next
                             autoQuality = false
-                            toastMessage = "Manual stream: ${streamPreset.label}"
+                            toastMessage = "Manual stream: ${next.label}"
                         },
                         shape = RoundedCornerShape(999.dp),
                         color = VeloColors.Surface
                     ) {
                         Text(
-                            text = streamPreset.label,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = activeStreamSpec.label,
+                            modifier = Modifier.padding(horizontal = (8f * hudScale).dp, vertical = (6f * hudScale).dp),
+                            fontSize = hudSmallFontSp,
                             color = if (autoQuality) VeloColors.Emerald else VeloColors.Amber
                         )
                     }
@@ -1170,8 +1394,8 @@ fun RemoteDesktopScreen(
                     ) {
                         Text(
                             text = "Auto",
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = (8f * hudScale).dp, vertical = (6f * hudScale).dp),
+                            fontSize = hudSmallFontSp,
                             color = if (autoQuality) VeloColors.Emerald else VeloColors.TextSecondary
                         )
                     }
@@ -1184,12 +1408,12 @@ fun RemoteDesktopScreen(
                         color = VeloColors.Surface
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = (7f * hudScale).dp, vertical = (6f * hudScale).dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy((3f * hudScale).dp)
                         ) {
-                            Icon(Icons.Rounded.ScreenRotation, contentDescription = null, tint = VeloColors.TextSecondary, modifier = Modifier.size(14.dp))
-                            Text(orientationLock.label, style = MaterialTheme.typography.bodySmall, color = VeloColors.TextPrimary)
+                            Icon(Icons.Rounded.ScreenRotation, contentDescription = null, tint = VeloColors.TextSecondary, modifier = Modifier.size((14f * hudScale).dp))
+                            Text(orientationLock.label, fontSize = hudSmallFontSp, color = VeloColors.TextPrimary)
                         }
                     }
                     if (zoom > 1.02f) {
@@ -1200,17 +1424,17 @@ fun RemoteDesktopScreen(
                                 panX = 0f
                                 panY = 0f
                             },
-                            modifier = Modifier.size(34.dp)
+                            modifier = Modifier.size(hudBtnSize)
                         ) {
-                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = "1x Reset", tint = VeloColors.Cyan, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Rounded.ZoomOutMap, contentDescription = "1x Reset", tint = VeloColors.Cyan, modifier = Modifier.size(hudIconSize))
                         }
                     }
-                    IconButton(onClick = { showQuickBar = !showQuickBar }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { showQuickBar = !showQuickBar }, modifier = Modifier.size(hudBtnSize)) {
                         Icon(
                             Icons.Rounded.Bolt,
                             contentDescription = "Quick Controls",
                             tint = if (showQuickBar) VeloColors.Cyan else VeloColors.TextPrimary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(hudIconSize)
                         )
                     }
                     Surface(
@@ -1228,35 +1452,35 @@ fun RemoteDesktopScreen(
                     ) {
                         Text(
                             text = if (precisionMode) "Precise" else "Normal",
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = (9f * hudScale).dp, vertical = (6f * hudScale).dp),
+                            fontSize = hudSmallFontSp,
                             color = if (precisionMode) VeloColors.Cyan else VeloColors.TextSecondary
                         )
                     }
-                    IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Tune, contentDescription = "Settings", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
+                    IconButton(onClick = { showSettings = true }, modifier = Modifier.size(hudBtnSize)) {
+                        Icon(Icons.Rounded.Tune, contentDescription = "Settings", tint = VeloColors.TextPrimary, modifier = Modifier.size(hudIconSize))
                     }
-                    IconButton(onClick = { showKeyboard = !showKeyboard }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { showKeyboard = !showKeyboard }, modifier = Modifier.size(hudBtnSize)) {
                         Icon(
                             Icons.Rounded.Keyboard,
                             contentDescription = "Keyboard",
                             tint = if (showKeyboard) VeloColors.Cyan else VeloColors.TextPrimary,
-                            modifier = Modifier.size(17.dp)
+                            modifier = Modifier.size(hudIconSize)
                         )
                     }
                     val netLabel = if (transportPath == ControlTransportPath.UDP_FAST) "UDP" else "TCP"
                     Text(
                         text = "${liveFps}f · ${pingMs}ms · $netLabel",
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = hudSmallFontSp,
                         color = when {
                             pingMs >= 250 -> VeloColors.Crimson
                             pingMs >= 120 -> VeloColors.Amber
                             else -> VeloColors.Emerald
                         },
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier.padding(horizontal = (4f * hudScale).dp)
                     )
-                    IconButton(onClick = { showHud = false }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide", tint = VeloColors.TextSecondary, modifier = Modifier.size(17.dp))
+                    IconButton(onClick = { showHud = false }, modifier = Modifier.size(hudBtnSize)) {
+                        Icon(Icons.Rounded.VisibilityOff, contentDescription = "Hide", tint = VeloColors.TextSecondary, modifier = Modifier.size(hudIconSize))
                     }
                 }
             }
@@ -1277,14 +1501,22 @@ fun RemoteDesktopScreen(
         }
 
         if (showQuickBar && showHud) {
+            val quickGapPx = with(density) { (12f * hudScale).dp.toPx() }
+            val quickHeightPx = with(density) { 48.dp.toPx() }
+            val hudBottomPx = clampedHudY + if (hudSizePx.height > 0) hudSizePx.height else with(density) { (50f * hudScale).dp.roundToPx() }
+            val quickTopPx = if (hudBottomPx + quickGapPx + quickHeightPx > boxH * 0.9f) {
+                (clampedHudY - quickGapPx - quickHeightPx).coerceAtLeast(0f)
+            } else {
+                hudBottomPx + quickGapPx
+            }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = VeloColors.Canvas.copy(alpha = 0.90f),
                 border = BorderStroke(1.dp, VeloColors.BorderStrong),
                 modifier = Modifier
                     .safeDrawingPadding()
-                    .padding(top = 60.dp)
                     .align(Alignment.TopCenter)
+                    .offset { IntOffset(0, quickTopPx.roundToInt()) }
             ) {
                 Row(
                     modifier = Modifier                    .horizontalScroll(rememberScrollState())
@@ -1320,6 +1552,24 @@ fun RemoteDesktopScreen(
                     }
                     IconButton(onClick = { client.sendSystemAction("lock_pc") }, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Rounded.Lock, contentDescription = "Lock PC", tint = VeloColors.Crimson, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = (rdConfig.hudScale - 0.1f).coerceAtLeast(0.65f)
+                            saveRdConfig(rdConfig.copy(hudScale = next))
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Shrink toolbar", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = (rdConfig.hudScale + 0.1f).coerceAtMost(1.45f)
+                            saveRdConfig(rdConfig.copy(hudScale = next))
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Enlarge toolbar", tint = VeloColors.TextPrimary, modifier = Modifier.size(17.dp))
                     }
                     QuickKeyChip("Esc") { client.sendKeyAction("escape", "tap") }
                     QuickKeyChip("Tab") { client.sendKeyAction("tab", "tap") }
@@ -1460,24 +1710,33 @@ fun RemoteDesktopScreen(
 
         val showStreamBanner = screenStreamState == ScreenStreamState.RECONNECTING || secureDesktopActive
         if (showStreamBanner) {
+            val isLiveUac = secureDesktopActive && secureDesktopLive && screenStreamState != ScreenStreamState.RECONNECTING
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = VeloColors.Canvas.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, VeloColors.Amber),
+                border = BorderStroke(1.dp, if (isLiveUac) VeloColors.Cyan else VeloColors.Amber),
                 modifier = Modifier
                     .safeDrawingPadding()
-                    .padding(top = bannerTopPadding, start = 16.dp, end = 16.dp)
-                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = if (isLiveUac) 0.dp else bannerTopPadding,
+                        bottom = if (isLiveUac) 16.dp else 0.dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
+                    .align(if (isLiveUac) Alignment.BottomCenter else Alignment.TopCenter)
             ) {
                 Text(
-                    text = if (screenStreamState == ScreenStreamState.RECONNECTING) {
-                        "Screen stream interrupted · reconnecting…"
-                    } else {
-                        "Windows UAC prompt open · confirm on PC to resume"
+                    text = when {
+                        screenStreamState == ScreenStreamState.RECONNECTING ->
+                            "Screen stream interrupted · reconnecting…"
+                        isLiveUac ->
+                            "UAC prompt live · tap Yes / No directly on screen"
+                        else ->
+                            "Windows UAC prompt open · enable UAC Helper on PC (Admin) to approve remotely"
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelMedium,
-                    color = VeloColors.Amber
+                    color = if (isLiveUac) VeloColors.Cyan else VeloColors.Amber
                 )
             }
         }
@@ -1554,12 +1813,42 @@ fun RemoteDesktopScreen(
     }
 
     if (showSettings) {
-        TouchpadSettingsSheet(
-            config = tpConfig,
-            showCursorMap = false,
-            onConfigChange = { next ->
+        RemoteDesktopSettingsSheet(
+            tpConfig = tpConfig,
+            rdConfig = rdConfig,
+            onTpConfigChange = { next ->
                 tpConfig = next
                 client.saveTouchpadConfig(next)
+            },
+            onRdConfigChange = { next ->
+                val qualityChanged = next.defaultWidth != rdConfig.defaultWidth ||
+                    next.defaultHeight != rdConfig.defaultHeight ||
+                    next.defaultFps != rdConfig.defaultFps ||
+                    next.defaultQuality != rdConfig.defaultQuality
+                val autoDefaultChanged = next.defaultAutoQuality != rdConfig.defaultAutoQuality
+                val audioChanged = next.pcAudioEnabled != rdConfig.pcAudioEnabled
+                saveRdConfig(next)
+                if (qualityChanged) {
+                    activeStreamSpec = StreamSpec(
+                        label = labelForStreamSpec(next.defaultWidth, next.defaultHeight, next.defaultFps),
+                        width = next.defaultWidth,
+                        height = next.defaultHeight,
+                        fps = next.defaultFps,
+                        quality = next.defaultQuality
+                    )
+                }
+                if (autoDefaultChanged) {
+                    autoQuality = next.defaultAutoQuality
+                }
+                if (audioChanged) {
+                    pcAudioEnabled = next.pcAudioEnabled
+                }
+            },
+            onResetHud = {
+                hudOffsetX = 0f
+                hudOffsetY = 0f
+                saveRdConfig(rdConfig.copy(hudScale = 1.0f, hudOffsetX = 0f, hudOffsetY = 0f))
+                toastMessage = "Toolbar reset"
             },
             onDismiss = { showSettings = false }
         )
@@ -1634,19 +1923,70 @@ private fun QuickKeyChip(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TapRippleCanvas(
+private fun CursorOverlayCanvas(
+    cursorXProvider: () -> Float,
+    cursorYProvider: () -> Float,
+    viewport: ViewportMetrics,
+    renderZoom: Float,
+    renderPanX: Float,
+    renderPanY: Float,
+    showHalo: Boolean,
+    precisionMode: Boolean,
+    cursorVisible: Boolean,
     ripplePos: Offset?,
     rippleColor: Color,
     rippleAlpha: Float
 ) {
-    if (ripplePos == null || rippleAlpha <= 0f) return
+    if (!cursorVisible && (ripplePos == null || rippleAlpha <= 0f)) return
     Canvas(modifier = Modifier.fillMaxSize()) {
-        drawCircle(
-            color = rippleColor.copy(alpha = rippleAlpha),
-            radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
-            center = ripplePos,
-            style = Stroke(width = 2.5.dp.toPx())
-        )
+        if (cursorVisible) {
+            val (cx, cy) = ScreenMath.normalizedToScreen(
+                cursorXProvider(),
+                cursorYProvider(),
+                viewport,
+                renderZoom,
+                renderPanX,
+                renderPanY
+            )
+            val cPos = Offset(cx, cy)
+            if (precisionMode) {
+                drawCircle(
+                    color = VeloColors.Cyan.copy(alpha = 0.55f),
+                    radius = 12.dp.toPx(),
+                    center = cPos,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+            }
+            if (showHalo) {
+                drawCircle(
+                    color = VeloColors.Amber.copy(alpha = 0.45f),
+                    radius = 16.dp.toPx(),
+                    center = cPos,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+            val s = 18.dp.toPx()
+            val arrow = Path().apply {
+                moveTo(cPos.x, cPos.y)
+                lineTo(cPos.x, cPos.y + s)
+                lineTo(cPos.x + s * 0.28f, cPos.y + s * 0.75f)
+                lineTo(cPos.x + s * 0.48f, cPos.y + s * 1.12f)
+                lineTo(cPos.x + s * 0.64f, cPos.y + s * 1.04f)
+                lineTo(cPos.x + s * 0.44f, cPos.y + s * 0.68f)
+                lineTo(cPos.x + s * 0.78f, cPos.y + s * 0.68f)
+                close()
+            }
+            drawPath(arrow, color = Color(0xCC0B0D12), style = Stroke(width = 3.dp.toPx()))
+            drawPath(arrow, color = Color.White)
+        }
+        if (ripplePos != null && rippleAlpha > 0f) {
+            drawCircle(
+                color = rippleColor.copy(alpha = rippleAlpha),
+                radius = (1f - rippleAlpha) * 24.dp.toPx() + 8.dp.toPx(),
+                center = ripplePos,
+                style = Stroke(width = 2.5.dp.toPx())
+            )
+        }
     }
 }
 

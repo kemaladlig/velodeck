@@ -6,6 +6,7 @@ import math
 import struct
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from server import adb_bridge, custom_presets, gamepad_engine, paired_devices
@@ -1780,11 +1781,26 @@ def test_stepped_3_pedal_mode_and_custom_pad_mode() -> None:
         rt.shutdown()
 
 
-def test_shutdown_timer_allowlist_and_telemetry_endpoint() -> None:
-    from server.input_engine import schedule_shutdown_timer
+def test_shutdown_timer_allowlist_and_telemetry_endpoint(monkeypatch) -> None:
+    from server import input_engine as ie_mod
+    from server.input_engine import get_shutdown_timer_status, schedule_shutdown_timer
 
-    ok_bad, _ = schedule_shutdown_timer(99)
-    assert ok_bad is False
+    monkeypatch.setattr(ie_mod, "IS_WINDOWS", False)
+    ok_neg, _ = schedule_shutdown_timer(-1)
+    assert ok_neg is False
+    ok_big, _ = schedule_shutdown_timer(10081)
+    assert ok_big is False
+
+    ok_custom, msg_custom = schedule_shutdown_timer(99)
+    assert ok_custom is True
+    assert "99" in msg_custom or "1h 39m" in msg_custom
+    st = get_shutdown_timer_status()
+    assert st["active"] is True
+    assert 5900 <= st["remaining_seconds"] <= 5945
+
+    ok_cancel, _ = schedule_shutdown_timer(0)
+    assert ok_cancel is True
+    assert get_shutdown_timer_status()["active"] is False
 
     rt = VeloDeckRuntime(SessionState(pin="123456", token="tok-tel"))
     rt.gamepad = _StubGamepadEngine()
@@ -1801,9 +1817,42 @@ def test_shutdown_timer_allowlist_and_telemetry_endpoint() -> None:
         assert off.status_code == 200
         assert off.json()["enabled"] is False
 
+        with client.websocket_connect("/ws/control") as ws:
+            ws.send_json({"type": "auth", "pin": "123456", "device": "Phone", "transport": "wifi"})
+            auth = ws.receive_json()
+            assert auth["type"] == "auth_ok"
+            assert "shutdown" in auth
+            assert "uac_helper_ready" in auth
+            ws.send_json({"type": "shutdown_timer", "minutes": 75})
+            seen_status = None
+            for _ in range(4):
+                pkt = ws.receive_json()
+                if pkt.get("type") == "shutdown_status":
+                    seen_status = pkt
+                    break
+            assert seen_status is not None
+            assert seen_status["active"] is True
+            assert seen_status["remaining_seconds"] > 4400
+            ws.send_json({"type": "shutdown_status_req"})
+            req_reply = None
+            for _ in range(4):
+                pkt = ws.receive_json()
+                if pkt.get("type") == "shutdown_status":
+                    req_reply = pkt
+                    break
+            assert req_reply is not None
+            assert req_reply["active"] is True
+            ws.send_json({"type": "shutdown_timer", "minutes": 0})
+            for _ in range(4):
+                pkt = ws.receive_json()
+                if pkt.get("type") == "shutdown_status":
+                    assert pkt["active"] is False
+                    break
+
         assert lan_client.post("/api/telemetry/config", json={"enabled": True}).status_code == 403
         assert lan_client.get("/api/update/check").status_code == 403
     finally:
+        schedule_shutdown_timer(0)
         rt.shutdown()
 
 
@@ -2010,10 +2059,46 @@ def test_autostart_command_registry_and_endpoints(tmp_path, monkeypatch) -> None
                 raise FileNotFoundError(name)
             del fake_store[name]
 
+    fake_task = {"exists": False, "highest": False, "command": ""}
+    fake_compat = {"flag": False}
+
+    def _fake_query_task():
+        return bool(fake_task["exists"]), bool(fake_task["highest"]), str(fake_task["command"])
+
+    def _fake_install_task(minimized: bool = True, pc_dir=None):
+        fake_task["exists"] = True
+        fake_task["highest"] = True
+        fake_task["command"] = f'"{pyw.resolve()}" "{(tmp_path / "velodeck.py").resolve()}" --minimized'
+        return True, str(fake_task["command"]), "Scheduled task installed."
+
+    def _fake_remove_task():
+        fake_task["exists"] = False
+        fake_task["highest"] = False
+        fake_task["command"] = ""
+        return True, ""
+
     monkeypatch.setattr(auto_mod, "winreg", _FakeWinreg)
     monkeypatch.setattr(auto_mod, "IS_WINDOWS", True)
+    monkeypatch.setattr(auto_mod, "_status_cache", None)
+    monkeypatch.setattr(auto_mod, "_status_cache_ts", 0.0)
+    monkeypatch.setattr(auto_mod, "_query_scheduled_task", _fake_query_task)
+    monkeypatch.setattr(auto_mod, "_install_scheduled_task", _fake_install_task)
+    monkeypatch.setattr(auto_mod, "_remove_scheduled_task", _fake_remove_task)
+    monkeypatch.setattr(auto_mod, "is_runasadmin_compat_set", lambda target_exe=None: fake_compat["flag"])
 
-    assert auto_mod.get_autostart_status() == {"supported": True, "enabled": False, "command": ""}
+    status0 = auto_mod.get_autostart_status()
+    assert status0["supported"] is True
+    assert status0["enabled"] is False
+    assert status0["method"] == "none"
+    assert status0["run_as_admin"] is False
+    assert status0["runas_compat"] is False
+    assert status0["command"] == ""
+
+    xml = auto_mod.build_task_xml(str(pyw.resolve()), "--minimized", str(tmp_path), run_elevated=True)
+    assert "HighestAvailable" in xml
+    assert "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" in xml
+    assert "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>" in xml
+    assert "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>" in xml
 
     rt = VeloDeckRuntime(SessionState(pin="778899", token="tok-auto"))
     rt.gamepad = _StubGamepadEngine()
@@ -2028,18 +2113,33 @@ def test_autostart_command_registry_and_endpoints(tmp_path, monkeypatch) -> None
         assert on_res.status_code == 200
         assert on_res.json()["ok"] is True
         assert on_res.json()["enabled"] is True
+        assert on_res.json()["method"] == "registry"
         assert "--minimized" in on_res.json()["command"]
         assert auto_mod.get_autostart_status()["enabled"] is True
+
+        # Enabling run_as_admin switches to Task Scheduler and clears HKCU\...\Run
+        admin_res = client.post("/api/autostart", json={"enabled": True, "run_as_admin": True})
+        assert admin_res.status_code == 200
+        assert admin_res.json()["ok"] is True
+        assert admin_res.json()["method"] == "task"
+        assert admin_res.json()["run_as_admin"] is True
+        assert fake_task["exists"] is True and fake_task["highest"] is True
+        assert auto_mod.VALUE_NAME not in fake_store
 
         status_res = client.get("/api/status")
         assert status_res.status_code == 200
         assert status_res.json()["autostart"]["enabled"] is True
+        assert status_res.json()["autostart"]["method"] == "task"
 
         off_res = client.post("/api/autostart", json={"enabled": False})
         assert off_res.status_code == 200
         assert off_res.json()["enabled"] is False
+        assert off_res.json()["method"] == "none"
         assert auto_mod.get_autostart_status()["enabled"] is False
+        assert fake_task["exists"] is False
     finally:
+        monkeypatch.setattr(auto_mod, "_status_cache", None)
+        monkeypatch.setattr(auto_mod, "_status_cache_ts", 0.0)
         rt.shutdown()
 
 
@@ -2705,3 +2805,125 @@ def test_input_engine_uipi_clears_on_foreground_change(monkeypatch) -> None:
     # Focusing another elevated window reports True immediately.
     state["fg_elevated"] = True
     assert eng.check_uipi_blocked() is True
+
+
+def test_system_audio_pcm_conversion() -> None:
+    import struct
+    from server.system_audio import convert_pcm_to_mono_i16
+
+    assert convert_pcm_to_mono_i16(b"", 48000, 2, 32, True) == b""
+    # 48 kHz stereo float32 (480 frames -> 10 ms) downmixed & downsampled to 24 kHz mono i16 (240 frames)
+    samples = []
+    for _ in range(480):
+        samples.extend([0.5, -0.5])  # cancels to 0.0 mono
+    raw_zero = struct.pack(f"<{len(samples)}f", *samples)
+    out_zero = convert_pcm_to_mono_i16(raw_zero, 48000, 2, 32, True, target_rate=24000)
+    assert len(out_zero) == 240 * 2
+    assert all(s == 0 for s in struct.unpack("<240h", out_zero))
+
+    raw_loud = struct.pack("<2f", 0.5, 0.5) * 480
+    out_loud = convert_pcm_to_mono_i16(raw_loud, 48000, 2, 32, True, target_rate=24000)
+    vals = struct.unpack("<240h", out_loud)
+    assert all(16000 <= v <= 16500 for v in vals)
+
+    # 24 kHz mono int16 passthrough
+    raw_i16 = struct.pack("<4h", -1234, 0, 1234, 30000)
+    out_i16 = convert_pcm_to_mono_i16(raw_i16, 24000, 1, 16, False, target_rate=24000)
+    assert len(out_i16) == 8
+    out_vals = struct.unpack("<4h", out_i16)
+    assert abs(out_vals[0] - (-1234)) <= 1
+    assert abs(out_vals[3] - 30000) <= 1
+
+
+def test_uac_helper_ipc_allowlist_and_endpoints(monkeypatch) -> None:
+    import io
+    import sys
+    from server import uac_helper as uh_mod
+
+    buf = io.BytesIO()
+    buf.write(uh_mod.encode_ipc_json({"cmd": "ping", "ok": True}))
+    buf.write(uh_mod.encode_ipc_frame(uh_mod.TAG_FRAME, b"VS1234"))
+    buf.seek(0)
+    tag1, p1 = uh_mod.read_ipc_frame(buf)
+    assert tag1 == uh_mod.TAG_JSON and b"ping" in p1
+    tag2, p2 = uh_mod.read_ipc_frame(buf)
+    assert tag2 == uh_mod.TAG_FRAME and p2 == b"VS1234"
+    assert uh_mod.read_ipc_frame(buf) is None
+
+    try:
+        uh_mod.encode_ipc_frame(uh_mod.TAG_FRAME, b"x" * (uh_mod.MAX_FRAME_BYTES + 1))
+        raise AssertionError("Oversized IPC frame must raise ValueError")
+    except ValueError:
+        pass
+
+    assert uh_mod.is_client_image_allowed(sys.executable) is True
+    assert uh_mod.is_client_image_allowed(r"C:\Windows\Temp\evil.exe") is False
+
+    uh_mod.invalidate_uac_status_cache()
+    monkeypatch.setattr(uh_mod, "IS_WINDOWS", True)
+    monkeypatch.setattr(uh_mod, "is_process_elevated", lambda: False)
+    monkeypatch.setattr(
+        uh_mod.autostart,
+        "_run_hidden",
+        lambda args, timeout=4.0: type("P", (), {"returncode": 1060, "stdout": "FAILED 1060", "stderr": ""})(),
+    )
+    st = uh_mod.get_uac_service_status()
+    assert st["supported"] is True
+    assert st["installed"] is False
+    assert st["ready"] is False
+
+    rt = VeloDeckRuntime(SessionState(pin="556677", token="tok-uac"))
+    rt.gamepad = _StubGamepadEngine()
+    app = create_app(rt)
+    client = TestClient(app)
+    lan_client = TestClient(app, client=("192.168.1.99", 54321))
+    try:
+        assert lan_client.get("/api/uac-helper").status_code == 403
+        assert lan_client.post("/api/uac-helper/install").status_code == 403
+        local = client.get("/api/uac-helper")
+        assert local.status_code == 200
+        assert local.json()["state"] == "not_installed"
+    finally:
+        uh_mod.invalidate_uac_status_cache()
+        rt.shutdown()
+
+
+def test_screen_audio_ws_requires_valid_token() -> None:
+    rt = VeloDeckRuntime(SessionState(pin="112233", token="valid-audio-tok"))
+    rt.gamepad = _StubGamepadEngine()
+    app = create_app(rt)
+    client = TestClient(app)
+    try:
+        try:
+            with client.websocket_connect("/ws/screen-audio?token=wrong-tok"):
+                raise AssertionError("Invalid token should close WebSocket with 4401")
+        except WebSocketDisconnect as exc:
+            assert exc.code == 4401
+    finally:
+        rt.shutdown()
+
+
+def test_encode_jpeg_frame_does_not_mutate_dxgi_buffer() -> None:
+    import numpy as np
+    from server import screen_engine as se_mod
+
+    src = np.full((360, 640, 3), 120, dtype=np.uint8)
+    snap = src.copy()
+
+    class _PaintCursor:
+        def draw_on_bgr(self, bgr, mon_rect, cursor_state=None, scale_x=1.0, scale_y=1.0) -> None:
+            bgr[10:20, 10:20] = (0, 0, 255)
+
+    # Native size (no resize) must copy before drawing
+    se_mod._encode_jpeg_frame(
+        src, 640, 360, 640, 360, 72, is_bgr=True,
+        cursor_renderer=_PaintCursor(), mon_rect=(0, 0, 640, 360),
+    )
+    assert np.array_equal(src, snap)
+
+    # Downscaled path must resize before drawing (source stays untouched)
+    se_mod._encode_jpeg_frame(
+        src, 640, 360, 480, 270, 72, is_bgr=True,
+        cursor_renderer=_PaintCursor(), mon_rect=(0, 0, 640, 360),
+    )
+    assert np.array_equal(src, snap)

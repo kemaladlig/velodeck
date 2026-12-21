@@ -8,10 +8,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gamepad
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -37,6 +41,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -65,11 +71,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -134,8 +144,11 @@ fun RaceWheelScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showQuickPresets by remember { mutableStateOf(false) }
     var showButtonEditor by remember { mutableStateOf(false) }
+    var layoutEditMode by remember { mutableStateOf(false) }
+    var selectedLayoutSlotId by remember { mutableStateOf<String?>(null) }
     var navMode by remember { mutableStateOf(false) }
     val latestNavMode by rememberUpdatedState(navMode)
+    val latestLayoutEditMode by rememberUpdatedState(layoutEditMode)
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
     val throttleRef = remember { mutableFloatStateOf(0f) }
@@ -158,6 +171,11 @@ fun RaceWheelScreen(
     }
 
     BackHandler {
+        if (layoutEditMode) {
+            layoutEditMode = false
+            selectedLayoutSlotId = null
+            return@BackHandler
+        }
         val now = System.currentTimeMillis()
         if (now - backPressTs < 2000L) {
             onBack()
@@ -242,8 +260,9 @@ fun RaceWheelScreen(
         var prevSteer = 0f
         var fullLockArmed = true
         while (isActive) {
-            val s = if (latestNavMode) 0f else sensor.steerValue.value
-            if (!latestNavMode) {
+            val paused = latestNavMode || latestLayoutEditMode
+            val s = if (paused) 0f else sensor.steerValue.value
+            if (!paused) {
                 if (abs(prevSteer) > 0.08f && abs(s) < 0.01f) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
@@ -257,9 +276,9 @@ fun RaceWheelScreen(
             prevSteer = s
             Protocol.packRace(
                 steer = s,
-                throttle = throttleRef.floatValue,
-                brake = brakeRef.floatValue,
-                buttons = buttonMask.get(),
+                throttle = if (latestLayoutEditMode) 0f else throttleRef.floatValue,
+                brake = if (latestLayoutEditMode) 0f else brakeRef.floatValue,
+                buttons = if (latestLayoutEditMode) 0 else buttonMask.get(),
                 out = buf
             )
             client.sendBinaryControl(buf, 9)
@@ -271,13 +290,28 @@ fun RaceWheelScreen(
         profile.resolvedButtonSlots()
     }
     val leftSlots = remember(resolvedSlots) {
-        resolvedSlots.filter { it.slotId.startsWith("left_") && it.visible }
+        resolvedSlots.filter {
+            it.visible && RaceButtonDefaults.effectiveZone(it) == "left" && (it.posX == null || it.posY == null)
+        }
     }
     val rightSlots = remember(resolvedSlots) {
-        resolvedSlots.filter { it.slotId.startsWith("right_") && it.visible }
+        resolvedSlots.filter {
+            it.visible && RaceButtonDefaults.effectiveZone(it) == "right" && (it.posX == null || it.posY == null)
+        }
     }
     val bottomSlots = remember(resolvedSlots) {
-        resolvedSlots.filter { it.slotId.startsWith("bottom_") && it.visible }
+        resolvedSlots.filter {
+            it.visible && RaceButtonDefaults.effectiveZone(it) == "bottom" && (it.posX == null || it.posY == null)
+        }
+    }
+    val floatingSlots = remember(resolvedSlots) {
+        resolvedSlots.filter { it.visible && it.posX != null && it.posY != null }
+    }
+    val currentResolvedSlots by rememberUpdatedState(resolvedSlots)
+    val currentProfile by rememberUpdatedState(profile)
+    fun commitSlotUpdate(updated: RaceButtonSlot) {
+        val next = currentResolvedSlots.map { if (it.slotId == updated.slotId) updated else it }
+        applyLocalProfile(currentProfile.copy(buttonSlots = next))
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -429,138 +463,310 @@ fun RaceWheelScreen(
                     }
                 }
 
-                // Middle: Left Action Cluster + Steering Gauge + Right Action Cluster
-                Row(
+                // Middle + Bottom wrapped in one BoxWithConstraints so freely positioned buttons
+                // can live anywhere between Brake and Throttle below the Top HUD.
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .weight(1f)
                 ) {
+                    val density = LocalDensity.current
+                    val areaW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    val areaH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+                    var areaOrigin by remember { mutableStateOf(Offset.Zero) }
+                    val slotRoots = remember { androidx.compose.runtime.mutableStateMapOf<String, Offset>() }
+
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.Start
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { areaOrigin = it.positionInRoot() },
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        leftSlots.forEach { slot ->
-                            val (bg, border) = raceSlotColors(slot.accent)
-                            TactilePadButton(
-                                label = slot.label,
-                                sub = RaceButtonCatalog.shortLabelFor(slot.bit),
-                                bit = slot.bit,
-                                maskRef = buttonMask,
-                                bgColor = bg,
-                                borderColor = border
-                            )
+                        // Middle: Left Action Cluster + Steering Gauge + Right Action Cluster
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                leftSlots.forEach { slot ->
+                                    val (bg, border) = raceSlotColors(slot.accent)
+                                    EditableRaceSlotWrapper(
+                                        slot = slot,
+                                        compact = false,
+                                        layoutEditMode = layoutEditMode,
+                                        selected = selectedLayoutSlotId == slot.slotId,
+                                        areaW = areaW,
+                                        areaH = areaH,
+                                        areaOrigin = areaOrigin,
+                                        slotRoot = slotRoots[slot.slotId],
+                                        onReportRoot = { slotRoots[slot.slotId] = it },
+                                        onSelect = { selectedLayoutSlotId = slot.slotId },
+                                        onCommit = ::commitSlotUpdate
+                                    ) {
+                                        TactilePadButton(
+                                            label = slot.label,
+                                            sub = RaceButtonCatalog.shortLabelFor(slot.bit),
+                                            bit = slot.bit,
+                                            maskRef = buttonMask,
+                                            bgColor = bg,
+                                            borderColor = border,
+                                            widthScale = slot.widthScale,
+                                            heightScale = slot.heightScale,
+                                            interactive = !layoutEditMode
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (navMode) {
+                                    RaceMenuNavPad(maskRef = buttonMask)
+                                } else {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        val liveTel = telemetry
+                                        if (telemetryHudEnabled && liveTel != null && liveTel.isRaceOn) {
+                                            TelemetryHudStrip(liveTel)
+                                        }
+                                        SteeringGauge(
+                                            sensor = sensor,
+                                            deadzone = profile.steering.deadzone
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                rightSlots.forEach { slot ->
+                                    val (bg, border) = raceSlotColors(slot.accent)
+                                    EditableRaceSlotWrapper(
+                                        slot = slot,
+                                        compact = false,
+                                        layoutEditMode = layoutEditMode,
+                                        selected = selectedLayoutSlotId == slot.slotId,
+                                        areaW = areaW,
+                                        areaH = areaH,
+                                        areaOrigin = areaOrigin,
+                                        slotRoot = slotRoots[slot.slotId],
+                                        onReportRoot = { slotRoots[slot.slotId] = it },
+                                        onSelect = { selectedLayoutSlotId = slot.slotId },
+                                        onCommit = ::commitSlotUpdate
+                                    ) {
+                                        TactilePadButton(
+                                            label = slot.label,
+                                            sub = RaceButtonCatalog.shortLabelFor(slot.bit),
+                                            bit = slot.bit,
+                                            maskRef = buttonMask,
+                                            bgColor = bg,
+                                            borderColor = border,
+                                            widthScale = slot.widthScale,
+                                            heightScale = slot.heightScale,
+                                            interactive = !layoutEditMode
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom utility bar (Custom bottom slots + Menu Nav D-Pad toggle)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            bottomSlots.take(1).forEach { slot ->
+                                val (bg, border) = raceSlotColors(slot.accent)
+                                EditableRaceSlotWrapper(
+                                    slot = slot,
+                                    compact = true,
+                                    layoutEditMode = layoutEditMode,
+                                    selected = selectedLayoutSlotId == slot.slotId,
+                                    areaW = areaW,
+                                    areaH = areaH,
+                                    areaOrigin = areaOrigin,
+                                    slotRoot = slotRoots[slot.slotId],
+                                    onReportRoot = { slotRoots[slot.slotId] = it },
+                                    onSelect = { selectedLayoutSlotId = slot.slotId },
+                                    onCommit = ::commitSlotUpdate
+                                ) {
+                                    TactilePadButton(
+                                        label = slot.label,
+                                        sub = RaceButtonCatalog.shortLabelFor(slot.bit),
+                                        bit = slot.bit,
+                                        maskRef = buttonMask,
+                                        bgColor = bg,
+                                        borderColor = border,
+                                        compact = true,
+                                        widthScale = slot.widthScale,
+                                        heightScale = slot.heightScale,
+                                        interactive = !layoutEditMode
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = {
+                                    navMode = !navMode
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    toastMessage = if (navMode) {
+                                        "Menu navigation ON (wheel centered)"
+                                    } else {
+                                        "Driving mode"
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (navMode) VeloColors.CyanMuted else VeloColors.Surface,
+                                border = BorderStroke(1.dp, if (navMode) VeloColors.Cyan else VeloColors.BorderStrong),
+                                modifier = Modifier.height(44.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Gamepad,
+                                        contentDescription = if (navMode) "Exit Menu Navigation" else "Menu Navigation",
+                                        tint = if (navMode) VeloColors.Cyan else VeloColors.TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (navMode) "DRIVE" else "NAV",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (navMode) VeloColors.Cyan else VeloColors.TextPrimary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            bottomSlots.drop(1).forEach { slot ->
+                                val (bg, border) = raceSlotColors(slot.accent)
+                                EditableRaceSlotWrapper(
+                                    slot = slot,
+                                    compact = true,
+                                    layoutEditMode = layoutEditMode,
+                                    selected = selectedLayoutSlotId == slot.slotId,
+                                    areaW = areaW,
+                                    areaH = areaH,
+                                    areaOrigin = areaOrigin,
+                                    slotRoot = slotRoots[slot.slotId],
+                                    onReportRoot = { slotRoots[slot.slotId] = it },
+                                    onSelect = { selectedLayoutSlotId = slot.slotId },
+                                    onCommit = ::commitSlotUpdate
+                                ) {
+                                    TactilePadButton(
+                                        label = slot.label,
+                                        sub = RaceButtonCatalog.shortLabelFor(slot.bit),
+                                        bit = slot.bit,
+                                        maskRef = buttonMask,
+                                        bgColor = bg,
+                                        borderColor = border,
+                                        compact = true,
+                                        widthScale = slot.widthScale,
+                                        heightScale = slot.heightScale,
+                                        interactive = !layoutEditMode
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (navMode) {
-                            RaceMenuNavPad(maskRef = buttonMask)
-                        } else {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    // Freely positioned buttons rendered on top of the center play area
+                    floatingSlots.forEach { slot ->
+                        val isCompact = RaceButtonDefaults.effectiveZone(slot) == "bottom"
+                        val (bg, border) = raceSlotColors(slot.accent)
+                        val btnWPx = with(density) { ((if (isCompact) 96f else 112f) * slot.widthScale).coerceAtLeast(60f).dp.toPx() }
+                        val btnHPx = with(density) { ((if (isCompact) 44f else 48f) * slot.heightScale).coerceAtLeast(34f).dp.toPx() }
+                        val maxX = (areaW - btnWPx).coerceAtLeast(0f)
+                        val maxY = (areaH - btnHPx).coerceAtLeast(0f)
+                        val xPx = ((slot.posX ?: 0f) * areaW).coerceIn(0f, maxX)
+                        val yPx = ((slot.posY ?: 0f) * areaH).coerceIn(0f, maxY)
+                        Box(
+                            modifier = Modifier.offset { IntOffset(xPx.roundToInt(), yPx.roundToInt()) }
+                        ) {
+                            EditableRaceSlotWrapper(
+                                slot = slot,
+                                compact = isCompact,
+                                layoutEditMode = layoutEditMode,
+                                selected = selectedLayoutSlotId == slot.slotId,
+                                areaW = areaW,
+                                areaH = areaH,
+                                areaOrigin = areaOrigin,
+                                slotRoot = Offset(areaOrigin.x + xPx, areaOrigin.y + yPx),
+                                onReportRoot = {},
+                                onSelect = { selectedLayoutSlotId = slot.slotId },
+                                onCommit = ::commitSlotUpdate
                             ) {
-                                val liveTel = telemetry
-                                if (telemetryHudEnabled && liveTel != null && liveTel.isRaceOn) {
-                                    TelemetryHudStrip(liveTel)
-                                }
-                                SteeringGauge(
-                                    sensor = sensor,
-                                    deadzone = profile.steering.deadzone
+                                TactilePadButton(
+                                    label = slot.label,
+                                    sub = RaceButtonCatalog.shortLabelFor(slot.bit),
+                                    bit = slot.bit,
+                                    maskRef = buttonMask,
+                                    bgColor = bg,
+                                    borderColor = border,
+                                    compact = isCompact,
+                                    widthScale = slot.widthScale,
+                                    heightScale = slot.heightScale,
+                                    interactive = !layoutEditMode
                                 )
                             }
                         }
                     }
 
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.End
-                    ) {
-                        rightSlots.forEach { slot ->
-                            val (bg, border) = raceSlotColors(slot.accent)
-                            TactilePadButton(
-                                label = slot.label,
-                                sub = RaceButtonCatalog.shortLabelFor(slot.bit),
-                                bit = slot.bit,
-                                maskRef = buttonMask,
-                                bgColor = bg,
-                                borderColor = border
-                            )
-                        }
-                    }
-                }
-
-                // Bottom utility bar (Custom bottom slots + Menu Nav D-Pad toggle)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    bottomSlots.firstOrNull()?.let { slot ->
-                        val (bg, border) = raceSlotColors(slot.accent)
-                        TactilePadButton(
-                            label = slot.label,
-                            sub = RaceButtonCatalog.shortLabelFor(slot.bit),
-                            bit = slot.bit,
-                            maskRef = buttonMask,
-                            bgColor = bg,
-                            borderColor = border,
-                            compact = true
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            navMode = !navMode
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            toastMessage = if (navMode) {
-                                "Menu navigation ON (wheel centered)"
-                            } else {
-                                "Driving mode"
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (navMode) VeloColors.CyanMuted else VeloColors.Surface,
-                        border = BorderStroke(1.dp, if (navMode) VeloColors.Cyan else VeloColors.BorderStrong),
-                        modifier = Modifier.height(44.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    if (layoutEditMode) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = VeloColors.Canvas.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, VeloColors.Cyan),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Gamepad,
-                                contentDescription = if (navMode) "Exit Menu Navigation" else "Menu Navigation",
-                                tint = if (navMode) VeloColors.Cyan else VeloColors.TextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (navMode) "DRIVE" else "NAV",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (navMode) VeloColors.Cyan else VeloColors.TextPrimary,
-                                fontSize = 12.sp
-                            )
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.OpenWith, contentDescription = null, tint = VeloColors.Cyan, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Drag buttons to move · corner handle to resize",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = VeloColors.TextPrimary
+                                )
+                                TextButton(
+                                    onClick = {
+                                        val docked = resolvedSlots.map { it.copy(posX = null, posY = null, widthScale = 1f, heightScale = 1f) }
+                                        applyLocalProfile(profile.copy(buttonSlots = docked))
+                                        toastMessage = "Buttons reset to dock"
+                                    }
+                                ) {
+                                    Text("Reset Pos", color = VeloColors.Amber)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        layoutEditMode = false
+                                        selectedLayoutSlotId = null
+                                    }
+                                ) {
+                                    Text("Done", color = VeloColors.Cyan, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
-                    }
-                    bottomSlots.getOrNull(1)?.let { slot ->
-                        val (bg, border) = raceSlotColors(slot.accent)
-                        TactilePadButton(
-                            label = slot.label,
-                            sub = RaceButtonCatalog.shortLabelFor(slot.bit),
-                            bit = slot.bit,
-                            maskRef = buttonMask,
-                            bgColor = bg,
-                            borderColor = border,
-                            compact = true
-                        )
                     }
                 }
             }
@@ -739,6 +945,12 @@ fun RaceWheelScreen(
             onSaveSlots = { nextSlots ->
                 applyLocalProfile(profile.copy(buttonSlots = nextSlots))
                 toastMessage = "Wheel buttons updated"
+            },
+            onEnterDragMode = { nextSlots ->
+                applyLocalProfile(profile.copy(buttonSlots = nextSlots))
+                showButtonEditor = false
+                layoutEditMode = true
+                toastMessage = "Drag buttons to move or resize"
             },
             onResetLayout = { targetLayout ->
                 applyLocalProfile(profile.copy(layout = targetLayout, buttonSlots = emptyList()))
@@ -1133,6 +1345,130 @@ private fun AnalogPedalStrip(
 }
 
 @Composable
+private fun EditableRaceSlotWrapper(
+    slot: RaceButtonSlot,
+    compact: Boolean,
+    layoutEditMode: Boolean,
+    selected: Boolean,
+    areaW: Float,
+    areaH: Float,
+    areaOrigin: Offset,
+    slotRoot: Offset?,
+    onReportRoot: (Offset) -> Unit,
+    onSelect: () -> Unit,
+    onCommit: (RaceButtonSlot) -> Unit,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val baseW = if (compact) 96f else 112f
+    val baseH = if (compact) 44f else 48f
+    val latestSlot by rememberUpdatedState(slot)
+    val latestRoot by rememberUpdatedState(slotRoot)
+    val latestOrigin by rememberUpdatedState(areaOrigin)
+    val latestAreaW by rememberUpdatedState(areaW)
+    val latestAreaH by rememberUpdatedState(areaH)
+    var dragDx by remember { mutableFloatStateOf(0f) }
+    var dragDy by remember { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier
+            .onGloballyPositioned { coords ->
+                onReportRoot(coords.positionInRoot())
+            }
+            .offset {
+                if (layoutEditMode && (dragDx != 0f || dragDy != 0f)) {
+                    IntOffset(dragDx.roundToInt(), dragDy.roundToInt())
+                } else {
+                    IntOffset.Zero
+                }
+            }
+            .then(
+                if (layoutEditMode) {
+                    Modifier.pointerInput(slot.slotId) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                dragDx = 0f
+                                dragDy = 0f
+                            },
+                            onDragCancel = {
+                                dragDx = 0f
+                                dragDy = 0f
+                            },
+                            onDragEnd = {
+                                val s = latestSlot
+                                val origin = latestOrigin
+                                val startRoot = latestRoot ?: Offset(
+                                    origin.x + (s.posX ?: 0f) * latestAreaW,
+                                    origin.y + (s.posY ?: 0f) * latestAreaH
+                                )
+                                val nx = ((startRoot.x - origin.x + dragDx) / latestAreaW).coerceIn(0f, 1f)
+                                val ny = ((startRoot.y - origin.y + dragDy) / latestAreaH).coerceIn(0f, 1f)
+                                dragDx = 0f
+                                dragDy = 0f
+                                onCommit(s.copy(posX = nx, posY = ny))
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragDx += amount.x
+                                dragDy += amount.y
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        content()
+        if (layoutEditMode) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (selected) VeloColors.Cyan.copy(alpha = 0.16f)
+                        else Color.Transparent
+                    )
+            )
+            // Bottom-right corner drag handle for resizing button width/height
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(topStart = 8.dp, bottomEnd = 12.dp))
+                    .background(VeloColors.Cyan)
+                    .pointerInput(slot.slotId, compact) {
+                        val baseWPx = with(density) { baseW.dp.toPx() }.coerceAtLeast(1f)
+                        val baseHPx = with(density) { baseH.dp.toPx() }.coerceAtLeast(1f)
+                        var accW = 0f
+                        var accH = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                accW = latestSlot.widthScale
+                                accH = latestSlot.heightScale
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                accW = (accW + amount.x / baseWPx).coerceIn(0.60f, 1.75f)
+                                accH = (accH + amount.y / baseHPx).coerceIn(0.65f, 1.85f)
+                                onCommit(latestSlot.copy(widthScale = accW, heightScale = accH))
+                            }
+                        )
+                    }
+            ) {
+                Canvas(modifier = Modifier.size(10.dp)) {
+                    drawLine(VeloColors.Canvas, Offset(size.width * 0.15f, size.height * 0.85f), Offset(size.width * 0.85f, size.height * 0.15f), 1.8.dp.toPx())
+                    drawLine(VeloColors.Canvas, Offset(size.width * 0.52f, size.height * 0.85f), Offset(size.width * 0.85f, size.height * 0.52f), 1.8.dp.toPx())
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TactilePadButton(
     label: String,
     sub: String,
@@ -1140,44 +1476,55 @@ private fun TactilePadButton(
     maskRef: AtomicInteger,
     bgColor: Color,
     borderColor: Color = VeloColors.BorderStrong,
-    compact: Boolean = false
+    compact: Boolean = false,
+    widthScale: Float = 1.0f,
+    heightScale: Float = 1.0f,
+    interactive: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
+    val widthDp = ((if (compact) 96f else 112f) * widthScale).coerceAtLeast(60f).dp
+    val heightDp = ((if (compact) 44f else 48f) * heightScale).coerceAtLeast(34f).dp
 
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (pressed) VeloColors.CyanMuted else bgColor,
-        border = BorderStroke(1.dp, if (pressed) VeloColors.Cyan else borderColor),
+        border = BorderStroke(1.dp, if (pressed || !interactive) VeloColors.Cyan else borderColor),
         modifier = Modifier
-            .width(if (compact) 96.dp else 112.dp)
-            .height(if (compact) 44.dp else 48.dp)
-            .pointerInput(bit) {
-                awaitEachGesture {
-                    var firedHaptic = false
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val anyPressed = event.changes.any { it.pressed }
-                            event.changes.forEach { it.consume() }
-                            pressed = anyPressed
-                            if (anyPressed) {
-                                if (!firedHaptic) {
-                                    firedHaptic = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            .width(widthDp)
+            .height(heightDp)
+            .then(
+                if (interactive) {
+                    Modifier.pointerInput(bit) {
+                        awaitEachGesture {
+                            var firedHaptic = false
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val anyPressed = event.changes.any { it.pressed }
+                                    event.changes.forEach { it.consume() }
+                                    pressed = anyPressed
+                                    if (anyPressed) {
+                                        if (!firedHaptic) {
+                                            firedHaptic = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        maskRef.updateAndGet { it or bit }
+                                    } else {
+                                        maskRef.updateAndGet { it and bit.inv() }
+                                        break
+                                    }
                                 }
-                                maskRef.updateAndGet { it or bit }
-                            } else {
+                            } finally {
+                                pressed = false
                                 maskRef.updateAndGet { it and bit.inv() }
-                                break
                             }
                         }
-                    } finally {
-                        pressed = false
-                        maskRef.updateAndGet { it and bit.inv() }
                     }
+                } else {
+                    Modifier
                 }
-            }
+            )
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1294,6 +1641,7 @@ private fun RaceButtonEditorDialog(
     layout: RaceLayout,
     slots: List<RaceButtonSlot>,
     onSaveSlots: (List<RaceButtonSlot>) -> Unit,
+    onEnterDragMode: (List<RaceButtonSlot>) -> Unit,
     onResetLayout: (RaceLayout) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1318,10 +1666,30 @@ private fun RaceButtonEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Select a slot to remap its Xbox button, label, color, or visibility.",
+                    text = "Select a slot to customize binding, zone, size, color, or drag it freely on screen.",
                     style = MaterialTheme.typography.bodySmall,
                     color = VeloColors.TextSecondary
                 )
+                Surface(
+                    onClick = { onEnterDragMode(editingSlots) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = VeloColors.CyanMuted,
+                    border = BorderStroke(1.dp, VeloColors.Cyan),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.OpenWith, contentDescription = null, tint = VeloColors.Cyan, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Move & Resize On Screen",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VeloColors.Cyan
+                        )
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     editingSlots.chunked(2).forEach { pair ->
                         Row(
@@ -1450,6 +1818,62 @@ private fun RaceButtonEditorDialog(
                                             )
                                         }
                                     }
+                                }
+                            }
+                            Text("Dock Zone", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                            val effZone = RaceButtonDefaults.effectiveZone(selectedSlot)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("left" to "Left", "bottom" to "Bottom", "right" to "Right").forEach { (zoneKey, zoneLabel) ->
+                                    val active = selectedSlot.posX == null && effZone == zoneKey
+                                    Surface(
+                                        onClick = {
+                                            updateSlot(selectedSlot.copy(zone = zoneKey, posX = null, posY = null))
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (active) VeloColors.CyanMuted else VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, if (active) VeloColors.Cyan else VeloColors.BorderStrong),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = zoneLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (active) VeloColors.Cyan else VeloColors.TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Width", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                                Text("${(selectedSlot.widthScale * 100f).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
+                            }
+                            Slider(
+                                value = selectedSlot.widthScale.coerceIn(0.60f, 1.75f),
+                                onValueChange = { updateSlot(selectedSlot.copy(widthScale = it)) },
+                                valueRange = 0.60f..1.75f,
+                                colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
+                            )
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Height", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                                Text("${(selectedSlot.heightScale * 100f).roundToInt()}%", style = MaterialTheme.typography.labelLarge, color = VeloColors.Cyan)
+                            }
+                            Slider(
+                                value = selectedSlot.heightScale.coerceIn(0.65f, 1.85f),
+                                onValueChange = { updateSlot(selectedSlot.copy(heightScale = it)) },
+                                valueRange = 0.65f..1.85f,
+                                colors = SliderDefaults.colors(thumbColor = VeloColors.Cyan, activeTrackColor = VeloColors.Cyan)
+                            )
+                            if (selectedSlot.posX != null && selectedSlot.posY != null) {
+                                TextButton(
+                                    onClick = { updateSlot(selectedSlot.copy(posX = null, posY = null)) }
+                                ) {
+                                    Text("Auto-Dock Position", color = VeloColors.Amber)
                                 }
                             }
                         }

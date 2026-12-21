@@ -24,7 +24,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import adb_bridge, autostart, file_engine
+from concurrent.futures import ThreadPoolExecutor
+
+from . import adb_bridge, autostart, file_engine, uac_helper
 from .audio_mixer import AudioMixer
 from .camera_engine import CameraEngine
 from .config import SessionState
@@ -33,6 +35,7 @@ from .gamepad_engine import VALID_RACE_DRIVERS, GamepadEngine
 from .input_engine import (
     InputEngine,
     get_clipboard_text,
+    get_shutdown_timer_status,
     is_process_elevated,
     schedule_shutdown_timer,
     set_clipboard_text,
@@ -50,6 +53,7 @@ from .pc_media_engine import (
     list_pc_outputs,
     pack_pc_audio_chunk,
 )
+from .system_audio import SystemAudioLoopbackStream
 from .protocol import (
     PKT_GAMEPAD,
     PKT_MOUSE_ABS,
@@ -132,6 +136,7 @@ class AudioAppRequest(BaseModel):
 
 class AutostartRequest(BaseModel):
     enabled: bool
+    run_as_admin: bool | None = None
 
 
 class FileOpenRequest(BaseModel):
@@ -195,9 +200,13 @@ class VeloDeckRuntime:
         self.active_control_ws: WebSocket | None = None
         self.active_camera_ws: WebSocket | None = None
         self.active_screen_ws: WebSocket | None = None
+        self.active_screen_audio_ws: WebSocket | None = None
+        self.screen_audio_active: bool = False
         self.active_pc_cam_ws: WebSocket | None = None
         self.active_pc_audio_ws: WebSocket | None = None
         self.active_phone_mic_ws: WebSocket | None = None
+        self.uac_client = uac_helper.UacHelperClient()
+        self._uac_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="VeloDeckUac")
         self.dashboard_clients: set[WebSocket] = set()
         self.on_show_window: Callable[[], None] | None = None
         self.on_request_exit: Callable[[], None] | None = None
@@ -258,12 +267,21 @@ class VeloDeckRuntime:
             if isinstance(fut, asyncio.Future) and not fut.done():
                 fut.set_result(err_payload)
 
+    def enqueue_uac_action(self, payload: dict[str, Any]) -> None:
+        """Dispatch a Winlogon Secure Desktop action in FIFO order without blocking asyncio/UDP."""
+        try:
+            self._uac_executor.submit(self.uac_client.send_action, dict(payload))
+        except RuntimeError:
+            pass
+
     def build_status(self) -> dict[str, Any]:
         now = time.monotonic()
         if self._apk_ready_cache is None or (now - self._apk_ready_ts) > 5.0:
             self._apk_ready_cache = adb_bridge.default_apk_path().is_file()
             self._apk_ready_ts = now
         apk_exists = self._apk_ready_cache
+        screen_stats = self.screen.get_stats()
+        screen_stats["audio_active"] = self.screen_audio_active
         return {
             "version": APP_VERSION,
             "github_repo": GITHUB_REPO,
@@ -293,15 +311,20 @@ class VeloDeckRuntime:
             "input": self.input.get_stats(),
             "camera": self.camera.get_stats(),
             "pc_media": self.pc_media.get_stats(),
-            "screen": self.screen.get_stats(),
+            "screen": screen_stats,
             "monitors": self.screen.get_monitors(),
             "telemetry": self.telemetry.get_status(),
             "autostart": autostart.get_autostart_status(),
+            "uac_helper": uac_helper.get_uac_service_status(),
+            "shutdown": get_shutdown_timer_status(),
             "update": dict(self.update_progress),
         }
 
     def shutdown(self) -> None:
         self.screen.set_active(False)
+        self.screen_audio_active = False
+        self.uac_client.close()
+        self._uac_executor.shutdown(wait=False, cancel_futures=True)
         self.telemetry.close()
         self.camera.stop()
         self.pc_media.stop_all()
@@ -346,24 +369,52 @@ def _dispatch_binary_control(rt: VeloDeckRuntime, payload: bytes, allow_udp_ping
         rt.gamepad.update_gamepad(decode_gamepad_packet(payload))
     elif tag == PKT_MOUSE_MOVE:
         dx, dy = decode_mouse_move_packet(payload)
-        rt.input.move_mouse(
-            dx,
-            dy,
-            rt.state.mouse_sensitivity,
-            rt.state.mouse_acceleration,
-            rt.state.mouse_precision,
-        )
+        if rt.screen.is_secure_desktop() and is_process_elevated():
+            rt.enqueue_uac_action({"cmd": "mouse_move", "dx": dx * rt.state.mouse_sensitivity, "dy": dy * rt.state.mouse_sensitivity})
+        else:
+            rt.input.move_mouse(
+                dx,
+                dy,
+                rt.state.mouse_sensitivity,
+                rt.state.mouse_acceleration,
+                rt.state.mouse_precision,
+            )
     elif tag == PKT_MOUSE_STATE:
-        rt.input.apply_mouse_state(
-            decode_mouse_state_packet(payload),
-            rt.state.mouse_sensitivity,
-            rt.state.scroll_sensitivity,
-            rt.state.natural_scroll,
-        )
+        pkt_ms = decode_mouse_state_packet(payload)
+        if rt.screen.is_secure_desktop() and is_process_elevated():
+            if pkt_ms.left_taps:
+                rt.enqueue_uac_action({"cmd": "mouse_click", "button": "left", "action": "click"})
+            if pkt_ms.right_taps:
+                rt.enqueue_uac_action({"cmd": "mouse_click", "button": "right", "action": "click"})
+            if pkt_ms.middle_taps:
+                rt.enqueue_uac_action({"cmd": "mouse_click", "button": "middle", "action": "click"})
+            # Keep normal engine baselines synced so exiting Secure Desktop never jumps the cursor.
+            rt.input.apply_mouse_state(
+                pkt_ms,
+                rt.state.mouse_sensitivity,
+                rt.state.scroll_sensitivity,
+                rt.state.natural_scroll,
+            )
+        else:
+            rt.input.apply_mouse_state(
+                pkt_ms,
+                rt.state.mouse_sensitivity,
+                rt.state.scroll_sensitivity,
+                rt.state.natural_scroll,
+            )
     elif tag == PKT_MOUSE_ABS:
         pkt = decode_mouse_abs_packet(payload)
-        mon_rect = rt.screen.get_monitor_rect(pkt.monitor)
-        rt.input.apply_mouse_abs_packet(pkt, mon_rect)
+        if rt.screen.is_secure_desktop() and is_process_elevated():
+            rt.enqueue_uac_action({
+                "cmd": "mouse_abs",
+                "nx": pkt.nx,
+                "ny": pkt.ny,
+                "action": pkt.action,
+                "monitor": pkt.monitor,
+            })
+        else:
+            mon_rect = rt.screen.get_monitor_rect(pkt.monitor)
+            rt.input.apply_mouse_abs_packet(pkt, mon_rect)
     elif allow_udp_ping and tag == PKT_UDP_PING:
         decode_udp_ping_packet(payload)
     else:
@@ -625,8 +676,31 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
     @app.post("/api/autostart")
     async def api_autostart_set(request: Request, body: AutostartRequest) -> JSONResponse:
         _require_local(request)
-        res = autostart.set_autostart(body.enabled, minimized=True)
+        res = await asyncio.to_thread(
+            autostart.set_autostart,
+            body.enabled,
+            True,
+            None,
+            body.run_as_admin,
+        )
         return JSONResponse(res, status_code=200 if res.get("ok") or not res.get("supported") else 500)
+
+    @app.get("/api/uac-helper")
+    async def api_uac_helper_get(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse(uac_helper.get_uac_service_status())
+
+    @app.post("/api/uac-helper/install")
+    async def api_uac_helper_install(request: Request) -> JSONResponse:
+        _require_local(request)
+        res = await asyncio.to_thread(uac_helper.install_uac_service)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+    @app.post("/api/uac-helper/uninstall")
+    async def api_uac_helper_uninstall(request: Request) -> JSONResponse:
+        _require_local(request)
+        res = await asyncio.to_thread(uac_helper.uninstall_uac_service)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
     @app.get("/api/update/check")
     async def api_update_check(request: Request) -> JSONResponse:
@@ -1170,6 +1244,8 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 "monitors": rt.screen.get_monitors(),
                 "custom_race_presets": rt.custom_presets.list_presets(),
                 "virtual_pad_suspended": rt.gamepad.is_suspended(),
+                "shutdown": get_shutdown_timer_status(),
+                "uac_helper_ready": bool(uac_helper.get_uac_service_status().get("ready")),
             }
             if issued_device_key:
                 auth_ok_payload["device_key"] = issued_device_key
@@ -1180,21 +1256,25 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
 
             async def _telemetry_forwarder() -> None:
                 last_uipi: bool | None = None
-                last_secure: bool | None = None
+                last_secure_sig: tuple[bool, bool] | None = None
                 last_uipi_check = 0.0
                 while rt.active_control_ws is websocket:
                     mode = rt.state.active_mode
                     if mode in ("screen", "touchpad"):
                         now = time.monotonic()
-                        sec = rt.screen.is_secure_desktop()
-                        if sec != last_secure:
-                            last_secure = sec
+                        scr_stats = rt.screen.get_stats()
+                        sec = bool(scr_stats.get("secure_desktop"))
+                        uac_live = bool(sec and scr_stats.get("capture_backend") == "uac_live")
+                        sec_sig = (sec, uac_live)
+                        if sec_sig != last_secure_sig:
+                            last_secure_sig = sec_sig
                             await websocket.send_text(
                                 json.dumps(
                                     {
                                         "type": "input_notice",
                                         "code": "secure_desktop",
                                         "active": sec,
+                                        "uac_live": uac_live,
                                     }
                                 )
                             )
@@ -1218,10 +1298,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             await websocket.send_text(
                                 json.dumps({"type": "input_notice", "code": "uipi_blocked", "blocked": False})
                             )
-                        if last_secure:
-                            last_secure = False
+                        if last_secure_sig and last_secure_sig[0]:
+                            last_secure_sig = (False, False)
                             await websocket.send_text(
-                                json.dumps({"type": "input_notice", "code": "secure_desktop", "active": False})
+                                json.dumps({"type": "input_notice", "code": "secure_desktop", "active": False, "uac_live": False})
                             )
 
                     if mode in ("race", "custom_pad"):
@@ -1308,6 +1388,8 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             rt.input.release_held_keys()
                         if mode != "camera" and rt.camera.get_stats()["active"]:
                             await asyncio.to_thread(rt.camera.stop)
+                        if mode != "screen":
+                            await _close_ws_safe(rt.active_screen_audio_ws, code=1000, reason="Mode changed")
                         if mode != "pc_media":
                             await _close_ws_safe(rt.active_pc_cam_ws, code=1000, reason="Mode changed")
                             await _close_ws_safe(rt.active_pc_audio_ws, code=1000, reason="Mode changed")
@@ -1318,36 +1400,48 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 elif mtype == "gamepad":
                     rt.gamepad.update_gamepad(parse_gamepad_json(data))
                 elif mtype == "mouse_move":
-                    rt.input.move_mouse(
-                        float(data.get("dx", 0.0)),
-                        float(data.get("dy", 0.0)),
-                        rt.state.mouse_sensitivity,
-                        rt.state.mouse_acceleration,
-                        rt.state.mouse_precision,
-                    )
+                    dx_m = float(data.get("dx", 0.0))
+                    dy_m = float(data.get("dy", 0.0))
+                    if rt.screen.is_secure_desktop() and is_process_elevated():
+                        rt.enqueue_uac_action({"cmd": "mouse_move", "dx": dx_m * rt.state.mouse_sensitivity, "dy": dy_m * rt.state.mouse_sensitivity})
+                    else:
+                        rt.input.move_mouse(
+                            dx_m,
+                            dy_m,
+                            rt.state.mouse_sensitivity,
+                            rt.state.mouse_acceleration,
+                            rt.state.mouse_precision,
+                        )
                 elif mtype == "mouse_abs":
                     mon_idx = int(data.get("monitor", 1))
                     action = str(data.get("action", "move"))
-                    mon_rect = rt.screen.get_monitor_rect(mon_idx)
-                    if action in ("click", "right_click"):
-                        await asyncio.to_thread(
-                            rt.input.move_mouse_abs,
-                            float(data.get("nx", 0.5)),
-                            float(data.get("ny", 0.5)),
-                            action,
-                            mon_rect,
-                        )
+                    nx_m = float(data.get("nx", 0.5))
+                    ny_m = float(data.get("ny", 0.5))
+                    if rt.screen.is_secure_desktop() and is_process_elevated():
+                        rt.enqueue_uac_action({"cmd": "mouse_abs", "nx": nx_m, "ny": ny_m, "action": action, "monitor": mon_idx})
                     else:
-                        rt.input.move_mouse_abs(
-                            float(data.get("nx", 0.5)),
-                            float(data.get("ny", 0.5)),
-                            action,
-                            mon_rect,
-                        )
+                        mon_rect = rt.screen.get_monitor_rect(mon_idx)
+                        if action in ("click", "right_click"):
+                            await asyncio.to_thread(
+                                rt.input.move_mouse_abs,
+                                nx_m,
+                                ny_m,
+                                action,
+                                mon_rect,
+                            )
+                        else:
+                            rt.input.move_mouse_abs(
+                                nx_m,
+                                ny_m,
+                                action,
+                                mon_rect,
+                            )
                 elif mtype == "mouse_click":
                     btn = str(data.get("button", "left"))
                     action = str(data.get("action", "click"))
-                    if action == "click":
+                    if rt.screen.is_secure_desktop() and is_process_elevated():
+                        rt.enqueue_uac_action({"cmd": "mouse_click", "button": btn, "action": action})
+                    elif action == "click":
                         await asyncio.to_thread(rt.input.mouse_click, btn, action)
                     else:
                         rt.input.mouse_click(btn, action)
@@ -1383,9 +1477,18 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                     else:
                         rt.custom_presets.replace_all(data.get("presets"))
                 elif mtype == "key_text":
-                    rt.input.type_text(str(data.get("text", "")))
+                    txt = str(data.get("text", ""))
+                    if rt.screen.is_secure_desktop() and is_process_elevated():
+                        rt.enqueue_uac_action({"cmd": "key_text", "text": txt[:128]})
+                    else:
+                        rt.input.type_text(txt)
                 elif mtype == "key_action":
-                    rt.input.key_action(str(data.get("key", "")), str(data.get("action", "tap")))
+                    k_name = str(data.get("key", ""))
+                    k_act = str(data.get("action", "tap"))
+                    if rt.screen.is_secure_desktop() and is_process_elevated():
+                        rt.enqueue_uac_action({"cmd": "key_action", "key": k_name, "action": k_act})
+                    else:
+                        rt.input.key_action(k_name, k_act)
                 elif mtype == "key_combo":
                     rt.input.trigger_combo(str(data.get("combo", "")))
                 elif mtype == "key_hold":
@@ -1469,7 +1572,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                     await websocket.send_text(json.dumps({"type": "audio_mixer", "data": audio_state}))
                 elif mtype == "shutdown_timer":
                     ok, msg = await asyncio.to_thread(schedule_shutdown_timer, int(data.get("minutes", 0)))
+                    await websocket.send_text(json.dumps({"type": "shutdown_status", **get_shutdown_timer_status()}))
                     await websocket.send_text(json.dumps({"type": "action_feedback", "ok": ok, "message": msg}))
+                elif mtype == "shutdown_status_req":
+                    await websocket.send_text(json.dumps({"type": "shutdown_status", **get_shutdown_timer_status()}))
                 elif mtype == "camera_config":
                     active = bool(data.get("active", False))
                     if active:
@@ -1515,6 +1621,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                 rt.input.release_all_modifiers()
                 rt.input.release_held_keys()
                 await asyncio.to_thread(rt.camera.stop)
+                await _close_ws_safe(rt.active_screen_audio_ws, code=1000, reason="Control disconnected")
                 await _close_ws_safe(rt.active_pc_cam_ws, code=1000, reason="Control disconnected")
                 await _close_ws_safe(rt.active_pc_audio_ws, code=1000, reason="Control disconnected")
                 await _close_ws_safe(rt.active_phone_mic_ws, code=1000, reason="Control disconnected")
@@ -1756,7 +1863,14 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             except Exception:
                 pass
 
-        cfg = {"width": 1280, "height": 720, "quality": 72, "fps": 30, "monitor": 1}
+        cfg: dict[str, int | bool] = {
+            "width": 1280,
+            "height": 720,
+            "quality": 72,
+            "fps": 30,
+            "monitor": 1,
+            "draw_cursor": True,
+        }
         stop_event = asyncio.Event()
         force_keyframe_event = threading.Event()
         client_supports_ack = False
@@ -1794,6 +1908,9 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             if k in data:
                                 cfg[k] = int(data[k])
                                 changed = True
+                        if "draw_cursor" in data:
+                            cfg["draw_cursor"] = bool(data["draw_cursor"])
+                            changed = True
                         if changed:
                             force_keyframe_event.set()
                             ack_credits = 2
@@ -1822,20 +1939,21 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             win_frames = 0
             try:
                 rt.screen.set_active(True)
-                with rt.screen.open_session(use_dxcam=True) as sess:
+                uac_cb = rt.uac_client.capture_secure_frame if is_process_elevated() else None
+                with rt.screen.open_session(use_dxcam=True, uac_capture_fn=uac_cb) as sess:
                     while not stop_event.is_set():
                         t0 = time.monotonic()
                         if force_keyframe_event.is_set():
                             force_keyframe_event.clear()
                             sess.force_keyframe()
                         jpeg = sess.capture_framed_jpeg(
-                            cfg["width"],
-                            cfg["height"],
-                            cfg["quality"],
-                            cfg["monitor"],
+                            int(cfg["width"]),
+                            int(cfg["height"]),
+                            int(cfg["quality"]),
+                            int(cfg["monitor"]),
                             rt.input.get_cursor_normalized,
                             skip_unchanged=True,
-                            draw_cursor=True,
+                            draw_cursor=bool(cfg["draw_cursor"]),
                         )
                         if jpeg:
                             loop.call_soon_threadsafe(_offer_frame, jpeg)
@@ -1845,7 +1963,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                             rt.screen.record_fps(win_frames / (now - win_start))
                             win_frames = 0
                             win_start = now
-                        interval = 1.0 / max(5, min(60, cfg["fps"]))
+                        interval = 1.0 / max(5, min(60, int(cfg["fps"])))
                         sleep_for = max(0.004, interval - (time.monotonic() - t0))
                         time.sleep(sleep_for)
             except Exception:
@@ -1917,6 +2035,73 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             if rt.active_screen_ws is websocket:
                 rt.active_screen_ws = None
                 rt.screen.set_active(False)
+
+    @app.websocket("/ws/screen-audio")
+    async def ws_screen_audio(websocket: WebSocket, token: str = Query(default="")) -> None:
+        if not rt.state.verify_token(token):
+            await websocket.close(code=4401, reason="Invalid session token")
+            return
+        await websocket.accept()
+        prev = rt.active_screen_audio_ws
+        rt.active_screen_audio_ws = websocket
+        if prev is not None and prev is not websocket:
+            await _close_ws_safe(prev, code=4409, reason="Replaced by new screen audio stream")
+
+        loop = asyncio.get_running_loop()
+        stop_event = asyncio.Event()
+        audio_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=16)
+        sample_rate = 24000
+
+        def _enqueue_chunk(pcm: bytes, level: float) -> None:
+            pkt = pack_pc_audio_chunk(pcm, sample_rate_hz=sample_rate, peak_0_1=level)
+            if audio_queue.full():
+                try:
+                    audio_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            try:
+                audio_queue.put_nowait(pkt)
+            except asyncio.QueueFull:
+                pass
+
+        stream = SystemAudioLoopbackStream(
+            target_rate=sample_rate,
+            chunk_ms=20,
+            on_chunk=lambda p, lvl: loop.call_soon_threadsafe(_enqueue_chunk, p, lvl),
+        )
+        stream.start()
+        rt.screen_audio_active = True
+
+        async def _recv_until_close() -> None:
+            try:
+                while not stop_event.is_set():
+                    msg = await websocket.receive()
+                    if msg.get("type") == "websocket.disconnect":
+                        break
+            except Exception:
+                pass
+            finally:
+                stop_event.set()
+
+        recv_task = asyncio.create_task(_recv_until_close())
+        try:
+            while not stop_event.is_set():
+                try:
+                    pkt = await asyncio.wait_for(audio_queue.get(), timeout=0.4)
+                except asyncio.TimeoutError:
+                    if stream.error and not stream.active:
+                        break
+                    continue
+                await asyncio.wait_for(websocket.send_bytes(pkt), timeout=2.0)
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            stop_event.set()
+            recv_task.cancel()
+            await asyncio.to_thread(stream.stop)
+            if rt.active_screen_audio_ws is websocket:
+                rt.active_screen_audio_ws = None
+                rt.screen_audio_active = False
 
     @app.websocket("/ws/dashboard")
     async def ws_dashboard(websocket: WebSocket) -> None:

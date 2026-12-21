@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,7 +64,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import com.velodeck.app.core.ConnectionClient
 import com.velodeck.app.ui.components.VeloActionToast
 import com.velodeck.app.ui.components.VeloBackdrop
@@ -88,6 +94,22 @@ fun MacroDeckScreen(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var toastState by remember { mutableStateOf<Pair<String, Color>?>(null) }
+    val shutdownTimer by client.shutdownTimer.collectAsStateWithLifecycle()
+    var remainingSec by remember { mutableIntStateOf(0) }
+    var customHoursText by remember { mutableStateOf("") }
+    var customMinutesText by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        client.requestShutdownStatus()
+    }
+
+    LaunchedEffect(shutdownTimer) {
+        remainingSec = shutdownTimer.currentRemainingSeconds()
+        while (shutdownTimer.active && remainingSec > 0) {
+            delay(1000L)
+            remainingSec = shutdownTimer.currentRemainingSeconds()
+        }
+    }
 
     LaunchedEffect(toastState) {
         if (toastState != null) {
@@ -226,43 +248,203 @@ fun MacroDeckScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = VeloColors.Amber, modifier = Modifier.size(16.dp))
-                            Text("PC Shutdown Timer", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
-                        }
-                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            listOf(15 to "15 min", 30 to "30 min", 60 to "60 min", 0 to "Cancel").forEach { (mins, label) ->
-                                Surface(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        client.sendShutdownTimer(mins)
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = VeloColors.Elevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (mins == 0) VeloColors.Crimson.copy(alpha = 0.45f) else VeloColors.BorderStrong
-                                    ),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, tint = VeloColors.Amber, modifier = Modifier.size(16.dp))
+                                Text("PC Shutdown Timer", style = MaterialTheme.typography.labelLarge, color = VeloColors.TextSecondary)
+                            }
+                            if (remainingSec > 0) {
+                                Text(
+                                    text = formatShutdownCountdown(remainingSec),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = VeloColors.Amber
+                                )
+                            }
+                        }
+
+                        if (remainingSec > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = VeloColors.AmberMuted,
+                                border = BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.65f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = if (mins == 0) VeloColors.Crimson else VeloColors.TextPrimary
+                                            text = "Shutdown scheduled",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = VeloColors.Amber
+                                        )
+                                        Text(
+                                            text = "${formatShutdownCountdown(remainingSec)} remaining",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = VeloColors.TextPrimary
                                         )
                                     }
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            client.sendShutdownTimer(0)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, VeloColors.Crimson.copy(alpha = 0.6f)),
+                                        modifier = Modifier.height(44.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        ) {
+                                            Text(
+                                                text = "Cancel",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = VeloColors.Crimson
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val presets = listOf(
+                            listOf(5 to "5m", 15 to "15m", 30 to "30m"),
+                            listOf(60 to "1h", 120 to "2h", 240 to "4h")
+                        )
+                        presets.forEach { rowPresets ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowPresets.forEach { (mins, label) ->
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            client.sendShutdownTimer(mins)
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = VeloColors.Elevated,
+                                        border = BorderStroke(1.dp, VeloColors.BorderStrong),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = VeloColors.TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = customHoursText,
+                                onValueChange = { next ->
+                                    customHoursText = next.filter { it.isDigit() }.take(3)
+                                },
+                                label = { Text("Hours") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = VeloColors.Amber,
+                                    unfocusedBorderColor = VeloColors.BorderStrong,
+                                    focusedLabelColor = VeloColors.Amber
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = customMinutesText,
+                                onValueChange = { next ->
+                                    customMinutesText = next.filter { it.isDigit() }.take(4)
+                                },
+                                label = { Text("Minutes") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = VeloColors.Amber,
+                                    unfocusedBorderColor = VeloColors.BorderStrong,
+                                    focusedLabelColor = VeloColors.Amber
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                onClick = {
+                                    val hrs = customHoursText.toIntOrNull() ?: 0
+                                    val mins = customMinutesText.toIntOrNull() ?: 0
+                                    val total = hrs * 60 + mins
+                                    if (total in 1..10080) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        client.sendShutdownTimer(total)
+                                        customHoursText = ""
+                                        customMinutesText = ""
+                                    } else {
+                                        toastState = "Enter 1 to 10080 minutes (max 7 days)" to VeloColors.Amber
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = VeloColors.AmberMuted,
+                                border = BorderStroke(1.dp, VeloColors.Amber),
+                                modifier = Modifier.height(54.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = "Set",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = VeloColors.Amber
+                                    )
+                                }
+                            }
+                        }
+
+                        if (remainingSec <= 0) {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    client.sendShutdownTimer(0)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = VeloColors.Elevated,
+                                border = BorderStroke(1.dp, VeloColors.Crimson.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Cancel Scheduled Shutdown",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = VeloColors.Crimson
+                                    )
                                 }
                             }
                         }
@@ -281,6 +463,14 @@ fun MacroDeckScreen(
             )
         }
     }
+}
+
+private fun formatShutdownCountdown(totalSeconds: Int): String {
+    val s = totalSeconds.coerceAtLeast(0)
+    val hrs = s / 3600
+    val mins = (s % 3600) / 60
+    val secs = s % 60
+    return String.format(java.util.Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
 }
 
 @Composable

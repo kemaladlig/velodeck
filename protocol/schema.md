@@ -41,8 +41,11 @@ Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and
 - `GET /api/audio/sessions` — Returns Windows master volume/mute and per-application Core Audio session levels.
 - `POST /api/audio/master` — Sets Windows master volume (`0.0..1.0`) and/or mute flag.
 - `POST /api/audio/app` — Sets volume (`0.0..1.0`) and/or mute flag for an application session (`id`).
-- `GET /api/autostart` — Returns per-user Windows `HKCU\...\Run` auto-start status (`supported`, `enabled`, `command`).
-- `POST /api/autostart` — Enables or disables per-user Windows auto-start (`enabled`) launching VeloDeck minimized to tray.
+- `GET /api/autostart` — Returns Windows auto-start status (`supported`, `enabled`, `command`, `method`: `"none"|"registry"|"task"`, `run_as_admin`, `runas_compat`, `warning`).
+- `POST /api/autostart` — Enables or disables Windows auto-start (`enabled`, optional `run_as_admin`) launching VeloDeck minimized to tray; uses Task Scheduler (`RunLevel=HighestAvailable`) when elevated startup is requested or RunAsAdmin compatibility flag is detected, otherwise per-user `HKCU\...\Run`.
+- `GET /api/uac-helper` — Returns status of the optional `SYSTEM` UAC Secure Desktop helper service (`VeloDeckUacHelper`).
+- `POST /api/uac-helper/install` — Requests explicit UAC elevation on the PC to install/start the optional `SYSTEM` UAC helper service (restricted pipe SDDL `SY` + `BA`).
+- `POST /api/uac-helper/uninstall` — Requests explicit UAC elevation on the PC to stop and remove the optional `SYSTEM` UAC helper service.
 - `GET /api/update/check` — Checks GitHub Releases (`kemaladlig/velodeck`) on demand for newer PC/Android versions (returns `pc_update_url`, `pc_installer_url`, `checksums_url`, `apk_url`, `install_mode`).
 - `GET /api/update/progress` — Returns live installer download/verification/launch progress (`state`, `percent`, `downloaded_bytes`, `total_bytes`, `message`).
 - `POST /api/update/apply-pc` — Accepts `{download_url, checksums_url?}`; in frozen `.exe` mode downloads `VeloDeck-Setup-*.exe`, verifies SHA-256 against `SHA256SUMS.txt` when present, launches silent Inno Setup upgrade (`/SILENT /NORESTART /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS`), and exits; in dev mode extracts a verified PC update ZIP.
@@ -81,7 +84,9 @@ Client MUST send within 5s of opening:
   "pc_name": "DESKTOP-PC",
   "mouse_state": true,
   "device_id": "dev_...",
-  "device_key": "<issued_on_pin_pairing>"
+  "device_key": "<issued_on_pin_pairing>",
+  "shutdown": {"active": false, "remaining_seconds": 0, "target_epoch": null},
+  "uac_helper_ready": false
 }
 ```
 - Disconnecting rotates the ephemeral session `token` and `udp_key`; UDP control packets are also bound to the authenticated client IP.
@@ -170,7 +175,7 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - On control disconnect, the PC releases mouse buttons held by that remote session, as well as held keyboard keys and gamepad state.
 - Mouse Scroll: `{"type":"mouse_scroll","dx":0.0,"dy":-1.5}`
 - Input Settings: `{"type":"input_settings","mouse_sensitivity":1.1,"scroll_sensitivity":1.0,"acceleration":true,"natural_scroll":false,"precision":false,"cursor_monitor":1}`
-- Input UIPI / Desktop Notices (Server -> Client): `{"type":"input_notice","code":"uipi_blocked","blocked":true|false}` (elevated foreground window) and `{"type":"input_notice","code":"secure_desktop","active":true|false}` (Windows UAC / Secure Desktop active).
+- Input UIPI / Desktop Notices (Server -> Client): `{"type":"input_notice","code":"uipi_blocked","blocked":true|false}` (elevated foreground window) and `{"type":"input_notice","code":"secure_desktop","active":true|false,"uac_live":true|false}` (Windows UAC / Secure Desktop active; `uac_live: true` indicates live capture/input via the optional elevated `VeloDeckUacHelper` service).
 - Race Settings (bidirectional Client <-> Server): `{"type":"race_settings","preset":"forza_race","sensitivity":1.0,"max_angle":55.0,"deadzone":0.03,"linearity":1.35,"smoothing":0.25,"invert":false,"pedal_mode":"analog_up"|"analog_down"|"stepped_3"|"digital","pedal_steps":[25,50,100],"layout":"forza","custom_curve_enabled":false,"custom_curve":[0.25,0.5,0.75,1.0]}`
 - Custom Race Presets Sync (bidirectional Client <-> Server): `{"type":"custom_race_presets","mode":"replace"|"merge","presets":[{"id":"user_a1b2c3d4","name":"Forza GT3",...}]}`
 - Keyboard Unicode Text: `{"type":"key_text","text":"merhaba"}`
@@ -184,7 +189,7 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 - Real Cursor (On-Demand): Client -> Server `{"type":"cursor_req","monitor":1}`; Server -> Client `{"type":"cursor_pos","nx":0.42,"ny":0.61,"monitor":1}` (normalized to the selected monitor rect, used by the touchpad cursor map)
 - Virtual Pad Link: Client -> Server `{"type":"virtual_disconnect"}` / `{"type":"virtual_connect"}`; Server -> Client `{"type":"virtual_state","gamepad":{...},"message":"..."}` where `gamepad.suspended` reports the disconnected state
 - Volume Mixer (On-Demand): Client -> Server `{"type":"audio_mixer_req"}` / `{"type":"audio_set_master","volume":0.8,"muted":false}` / `{"type":"audio_set_app","id":"app:chrome.exe","volume":0.5,"muted":false}`; Server -> Client `{"type":"audio_mixer","data":{"available":true,"master":{"volume":0.8,"muted":false},"sessions":[...]}}`
-- Safe Shutdown Timer: Client -> Server `{"type":"shutdown_timer","minutes":0|15|30|60}`; Server -> Client `{"type":"action_feedback","ok":true,"message":"..."}`
+- Safe Shutdown Timer: Client -> Server `{"type":"shutdown_timer","minutes":0..10080}` (`0` cancels, max 7 days) or `{"type":"shutdown_status_req"}`; Server -> Client `{"type":"action_feedback","ok":true,"message":"..."}` and `{"type":"shutdown_status","active":true|false,"remaining_seconds":0,"target_epoch":null}`.
 - Phone File List RPC (Server -> Client): `{"type":"phone_fs_list","req_id":"...","path":""}`
 - Phone File Pull RPC (Server -> Client): `{"type":"phone_fs_pull","transfer_id":"...","path":"/storage/emulated/0/Download/photo.jpg"}`
 - Phone File Push RPC (Server -> Client): `{"type":"phone_fs_push","transfer_id":"...","dir":"/storage/emulated/0/Download","name":"doc.pdf","size":1024}`
@@ -199,9 +204,10 @@ Format: `struct.pack("<BhHHH", 0x01, steer_i16, throttle_u16, brake_u16, buttons
 ## 5. Remote Desktop Screen Stream WebSocket (`/ws/screen?token=<session_token>`)
 
 - Requires valid `token` query parameter matching `/ws/control` session token (otherwise closes with `4401`).
-- Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1}`, as well as 1-byte binary `0x06` (`ACK`) or `{"type":"ack"}` messages for credit-based flow control (up to 2 frames in flight to eliminate TCP bufferbloat).
-- Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor with the native Windows cursor composited directly into the frame (still backwards-compatible with plain `0xFF 0xD8` JPEG). Unchanged desktop frames (including unchanged cursor position/shape) are skipped between 0.75s keyframes; when Windows Secure Desktop (UAC) is active, the server emits a keepalive status frame instead of stalling.
+- Client may send JSON config messages: `{"width":1280,"height":720,"quality":72,"fps":30,"monitor":1,"draw_cursor":true}` (`draw_cursor` optional, defaults to `true`; clients drawing a local 120 Hz pointer overlay may send `false` to prevent double cursors), as well as 1-byte binary `0x06` (`ACK`) or `{"type":"ack"}` messages for credit-based flow control (up to 2 frames in flight to eliminate TCP bufferbloat).
+- Server streams binary frames prefixed with a 6-byte cursor header `b"VS" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535)` followed by raw JPEG bytes of the selected Windows monitor with the native Windows cursor composited directly into the frame (still backwards-compatible with plain `0xFF 0xD8` JPEG). Unchanged desktop frames (including unchanged cursor position/shape) are skipped between 0.75s keyframes; when Windows Secure Desktop (UAC) is active, the server attempts live capture via the optional `VeloDeckUacHelper` service and otherwise emits a keepalive status frame instead of stalling.
 - Between frames the server also sends a 7-byte cursor packet `b"VC" + uint16(cursor_x_0_65535) + uint16(cursor_y_0_65535) + uint8(flags)` at up to ~120 Hz, only when the value changes. `flags` bit 0 = cursor visible (shown by Windows and inside the selected monitor). When the client has verified the UDP fast path on Wi-Fi, the server sends authenticated 11-byte cursor packets (`4-byte udp_key` + 7-byte `VC`) directly over UDP in `screen` and `touchpad` modes so cursor updates never queue behind `/ws/screen` JPEG frames; otherwise `/ws/screen` delivers `VC` over WebSocket. Clients route `VC` packets outside the latest-frame-wins frame queue and render the overlay from them; the `VS` header is a fallback for clients/servers without `VC`.
+- `/ws/screen-audio?token=<session_token>` — Streams default Windows playback audio (WASAPI loopback) while Remote Desktop is active, using the same `b"PA" + uint16(sample_rate_hz / 100) + uint16(level_0_65535)` + 24 kHz 16-bit mono PCM framing as `/ws/pc-audio`. Requires valid `/ws/control` session `token` (`4401` otherwise) and closes automatically when switching away from `screen` mode or disconnecting.
 
 ## 6. PC Camera & Microphone Remote Access (`/ws/pc-camera`, `/ws/pc-audio`, `/ws/phone-mic`)
 

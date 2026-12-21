@@ -243,4 +243,56 @@ class SteeringFilterTest {
         assertEquals(30f, SteeringMath.extractPitchAngleDeg(mat), 1e-3f)
         assertEquals(30f, SteeringMath.extractAccelPitchAngleDeg(cos(rad).toFloat(), 0f, sin(rad).toFloat()), 1e-3f)
     }
+
+    @Test
+    fun raceButtonSizeZoneAndFreePosSanitizeAndDecodeLegacyJson() {
+        val custom = listOf(
+            RaceButtonSlot(
+                slotId = "left_0",
+                label = "SHIFT-",
+                bit = XInputButtons.X,
+                accent = "cyan",
+                visible = true,
+                zone = "right",
+                widthScale = 3.0f,
+                heightScale = 0.2f,
+                posX = 1.4f,
+                posY = -0.2f
+            ),
+            RaceButtonSlot(
+                slotId = "right_0",
+                label = "SHIFT+",
+                bit = XInputButtons.B,
+                accent = "amber",
+                visible = true,
+                zone = "invalid",
+                widthScale = Float.NaN,
+                heightScale = 1.25f,
+                posX = 0.5f,
+                posY = null
+            )
+        )
+        val resolved = RaceButtonDefaults.resolve(custom, RaceLayout.FORZA)
+        val l0 = resolved.first { it.slotId == "left_0" }
+        assertEquals("right", RaceButtonDefaults.effectiveZone(l0))
+        assertEquals(1.75f, l0.widthScale, 1e-5f)
+        assertEquals(0.65f, l0.heightScale, 1e-5f)
+        assertEquals(1.0f, l0.posX!!, 1e-5f)
+        assertEquals(0.0f, l0.posY!!, 1e-5f)
+
+        val r0 = resolved.first { it.slotId == "right_0" }
+        assertEquals("right", RaceButtonDefaults.effectiveZone(r0))
+        assertEquals(1.0f, r0.widthScale, 1e-5f)
+        assertEquals(1.25f, r0.heightScale, 1e-5f)
+        assertEquals(null, r0.posX)
+        assertEquals(null, r0.posY)
+
+        // Legacy JSON missing zone/widthScale/heightScale/posX/posY decodes with defaults
+        val legacy = """[{"slotId":"left_0","label":"GEAR -","bit":16384,"accent":"neutral","visible":true}]"""
+        val decoded = RaceButtonDefaults.decodeSlots(legacy)
+        assertEquals(1, decoded.size)
+        assertEquals(1.0f, decoded[0].widthScale, 1e-5f)
+        assertEquals("left", RaceButtonDefaults.effectiveZone(decoded[0]))
+        assertEquals(null, decoded[0].posX)
+    }
 }

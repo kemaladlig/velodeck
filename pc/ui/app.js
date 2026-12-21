@@ -77,7 +77,12 @@
     pairedDeviceList: document.getElementById("paired-device-list"),
     btnRevokeAll: document.getElementById("btn-revoke-all"),
     toggleAutostart: document.getElementById("toggle-autostart"),
+    toggleAutostartAdmin: document.getElementById("toggle-autostart-admin"),
     autostartFeedback: document.getElementById("autostart-feedback"),
+    uacHelperBadge: document.getElementById("uac-helper-badge"),
+    btnUacInstall: document.getElementById("btn-uac-install"),
+    btnUacUninstall: document.getElementById("btn-uac-uninstall"),
+    uacHelperFeedback: document.getElementById("uac-helper-feedback"),
     vigemBadge: document.getElementById("vigem-badge"),
     vigemNote: document.getElementById("vigem-note"),
     btnPadConnect: document.getElementById("btn-pad-connect"),
@@ -642,6 +647,43 @@
         els.toggleAutostart.checked = autoStart.enabled;
       }
     }
+    if (els.toggleAutostartAdmin) {
+      els.toggleAutostartAdmin.disabled = autoStart.supported === false;
+      if (document.activeElement !== els.toggleAutostartAdmin) {
+        els.toggleAutostartAdmin.checked = Boolean(autoStart.run_as_admin) || (!autoStart.enabled && Boolean(autoStart.runas_compat));
+      }
+    }
+    if (els.autostartFeedback && autoStart.warning && !els.autostartFeedback.dataset.userMsg) {
+      els.autostartFeedback.textContent = autoStart.warning;
+      els.autostartFeedback.classList.add("err");
+    }
+
+    const uac = data.uac_helper || {};
+    if (els.uacHelperBadge) {
+      if (uac.ready) {
+        els.uacHelperBadge.textContent = "Ready";
+        els.uacHelperBadge.className = "badge badge-ok";
+      } else if (uac.installed && uac.running) {
+        els.uacHelperBadge.textContent = "Needs Admin Relaunch";
+        els.uacHelperBadge.className = "badge badge-amber";
+      } else if (uac.installed) {
+        els.uacHelperBadge.textContent = "Stopped";
+        els.uacHelperBadge.className = "badge badge-amber";
+      } else if (uac.supported === false) {
+        els.uacHelperBadge.textContent = "Windows Only";
+        els.uacHelperBadge.className = "badge";
+      } else {
+        els.uacHelperBadge.textContent = "Not Installed";
+        els.uacHelperBadge.className = "badge";
+      }
+    }
+    if (els.btnUacInstall) {
+      els.btnUacInstall.hidden = uac.supported === false || Boolean(uac.ready);
+      els.btnUacInstall.textContent = uac.installed ? "Repair / Start Helper" : "Enable UAC Helper";
+    }
+    if (els.btnUacUninstall) {
+      els.btnUacUninstall.hidden = !Boolean(uac.installed);
+    }
 
     const wasPhoneConnected = phoneConnected;
     phoneConnected = Boolean(data.connected);
@@ -1037,27 +1079,101 @@
     });
   }
 
+  async function submitAutostart(desiredEnabled, desiredAdmin) {
+    if (!els.toggleAutostart) return;
+    els.toggleAutostart.disabled = true;
+    if (els.toggleAutostartAdmin) els.toggleAutostartAdmin.disabled = true;
+    try {
+      const res = await postJson("/api/autostart", {
+        enabled: desiredEnabled,
+        run_as_admin: desiredAdmin,
+      });
+      if (typeof res.enabled === "boolean") {
+        els.toggleAutostart.checked = res.enabled;
+      }
+      if (els.toggleAutostartAdmin && typeof res.run_as_admin === "boolean") {
+        els.toggleAutostartAdmin.checked = res.run_as_admin;
+      }
+      if (els.autostartFeedback) {
+        els.autostartFeedback.dataset.userMsg = "1";
+        els.autostartFeedback.textContent = res.message || "";
+        els.autostartFeedback.classList.toggle("err", !res.ok || Boolean(res.warning));
+      }
+    } catch {
+      els.toggleAutostart.checked = !desiredEnabled;
+      if (els.autostartFeedback) {
+        els.autostartFeedback.dataset.userMsg = "1";
+        els.autostartFeedback.textContent = "Could not update the startup setting.";
+        els.autostartFeedback.classList.add("err");
+      }
+    } finally {
+      els.toggleAutostart.disabled = false;
+      if (els.toggleAutostartAdmin) els.toggleAutostartAdmin.disabled = false;
+    }
+  }
+
   if (els.toggleAutostart) {
-    els.toggleAutostart.addEventListener("change", async () => {
+    els.toggleAutostart.addEventListener("change", () => {
       const desired = Boolean(els.toggleAutostart.checked);
-      els.toggleAutostart.disabled = true;
+      const wantAdmin = els.toggleAutostartAdmin ? Boolean(els.toggleAutostartAdmin.checked) : null;
+      submitAutostart(desired, wantAdmin);
+    });
+  }
+
+  if (els.toggleAutostartAdmin) {
+    els.toggleAutostartAdmin.addEventListener("change", () => {
+      if (els.toggleAutostart && els.toggleAutostart.checked) {
+        submitAutostart(true, Boolean(els.toggleAutostartAdmin.checked));
+      }
+    });
+  }
+
+  if (els.btnUacInstall) {
+    els.btnUacInstall.addEventListener("click", async () => {
+      els.btnUacInstall.disabled = true;
+      if (els.uacHelperFeedback) {
+        els.uacHelperFeedback.textContent = "Waiting for admin approval to install UAC Helper...";
+        els.uacHelperFeedback.classList.remove("err");
+      }
       try {
-        const res = await postJson("/api/autostart", { enabled: desired });
-        if (typeof res.enabled === "boolean") {
-          els.toggleAutostart.checked = res.enabled;
+        const res = await postJson("/api/uac-helper/install", {});
+        if (els.uacHelperFeedback) {
+          els.uacHelperFeedback.textContent = res.message || "";
+          els.uacHelperFeedback.classList.toggle("err", !res.ok);
         }
-        if (els.autostartFeedback) {
-          els.autostartFeedback.textContent = res.message || "";
-          els.autostartFeedback.classList.toggle("err", !res.ok);
-        }
+        fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
       } catch {
-        els.toggleAutostart.checked = !desired;
-        if (els.autostartFeedback) {
-          els.autostartFeedback.textContent = "Could not update the startup setting.";
-          els.autostartFeedback.classList.add("err");
+        if (els.uacHelperFeedback) {
+          els.uacHelperFeedback.textContent = "Could not install UAC Helper service.";
+          els.uacHelperFeedback.classList.add("err");
         }
       } finally {
-        els.toggleAutostart.disabled = false;
+        els.btnUacInstall.disabled = false;
+      }
+    });
+  }
+
+  if (els.btnUacUninstall) {
+    els.btnUacUninstall.addEventListener("click", async () => {
+      els.btnUacUninstall.disabled = true;
+      if (els.uacHelperFeedback) {
+        els.uacHelperFeedback.textContent = "Removing UAC Helper service...";
+        els.uacHelperFeedback.classList.remove("err");
+      }
+      try {
+        const res = await postJson("/api/uac-helper/uninstall", {});
+        if (els.uacHelperFeedback) {
+          els.uacHelperFeedback.textContent = res.message || "";
+          els.uacHelperFeedback.classList.toggle("err", !res.ok);
+        }
+        fetch("/api/status").then((r) => r.json()).then(applyStatus).catch(() => {});
+      } catch {
+        if (els.uacHelperFeedback) {
+          els.uacHelperFeedback.textContent = "Could not remove UAC Helper service.";
+          els.uacHelperFeedback.classList.add("err");
+        }
+      } finally {
+        els.btnUacUninstall.disabled = false;
       }
     });
   }

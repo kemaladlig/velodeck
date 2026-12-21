@@ -4,6 +4,8 @@ import com.velodeck.app.core.ControllerOutputMode
 import com.velodeck.app.core.CustomControllerLayout
 import com.velodeck.app.core.CustomControllerMath
 import com.velodeck.app.core.CustomControllerPresets
+import com.velodeck.app.core.CustomMotionConfig
+import com.velodeck.app.core.CustomMotionTarget
 import com.velodeck.app.core.CustomWidget
 import com.velodeck.app.core.CustomWidgetType
 import com.velodeck.app.core.KeyboardKeyCatalog
@@ -339,5 +341,41 @@ class CustomControllerModelTest {
         assertNotNull(decoded)
         assertTrue(decoded!!.widgets.first().steerStepped)
         assertEquals(listOf(25, 50, 100), decoded.widgets.first().steerSteps)
+    }
+
+    @Test
+    fun motionSensorAggregatesAndSanitizesBackwardCompatibly() {
+        val widgets = listOf(
+            CustomWidget("sl", CustomWidgetType.SLIDER, WidgetBinding.STEER, "Steer", 0f, 0f, 0.4f, 0.3f)
+        )
+        val disabled = CustomMotionConfig(enabled = false, target = CustomMotionTarget.STEER)
+        val enabledRace = CustomMotionConfig(enabled = true, target = CustomMotionTarget.STEER)
+
+        assertEquals(0f, CustomControllerMath.aggregateRace(widgets, emptyMap(), motionRoll = 0.7f, motion = disabled).steer, 1e-5f)
+        assertEquals(0.7f, CustomControllerMath.aggregateRace(widgets, emptyMap(), motionRoll = 0.7f, motion = enabledRace).steer, 1e-5f)
+        // Dominant touch input overrides smaller sensor tilt
+        assertEquals(-0.9f, CustomControllerMath.aggregateRace(widgets, mapOf("sl" to WidgetOutput(x = -0.9f)), motionRoll = 0.4f, motion = enabledRace).steer, 1e-5f)
+
+        val enabledRxy = CustomMotionConfig(enabled = true, target = CustomMotionTarget.RIGHT_STICK_XY)
+        val padFrame = CustomControllerMath.aggregateGamepad(emptyList(), emptyMap(), motionRoll = 0.55f, motionPitch = -0.4f, motion = enabledRxy)
+        assertEquals(0f, padFrame.lx, 1e-5f)
+        assertEquals(0.55f, padFrame.rx, 1e-5f)
+        assertEquals(-0.4f, padFrame.ry, 1e-5f)
+
+        val sanitized = CustomControllerMath.sanitizeMotion(
+            CustomMotionConfig(enabled = true, sensitivity = 9f, maxAngleDeg = 5f, deadzone = 1f, linearity = 0.1f, smoothing = 2f, sensorSource = "bogus")
+        )
+        assertEquals(2.0f, sanitized.sensitivity, 1e-5f)
+        assertEquals(25f, sanitized.maxAngleDeg, 1e-5f)
+        assertEquals(0.20f, sanitized.deadzone, 1e-5f)
+        assertEquals(0.7f, sanitized.linearity, 1e-5f)
+        assertEquals(0.65f, sanitized.smoothing, 1e-5f)
+        assertEquals("auto", sanitized.sensorSource)
+
+        // Legacy layout JSON without "motion" field decodes safely with motion disabled
+        val legacyJson = """{"id":"old","name":"Legacy","outputMode":"RACE","gridSnap":true,"widgets":[]}"""
+        val decoded = CustomControllerMath.decodeSingleLayout(legacyJson)
+        assertNotNull(decoded)
+        assertEquals(false, decoded!!.motion.enabled)
     }
 }

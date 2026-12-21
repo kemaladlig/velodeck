@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -58,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -116,6 +118,16 @@ fun HomeScreen(
     val pingMs by client.pingMs.collectAsStateWithLifecycle()
     val phoneFsPermRequested by client.phoneFsPermissionRequested.collectAsStateWithLifecycle()
     val resumeMode by client.lastMode.collectAsStateWithLifecycle()
+    val shutdownTimer by client.shutdownTimer.collectAsStateWithLifecycle()
+    var shutdownRemainingSec by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(shutdownTimer) {
+        shutdownRemainingSec = shutdownTimer.currentRemainingSeconds()
+        while (shutdownTimer.active && shutdownRemainingSec > 0) {
+            delay(1000L)
+            shutdownRemainingSec = shutdownTimer.currentRemainingSeconds()
+        }
+    }
     val context = LocalContext.current
     val connected = status as? ConnectionStatus.Connected
     val haptic = LocalHapticFeedback.current
@@ -274,6 +286,47 @@ fun HomeScreen(
                         tint = VeloColors.Cyan,
                         modifier = Modifier.size(24.dp)
                     )
+                }
+            }
+
+            if (shutdownRemainingSec > 0) {
+                Surface(
+                    onClick = { onOpenMode(DeckMode.MACROS) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = VeloColors.AmberMuted,
+                    border = BorderStroke(1.dp, VeloColors.Amber.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = VeloColors.Amber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        val hrs = shutdownRemainingSec / 3600
+                        val mins = (shutdownRemainingSec % 3600) / 60
+                        val secs = shutdownRemainingSec % 60
+                        Text(
+                            text = String.format(java.util.Locale.US, "PC shutdown in %02d:%02d:%02d", hrs, mins, secs),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VeloColors.Amber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Manage",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = VeloColors.TextPrimary
+                        )
+                    }
                 }
             }
 

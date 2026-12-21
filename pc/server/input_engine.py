@@ -1065,7 +1065,93 @@ class InputEngine:
 
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
-VALID_SHUTDOWN_MINUTES = frozenset({0, 15, 30, 60})
+MAX_SHUTDOWN_MINUTES = 10080  # 7 days
+_SHUTDOWN_LOCK = threading.Lock()
+_shutdown_target_epoch: float | None = None
+
+
+def _compute_shutdown_status(target_epoch: float | None, now: float | None = None) -> dict[str, object]:
+    if target_epoch is None:
+        return {"active": False, "remaining_seconds": 0, "target_epoch": None}
+    cur = time.time() if now is None else now
+    remaining = int(math.ceil(target_epoch - cur))
+    if remaining <= 0:
+        return {"active": False, "remaining_seconds": 0, "target_epoch": None}
+    return {
+        "active": True,
+        "remaining_seconds": remaining,
+        "target_epoch": round(target_epoch, 3),
+    }
+
+
+def get_shutdown_timer_status() -> dict[str, object]:
+    """Return active shutdown countdown metadata (clears itself after expiry)."""
+    global _shutdown_target_epoch
+    with _SHUTDOWN_LOCK:
+        st = _compute_shutdown_status(_shutdown_target_epoch)
+        if not st["active"]:
+            _shutdown_target_epoch = None
+        return st
+
+
+def _format_duration_label(mins: int) -> str:
+    hours, rem = divmod(mins, 60)
+    if hours and rem:
+        return f"{hours}h {rem}m"
+    if hours:
+        return f"{hours}h"
+    return f"{mins}m"
+
+
+def schedule_shutdown_timer(minutes: int) -> tuple[bool, str]:
+    """Schedule or cancel a Windows shutdown timer for 0 (cancel) or 1..10080 minutes."""
+    global _shutdown_target_epoch
+    try:
+        mins = int(minutes)
+    except (TypeError, ValueError):
+        return False, "Invalid timer duration."
+    if mins < 0 or mins > MAX_SHUTDOWN_MINUTES:
+        return False, f"Duration must be 0 (cancel) or between 1 and {MAX_SHUTDOWN_MINUTES} minutes."
+
+    label = _format_duration_label(mins)
+    if not IS_WINDOWS:
+        with _SHUTDOWN_LOCK:
+            _shutdown_target_epoch = None if mins == 0 else time.time() + mins * 60
+        return True, "PC shutdown timer cancelled." if mins == 0 else f"PC will shut down in {label}."
+
+    try:
+        if mins == 0:
+            subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
+            with _SHUTDOWN_LOCK:
+                _shutdown_target_epoch = None
+            return True, "PC shutdown timer cancelled."
+        proc = subprocess.run(
+            ["shutdown", "/s", "/t", str(mins * 60)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            with _SHUTDOWN_LOCK:
+                _shutdown_target_epoch = time.time() + mins * 60
+            return True, f"PC will shut down in {label}."
+        # Replace an existing timer if one was already active
+        subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
+        proc2 = subprocess.run(
+            ["shutdown", "/s", "/t", str(mins * 60)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        if proc2.returncode == 0:
+            with _SHUTDOWN_LOCK:
+                _shutdown_target_epoch = time.time() + mins * 60
+            return True, f"PC will shut down in {label}."
+        return False, "Could not set the shutdown timer."
+    except Exception as exc:
+        return False, f"Timer error: {exc}"
 
 
 def get_clipboard_text(max_chars: int = 16384) -> str:
@@ -1162,41 +1248,4 @@ def set_clipboard_text(text: str, max_chars: int = 16384) -> bool:
         user32.CloseClipboard()
 
 
-def schedule_shutdown_timer(minutes: int) -> tuple[bool, str]:
-    """Schedule or cancel a Windows shutdown timer using a strict duration allowlist."""
-    try:
-        mins = int(minutes)
-    except (TypeError, ValueError):
-        return False, "Invalid timer duration."
-    if mins not in VALID_SHUTDOWN_MINUTES:
-        return False, "Only 0 (cancel), 15, 30 or 60 minutes are supported."
-    if not IS_WINDOWS:
-        return True, "Cancelled." if mins == 0 else f"Shutdown scheduled in {mins} min."
 
-    try:
-        if mins == 0:
-            subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
-            return True, "PC shutdown timer cancelled."
-        proc = subprocess.run(
-            ["shutdown", "/s", "/t", str(mins * 60)],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if proc.returncode == 0:
-            return True, f"PC will shut down in {mins} minutes."
-        # Replace an existing timer if one was already active
-        subprocess.run(["shutdown", "/a"], capture_output=True, text=True, timeout=5, check=False)
-        proc2 = subprocess.run(
-            ["shutdown", "/s", "/t", str(mins * 60)],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if proc2.returncode == 0:
-            return True, f"PC will shut down in {mins} minutes."
-        return False, "Could not set the shutdown timer."
-    except Exception as exc:
-        return False, f"Timer error: {exc}"

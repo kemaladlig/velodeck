@@ -87,6 +87,33 @@ data class RemoteCursorPosition(
     val monitor: Int = 1
 )
 
+data class ShutdownTimerState(
+    val active: Boolean = false,
+    val remainingSeconds: Int = 0,
+    val receivedAtElapsedMs: Long = 0L
+) {
+    fun currentRemainingSeconds(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Int {
+        if (!active || remainingSeconds <= 0) return 0
+        val elapsedSec = ((nowElapsedMs - receivedAtElapsedMs).coerceAtLeast(0L) / 1000L).toInt()
+        return (remainingSeconds - elapsedSec).coerceAtLeast(0)
+    }
+}
+
+data class RemoteDesktopConfig(
+    val defaultViewOnly: Boolean = false,
+    val defaultAutoQuality: Boolean = true,
+    val defaultWidth: Int = 1280,
+    val defaultHeight: Int = 720,
+    val defaultFps: Int = 60,
+    val defaultQuality: Int = 70,
+    val pcAudioEnabled: Boolean = true,
+    val hudScale: Float = 1.0f,
+    val hudOffsetX: Float = 0f,
+    val hudOffsetY: Float = 0f,
+    /** "phone" (120Hz local arrow, PC cursor off), "auto" (PC native + hidden fallback), or "pc" (PC native only). */
+    val cursorMode: String = "phone"
+)
+
 class ConnectionClient(context: Context) {
 
     private val appContext = context.applicationContext
@@ -128,6 +155,7 @@ class ConnectionClient(context: Context) {
     private val controlWs = AtomicReference<WebSocket?>(null)
     private val cameraWs = AtomicReference<WebSocket?>(null)
     private val screenWs = AtomicReference<WebSocket?>(null)
+    private val screenAudioWs = AtomicReference<WebSocket?>(null)
     private val pcCameraWs = AtomicReference<WebSocket?>(null)
     private val pcAudioWs = AtomicReference<WebSocket?>(null)
     private val phoneMicWs = AtomicReference<WebSocket?>(null)
@@ -208,6 +236,9 @@ class ConnectionClient(context: Context) {
     private var screenCfgMonitor: Int = 1
 
     @Volatile
+    private var screenCfgDrawCursor: Boolean = true
+
+    @Volatile
     private var screenOnFrame: ((ByteArray) -> Unit)? = null
 
     private val _status = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Disconnected)
@@ -281,6 +312,12 @@ class ConnectionClient(context: Context) {
 
     private val _secureDesktopActive = MutableStateFlow(false)
     val secureDesktopActive: StateFlow<Boolean> = _secureDesktopActive.asStateFlow()
+
+    private val _secureDesktopLive = MutableStateFlow(false)
+    val secureDesktopLive: StateFlow<Boolean> = _secureDesktopLive.asStateFlow()
+
+    private val _shutdownTimer = MutableStateFlow(ShutdownTimerState())
+    val shutdownTimer: StateFlow<ShutdownTimerState> = _shutdownTimer.asStateFlow()
 
     private val _screenStreamState = MutableStateFlow(ScreenStreamState.IDLE)
     val screenStreamState: StateFlow<ScreenStreamState> = _screenStreamState.asStateFlow()
@@ -566,6 +603,39 @@ class ConnectionClient(context: Context) {
 
     fun setMiniRemoteKeyboard(enabled: Boolean) {
         prefs.edit().putBoolean("remote_mini_keyboard", enabled).apply()
+    }
+
+    fun loadRemoteDesktopConfig(): RemoteDesktopConfig = RemoteDesktopConfig(
+        defaultViewOnly = prefs.getBoolean("rd_default_view_only", false),
+        defaultAutoQuality = prefs.getBoolean("rd_default_auto_quality", true),
+        defaultWidth = prefs.getInt("rd_default_width", 1280).coerceIn(480, 1920),
+        defaultHeight = prefs.getInt("rd_default_height", 720).coerceIn(270, 1080),
+        defaultFps = prefs.getInt("rd_default_fps", 60).coerceIn(5, 60),
+        defaultQuality = prefs.getInt("rd_default_quality", 70).coerceIn(40, 92),
+        pcAudioEnabled = prefs.getBoolean("rd_pc_audio_enabled", true),
+        hudScale = prefs.getFloat("rd_hud_scale", 1.0f).coerceIn(0.65f, 1.45f),
+        hudOffsetX = prefs.getFloat("rd_hud_offset_x", 0f),
+        hudOffsetY = prefs.getFloat("rd_hud_offset_y", 0f),
+        cursorMode = prefs.getString("rd_cursor_mode", "phone").let {
+            if (it == "phone" || it == "auto" || it == "pc") it else "phone"
+        }
+    )
+
+    fun saveRemoteDesktopConfig(cfg: RemoteDesktopConfig) {
+        val safeCursorMode = if (cfg.cursorMode == "phone" || cfg.cursorMode == "auto" || cfg.cursorMode == "pc") cfg.cursorMode else "phone"
+        prefs.edit()
+            .putBoolean("rd_default_view_only", cfg.defaultViewOnly)
+            .putBoolean("rd_default_auto_quality", cfg.defaultAutoQuality)
+            .putInt("rd_default_width", cfg.defaultWidth.coerceIn(480, 1920))
+            .putInt("rd_default_height", cfg.defaultHeight.coerceIn(270, 1080))
+            .putInt("rd_default_fps", cfg.defaultFps.coerceIn(5, 60))
+            .putInt("rd_default_quality", cfg.defaultQuality.coerceIn(40, 92))
+            .putBoolean("rd_pc_audio_enabled", cfg.pcAudioEnabled)
+            .putFloat("rd_hud_scale", cfg.hudScale.coerceIn(0.65f, 1.45f))
+            .putFloat("rd_hud_offset_x", if (cfg.hudOffsetX.isFinite()) cfg.hudOffsetX else 0f)
+            .putFloat("rd_hud_offset_y", if (cfg.hudOffsetY.isFinite()) cfg.hudOffsetY else 0f)
+            .putString("rd_cursor_mode", safeCursorMode)
+            .apply()
     }
 
     private fun parseCurveJson(arr: JSONArray?, fallback: List<Float> = DEFAULT_CUSTOM_CURVE): List<Float> {
@@ -956,6 +1026,14 @@ class ConnectionClient(context: Context) {
                             resetMouseStreamState()
                             _uipiBlocked.value = false
                             _secureDesktopActive.value = false
+                            _secureDesktopLive.value = false
+                            obj.optJSONObject("shutdown")?.let { sd ->
+                                _shutdownTimer.value = ShutdownTimerState(
+                                    active = sd.optBoolean("active", false),
+                                    remainingSeconds = sd.optInt("remaining_seconds", 0).coerceAtLeast(0),
+                                    receivedAtElapsedMs = SystemClock.elapsedRealtime()
+                                )
+                            }
                             _sessionId.value = _sessionId.value + 1
                             if (transport == "wifi" && uPort in 1..65535 && uKeyHex.length == 8) {
                                 setupUdpFastPath(cleanHost, uPort, uKeyHex)
@@ -1101,10 +1179,20 @@ class ConnectionClient(context: Context) {
                             val msg = obj.optString("message", "")
                             if (msg.isNotBlank()) _actionFeedback.tryEmit(msg)
                         }
+                        "shutdown_status" -> {
+                            _shutdownTimer.value = ShutdownTimerState(
+                                active = obj.optBoolean("active", false),
+                                remainingSeconds = obj.optInt("remaining_seconds", 0).coerceAtLeast(0),
+                                receivedAtElapsedMs = SystemClock.elapsedRealtime()
+                            )
+                        }
                         "input_notice" -> {
                             when (obj.optString("code")) {
                                 "uipi_blocked" -> _uipiBlocked.value = obj.optBoolean("blocked", false)
-                                "secure_desktop" -> _secureDesktopActive.value = obj.optBoolean("active", false)
+                                "secure_desktop" -> {
+                                    _secureDesktopActive.value = obj.optBoolean("active", false)
+                                    _secureDesktopLive.value = obj.optBoolean("uac_live", false)
+                                }
                             }
                         }
                         "cursor_pos" -> {
@@ -1951,6 +2039,10 @@ class ConnectionClient(context: Context) {
         sendJson(JSONObject().put("type", "shutdown_timer").put("minutes", minutes))
     }
 
+    fun requestShutdownStatus() {
+        sendJson(JSONObject().put("type", "shutdown_status_req"))
+    }
+
     fun checkGithubUpdate(currentVersion: String, repo: String = "kemaladlig/velodeck"): AppUpdateInfo {
         val fallbackUrl = "https://github.com/$repo/releases"
         return runCatching {
@@ -2347,6 +2439,7 @@ class ConnectionClient(context: Context) {
         fps: Int,
         quality: Int,
         monitor: Int = 1,
+        drawCursor: Boolean = true,
         onFrame: (ByteArray) -> Unit
     ) {
         screenCfgWidth = width
@@ -2354,6 +2447,7 @@ class ConnectionClient(context: Context) {
         screenCfgFps = fps
         screenCfgQuality = quality
         screenCfgMonitor = monitor
+        screenCfgDrawCursor = drawCursor
         screenOnFrame = onFrame
         screenStreamDesired = true
         screenReconnectJob?.cancel()
@@ -2383,6 +2477,7 @@ class ConnectionClient(context: Context) {
                     .put("fps", screenCfgFps)
                     .put("quality", screenCfgQuality)
                     .put("monitor", screenCfgMonitor)
+                    .put("draw_cursor", screenCfgDrawCursor)
                 webSocket.send(cfg.toString())
             }
 
@@ -2443,18 +2538,20 @@ class ConnectionClient(context: Context) {
         screenWs.get()?.send(ByteString.of(Protocol.SCREEN_ACK_BYTE))
     }
 
-    fun updateScreenConfig(width: Int, height: Int, fps: Int, quality: Int, monitor: Int = 1) {
+    fun updateScreenConfig(width: Int, height: Int, fps: Int, quality: Int, monitor: Int = 1, drawCursor: Boolean = true) {
         screenCfgWidth = width
         screenCfgHeight = height
         screenCfgFps = fps
         screenCfgQuality = quality
         screenCfgMonitor = monitor
+        screenCfgDrawCursor = drawCursor
         val cfg = JSONObject()
             .put("width", width)
             .put("height", height)
             .put("fps", fps)
             .put("quality", quality)
             .put("monitor", monitor)
+            .put("draw_cursor", drawCursor)
         screenWs.get()?.send(cfg.toString())
     }
 
@@ -2464,7 +2561,48 @@ class ConnectionClient(context: Context) {
         screenReconnectJob = null
         screenOnFrame = null
         screenWs.getAndSet(null)?.close(1000, "Screen stopped")
+        stopScreenAudioStream()
         _screenStreamState.value = ScreenStreamState.IDLE
+    }
+
+    fun startScreenAudioStream(
+        onPacket: (ByteArray) -> Unit,
+        onClosed: (Int, String) -> Unit = { _, _ -> }
+    ) {
+        stopScreenAudioStream()
+        if (sessionToken.isBlank() || currentHost.isBlank()) {
+            onClosed(1000, "Not connected")
+            return
+        }
+        val req = Request.Builder()
+            .url("ws://$currentHost:$currentPort/ws/screen-audio?token=$sessionToken")
+            .build()
+        val ws = httpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (screenAudioWs.get() === webSocket) {
+                    onPacket(bytes.toByteArray())
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (screenAudioWs.get() === webSocket) {
+                    screenAudioWs.set(null)
+                    onClosed(code, reason)
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (screenAudioWs.get() === webSocket) {
+                    screenAudioWs.set(null)
+                    onClosed(response?.code ?: 1006, t.localizedMessage ?: "Screen audio closed")
+                }
+            }
+        })
+        screenAudioWs.set(ws)
+    }
+
+    fun stopScreenAudioStream() {
+        screenAudioWs.getAndSet(null)?.close(1000, "Screen audio stopped")
     }
 
     suspend fun fetchPcMediaDevices(): Result<PcMediaInventory> = withContext(Dispatchers.IO) {
@@ -2676,6 +2814,8 @@ class ConnectionClient(context: Context) {
         _controlTransportPath.value = ControlTransportPath.WS_TCP
         _uipiBlocked.value = false
         _secureDesktopActive.value = false
+        _secureDesktopLive.value = false
+        _shutdownTimer.value = ShutdownTimerState()
         synchronized(udpPendingLock) {
             udpPendingPacket = null
             mouseDirty = false
@@ -2690,6 +2830,7 @@ class ConnectionClient(context: Context) {
         udpPort = 0
         cameraWs.getAndSet(null)?.close(1000, "Disconnected")
         screenWs.getAndSet(null)?.close(1000, "Disconnected")
+        screenAudioWs.getAndSet(null)?.close(1000, "Disconnected")
         pcCameraWs.getAndSet(null)?.close(1000, "Disconnected")
         pcAudioWs.getAndSet(null)?.close(1000, "Disconnected")
         phoneMicWs.getAndSet(null)?.close(1000, "Disconnected")

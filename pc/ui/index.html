@@ -155,7 +155,25 @@
                   <input type="checkbox" id="toggle-autostart">
                   <span>Start in the system tray when Windows starts</span>
                 </label>
+                <label class="toggle-row" for="toggle-autostart-admin">
+                  <input type="checkbox" id="toggle-autostart-admin">
+                  <span>Start as Administrator (Task Scheduler — required if "Run as admin" is enabled)</span>
+                </label>
                 <p class="feedback" id="autostart-feedback" role="status" aria-live="polite"></p>
+              </div>
+              <div class="autostart-bar" id="uac-helper-bar">
+                <div class="card-head">
+                  <span class="label">UAC Remote Helper (Opt-in SYSTEM Service)</span>
+                  <span class="badge" id="uac-helper-badge">Not Installed</span>
+                </div>
+                <p class="muted">
+                  Lets elevated VeloDeck view and approve Windows UAC prompts from your phone on the Secure Desktop (SYSTEM/Admin pipe only).
+                </p>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-uac-install">Enable UAC Helper</button>
+                  <button type="button" class="btn btn-danger btn-sm" id="btn-uac-uninstall" hidden>Remove Helper</button>
+                </div>
+                <p class="feedback" id="uac-helper-feedback" role="status" aria-live="polite"></p>
               </div>
             </article>
           </div>

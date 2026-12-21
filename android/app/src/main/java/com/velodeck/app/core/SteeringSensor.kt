@@ -48,7 +48,12 @@ data class RaceButtonSlot(
     val label: String,
     val bit: Int,
     val accent: String = "neutral",
-    val visible: Boolean = true
+    val visible: Boolean = true,
+    val zone: String = "",
+    val widthScale: Float = 1.0f,
+    val heightScale: Float = 1.0f,
+    val posX: Float? = null,
+    val posY: Float? = null
 )
 
 object RaceButtonCatalog {
@@ -114,16 +119,37 @@ object RaceButtonDefaults {
         )
     }
 
+    val validZones: Set<String> = setOf("left", "right", "bottom")
+
+    fun effectiveZone(slot: RaceButtonSlot): String =
+        if (slot.zone in validZones) slot.zone
+        else when {
+            slot.slotId.startsWith("left_") -> "left"
+            slot.slotId.startsWith("right_") -> "right"
+            else -> "bottom"
+        }
+
     fun sanitizeSlot(slot: RaceButtonSlot, fallback: RaceButtonSlot): RaceButtonSlot {
         val safeBit = if (slot.bit in RaceButtonCatalog.validBits) slot.bit else fallback.bit
         val safeAccent = if (slot.accent in RaceButtonCatalog.accentKeys) slot.accent else fallback.accent
         val safeLabel = slot.label.trim().take(14).ifBlank { RaceButtonCatalog.shortLabelFor(safeBit) }
+        val safeZone = if (slot.zone in validZones) slot.zone else ""
+        val safeW = if (slot.widthScale.isFinite()) slot.widthScale.coerceIn(0.60f, 1.75f) else 1.0f
+        val safeH = if (slot.heightScale.isFinite()) slot.heightScale.coerceIn(0.65f, 1.85f) else 1.0f
+        val hasFreePos = slot.posX != null && slot.posY != null && slot.posX.isFinite() && slot.posY.isFinite()
+        val safeX = if (hasFreePos) slot.posX!!.coerceIn(0f, 1f) else null
+        val safeY = if (hasFreePos) slot.posY!!.coerceIn(0f, 1f) else null
         return RaceButtonSlot(
             slotId = fallback.slotId,
             label = safeLabel,
             bit = safeBit,
             accent = safeAccent,
-            visible = slot.visible
+            visible = slot.visible,
+            zone = safeZone,
+            widthScale = safeW,
+            heightScale = safeH,
+            posX = safeX,
+            posY = safeY
         )
     }
 
