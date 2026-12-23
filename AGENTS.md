@@ -11,7 +11,7 @@ Local-only, ad-free Android + Windows 11 PC companion suite (Steering Wheel, Xbo
   - `pc/install.bat` / `pc/setup.ps1` — One-click Windows 10/11 installer (Python, `.venv`, optional ViGEmBus, Private Firewall rules, Desktop shortcut).
   - `pc/build_installer.ps1` / `pc/installer/` — Builds self-contained PyInstaller `VeloDeck.exe`, Inno Setup 6 `VeloDeck-Setup-v<version>.exe` wizard, and `SHA256SUMS.txt`.
   - `pc/build_bundle.ps1` — Builds shareable `dist/VeloDeck-Paket.zip` containing `VeloDeck.apk` + PC installer.
-  - `pc/server/` — Vertical-slice backend (`version.py`, `paths.py`, `config.py`, `custom_presets.py`, `protocol.py`, `gamepad_engine.py`, `vjoy_wheel.py`, `telemetry_engine.py`, `system_monitor.py`, `audio_mixer.py`, `autostart.py`, `updater.py`, `input_engine.py`, `camera_engine.py`, `pc_media_engine.py`, `adb_bridge.py`, `paired_devices.py`, `app.py`).
+  - `pc/server/` — Vertical-slice backend (`version.py`, `paths.py`, `config.py`, `custom_presets.py`, `protocol.py`, `gamepad_engine.py`, `vjoy_wheel.py`, `telemetry_engine.py`, `system_monitor.py`, `audio_mixer.py`, `autostart.py`, `updater.py`, `input_engine.py`, `camera_engine.py`, `pc_media_engine.py`, `playlist_sync.py`, `adb_bridge.py`, `paired_devices.py`, `app.py`).
   - `pc/ui/` — Obsidian Cockpit WebView2 UI (`index.html`, `styles.css`, `app.js`).
   - `pc/tests/` — Pytest suite (`test_protocol.py`, `test_engines.py`).
 - `android/` — Native Kotlin + Jetpack Compose Android app (minSdk 26, targetSdk 35).

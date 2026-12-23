@@ -54,6 +54,18 @@ Admin/dashboard endpoints require a loopback client IP (`127.0.0.1` / `::1`) and
 - `POST /api/phone-files/push?dir=...&name=...` — Stages a PC file and instructs the connected phone to stream it into `dir`.
 - `POST /api/phone-files/open-downloads` — Opens PC `Downloads/VeloDeck` in Windows Explorer.
 - `POST /api/phone-files/open-local` — Opens a downloaded file located inside `Downloads/VeloDeck`.
+- `GET /api/playlist/status` — Returns external `yt-dlp`/`ffmpeg`/`node` availability, saved playlist profiles, active job progress, last scan diff, and last phone sync plan.
+- `POST /api/playlist/profiles` — Saves or updates a YouTube playlist sync profile (URL normalized to `playlist?list=...`, local PC dir, target phone dir, format, order/m3u8 flags).
+- `POST /api/playlist/select` — Marks a saved playlist profile as active.
+- `DELETE /api/playlist/profiles/{profile_id}` — Deletes a saved playlist profile.
+- `POST /api/playlist/scan` — Fetches playlist metadata via external `yt-dlp --flat-playlist`, compares against embedded YouTube IDs (and normalized title fallback) in the local folder, and reports missing/out-of-order/duplicate tracks.
+- `POST /api/playlist/sync` — Downloads only missing tracks (with metadata + thumbnail), optionally renumbers existing tracks to match current playlist order (two-phase atomic rename), and writes a relative `.m3u8` file.
+- `POST /api/playlist/reorder` — Renumbers already-downloaded tracks to match current playlist order and updates `.m3u8` without downloading.
+- `POST /api/playlist/add-track` — Downloads a single YouTube video URL (stripping `list=` if present) into the chosen folder if its video ID is not already present.
+- `POST /api/playlist/cancel` — Cancels the active scan, download, reorder, or phone push task.
+- `POST /api/playlist/open-dir` — Opens the validated local PC music folder in Windows Explorer.
+- `POST /api/playlist/phone-preview` — Compares local audio files (plus optional `.m3u8`) against the connected phone's target folder via `phone_fs_list`, surfacing exact matches and renamed-number conflicts.
+- `POST /api/playlist/phone-push` — Streams missing local audio files (and `.m3u8`) to the connected phone via the existing `phone_fs_push` / `/api/phone-files/relay-download` pipeline.
 
 Token-authenticated phone file relay endpoints (`x-velodeck-token` header or `token` query parameter + one-time `transfer_id`):
 - `POST /api/phone-files/relay-upload?transfer_id=...&name=...` — Streams a pulled phone file directly into PC `Downloads/VeloDeck`.

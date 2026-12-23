@@ -43,6 +43,14 @@ from .input_engine import (
 )
 from .paired_devices import PairedDeviceStore
 from .paths import bundled_ui_dir, install_dir, is_frozen
+from .playlist_sync import (
+    PlaylistSyncManager,
+    compute_phone_sync_plan,
+    normalize_phone_dir,
+    parse_youtube_url,
+    sanitize_playlist_m3u_name,
+    validate_local_dir,
+)
 from .pc_media_engine import (
     PcMediaEngine,
     WinmmMicStream,
@@ -178,6 +186,42 @@ class PcMediaOutputRequest(BaseModel):
     index: int
 
 
+class PlaylistProfileRequest(BaseModel):
+    id: str | None = None
+    name: str
+    url: str
+    local_dir: str
+    phone_dir: str = "/storage/emulated/0/Music"
+    audio_format: str = "mp3"
+    sync_order: bool = True
+    write_m3u8: bool = True
+
+
+class PlaylistIdRequest(BaseModel):
+    id: str
+
+
+class PlaylistSyncRequest(BaseModel):
+    id: str
+    apply_order: bool | None = None
+
+
+class PlaylistTrackRequest(BaseModel):
+    url: str
+    local_dir: str
+    audio_format: str = "mp3"
+    profile_id: str = ""
+
+
+class PlaylistPhoneRequest(BaseModel):
+    id: str
+    skip_renamed_matches: bool = True
+
+
+class PlaylistOpenDirRequest(BaseModel):
+    path: str
+
+
 class VeloDeckRuntime:
     """Container holding session state and hardware engines for clean lifecycle management."""
 
@@ -197,6 +241,8 @@ class VeloDeckRuntime:
         self.screen = ScreenEngine()
         self.telemetry = TelemetryEngine()
         self.audio_mixer = AudioMixer()
+        self.playlist = PlaylistSyncManager()
+        self.playlist_phone_task: asyncio.Task[None] | None = None
         self.active_control_ws: WebSocket | None = None
         self.active_camera_ws: WebSocket | None = None
         self.active_screen_ws: WebSocket | None = None
@@ -328,6 +374,7 @@ class VeloDeckRuntime:
         self.telemetry.close()
         self.camera.stop()
         self.pc_media.stop_all()
+        self.playlist.close()
         self.gamepad.close()
         self.input.close()
 
@@ -972,13 +1019,10 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             "total_bytes": 0,
         }
 
-    @app.get("/api/phone-files/list")
-    async def api_phone_files_list(request: Request, path: str = Query(default="")) -> JSONResponse:
-        _require_local(request)
+    async def _request_phone_fs_list(path: str = "") -> tuple[int, dict[str, Any]]:
         ws = rt.active_control_ws
         if ws is None:
-            return JSONResponse({"ok": False, "error": "Phone is not connected."}, status_code=409)
-
+            return 409, {"ok": False, "error": "Phone is not connected."}
         req_id = secrets.token_hex(8)
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[dict[str, Any]] = loop.create_future()
@@ -986,13 +1030,71 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         try:
             await ws.send_text(json.dumps({"type": "phone_fs_list", "req_id": req_id, "path": path}))
             res = await asyncio.wait_for(fut, timeout=10.0)
-            return JSONResponse(res)
+            return 200, res
         except asyncio.TimeoutError:
-            return JSONResponse({"ok": False, "error": "Phone did not respond."}, status_code=504)
+            return 504, {"ok": False, "error": "Phone did not respond."}
         except Exception as exc:
-            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+            return 500, {"ok": False, "error": str(exc)}
         finally:
             rt.phone_fs_futures.pop(req_id, None)
+
+    async def _relay_push_path(
+        file_path: Path,
+        phone_dir: str,
+        clean_name: str,
+        size: int,
+        delete_after: bool,
+    ) -> tuple[int, dict[str, Any]]:
+        ws = rt.active_control_ws
+        if ws is None:
+            if delete_after:
+                file_path.unlink(missing_ok=True)
+            return 409, {"ok": False, "error": "Phone is not connected."}
+        transfer_id = secrets.token_hex(8)
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        rt.phone_push_transfers[transfer_id] = {
+            "future": fut,
+            "temp_path": file_path,
+            "name": clean_name,
+            "size": size,
+        }
+        rt.phone_transfer_status = {
+            "active": True,
+            "direction": "push",
+            "name": clean_name,
+            "bytes_done": 0,
+            "total_bytes": size,
+        }
+        try:
+            await ws.send_text(
+                json.dumps(
+                    {
+                        "type": "phone_fs_push",
+                        "transfer_id": transfer_id,
+                        "dir": phone_dir,
+                        "name": clean_name,
+                        "size": size,
+                    }
+                )
+            )
+            res = await asyncio.wait_for(fut, timeout=300.0)
+            return 200, res
+        except asyncio.TimeoutError:
+            return 504, {"ok": False, "error": "Sending to phone timed out."}
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)}
+        finally:
+            rt.phone_push_transfers.pop(transfer_id, None)
+            if delete_after:
+                file_path.unlink(missing_ok=True)
+            _reset_phone_transfer_status()
+
+    @app.get("/api/phone-files/list")
+    async def api_phone_files_list(request: Request, path: str = Query(default="")) -> JSONResponse:
+        _require_local(request)
+        status_code, payload = await _request_phone_fs_list(path)
+        return JSONResponse(payload, status_code=status_code)
 
     @app.post("/api/phone-files/pull")
     async def api_phone_files_pull(request: Request, body: PhonePullRequest) -> JSONResponse:
@@ -1026,8 +1128,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         name: str = Query(default="file.bin"),
     ) -> JSONResponse:
         _require_local(request)
-        ws = rt.active_control_ws
-        if ws is None:
+        if rt.active_control_ws is None:
             return JSONResponse({"ok": False, "error": "Phone is not connected."}, status_code=409)
 
         clean_name = file_engine.sanitize_filename(name)
@@ -1039,8 +1140,6 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         except ValueError:
             total_hdr = 0
 
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
         try:
             rt.phone_transfer_status = {
                 "active": True,
@@ -1055,41 +1154,225 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
                         fp.write(chunk)
                         written += len(chunk)
                         rt.phone_transfer_status["bytes_done"] = written
-
-            rt.phone_push_transfers[transfer_id] = {
-                "future": fut,
-                "temp_path": tmp_path,
-                "name": clean_name,
-                "size": written,
-            }
-            rt.phone_transfer_status = {
-                "active": True,
-                "direction": "push",
-                "name": clean_name,
-                "bytes_done": 0,
-                "total_bytes": written,
-            }
-            await ws.send_text(
-                json.dumps(
-                    {
-                        "type": "phone_fs_push",
-                        "transfer_id": transfer_id,
-                        "dir": dir,
-                        "name": clean_name,
-                        "size": written,
-                    }
-                )
-            )
-            res = await asyncio.wait_for(fut, timeout=300.0)
-            return JSONResponse(res)
-        except asyncio.TimeoutError:
-            return JSONResponse({"ok": False, "error": "Sending to phone timed out."}, status_code=504)
         except Exception as exc:
-            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
-        finally:
-            rt.phone_push_transfers.pop(transfer_id, None)
             tmp_path.unlink(missing_ok=True)
             _reset_phone_transfer_status()
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+        status_code, payload = await _relay_push_path(tmp_path, dir, clean_name, written, delete_after=True)
+        return JSONResponse(payload, status_code=status_code)
+
+    @app.get("/api/playlist/status")
+    async def api_playlist_status(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse(rt.playlist.get_status())
+
+    @app.post("/api/playlist/profiles")
+    async def api_playlist_save_profile(request: Request, body: PlaylistProfileRequest) -> JSONResponse:
+        _require_local(request)
+        try:
+            profile = rt.playlist.store.upsert(body.model_dump())
+            return JSONResponse({"ok": True, "profile": profile, "status": rt.playlist.get_status()})
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/api/playlist/select")
+    async def api_playlist_select(request: Request, body: PlaylistIdRequest) -> JSONResponse:
+        _require_local(request)
+        if not rt.playlist.store.set_active(body.id):
+            return JSONResponse({"ok": False, "error": "Playlist not found."}, status_code=404)
+        return JSONResponse({"ok": True, "status": rt.playlist.get_status()})
+
+    @app.delete("/api/playlist/profiles/{profile_id}")
+    async def api_playlist_delete_profile(request: Request, profile_id: str) -> JSONResponse:
+        _require_local(request)
+        if not rt.playlist.store.delete(profile_id):
+            return JSONResponse({"ok": False, "error": "Playlist not found."}, status_code=404)
+        return JSONResponse({"ok": True, "status": rt.playlist.get_status()})
+
+    @app.post("/api/playlist/scan")
+    async def api_playlist_scan(request: Request, body: PlaylistIdRequest) -> JSONResponse:
+        _require_local(request)
+        ok, msg = rt.playlist.start_scan(body.id)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+
+    @app.post("/api/playlist/sync")
+    async def api_playlist_sync(request: Request, body: PlaylistSyncRequest) -> JSONResponse:
+        _require_local(request)
+        ok, msg = rt.playlist.start_sync(body.id, apply_order=body.apply_order)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+
+    @app.post("/api/playlist/reorder")
+    async def api_playlist_reorder(request: Request, body: PlaylistIdRequest) -> JSONResponse:
+        _require_local(request)
+        ok, msg = rt.playlist.start_reorder(body.id)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+
+    @app.post("/api/playlist/add-track")
+    async def api_playlist_add_track(request: Request, body: PlaylistTrackRequest) -> JSONResponse:
+        _require_local(request)
+        try:
+            ok, msg = rt.playlist.start_add_track(
+                url=body.url,
+                local_dir_str=body.local_dir,
+                audio_format=body.audio_format,
+                profile_id=body.profile_id,
+            )
+            return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/api/playlist/cancel")
+    async def api_playlist_cancel(request: Request) -> JSONResponse:
+        _require_local(request)
+        return JSONResponse(rt.playlist.cancel())
+
+    @app.post("/api/playlist/open-dir")
+    async def api_playlist_open_dir(request: Request, body: PlaylistOpenDirRequest) -> JSONResponse:
+        _require_local(request)
+        try:
+            target = validate_local_dir(body.path)
+            target.mkdir(parents=True, exist_ok=True)
+            if os.name == "nt":
+                os.startfile(str(target))
+            return JSONResponse({"ok": True, "path": str(target)})
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @app.post("/api/playlist/phone-preview")
+    async def api_playlist_phone_preview(request: Request, body: PlaylistPhoneRequest) -> JSONResponse:
+        _require_local(request)
+        profile = rt.playlist.store.get(body.id)
+        if not profile:
+            return JSONResponse({"ok": False, "error": "Playlist not found."}, status_code=404)
+        try:
+            local_dir = validate_local_dir(profile["local_dir"])
+            phone_dir = normalize_phone_dir(profile["phone_dir"])
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        status_code, res = await _request_phone_fs_list(phone_dir)
+        if status_code != 200 or not res.get("ok"):
+            err_msg = str(res.get("error") or "Could not list phone folder.")
+            if "not found" in err_msg.lower():
+                err_msg = f"Phone folder does not exist yet: {phone_dir}. Create it on the phone (or pick an existing folder like /storage/emulated/0/Music)."
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "needs_permission": bool(res.get("needs_permission")),
+                    "error": err_msg,
+                },
+                status_code=status_code if status_code != 200 else 400,
+            )
+        m3u_name = ""
+        if profile.get("write_m3u8"):
+            summary = profile.get("last_summary") or {}
+            title = str(summary.get("title") or profile.get("name") or "playlist")
+            m3u_name = sanitize_playlist_m3u_name(title)
+        plan = await asyncio.to_thread(
+            compute_phone_sync_plan,
+            local_dir,
+            res.get("entries") or [],
+            body.skip_renamed_matches,
+            m3u_name,
+        )
+        plan["phone_dir"] = phone_dir
+        plan["profile_id"] = body.id
+        rt.playlist.set_last_phone_plan(plan)
+        return JSONResponse({"ok": True, "plan": plan})
+
+    @app.post("/api/playlist/phone-push")
+    async def api_playlist_phone_push(request: Request, body: PlaylistPhoneRequest) -> JSONResponse:
+        _require_local(request)
+        if rt.active_control_ws is None:
+            return JSONResponse({"ok": False, "error": "Phone is not connected."}, status_code=409)
+        profile = rt.playlist.store.get(body.id)
+        if not profile:
+            return JSONResponse({"ok": False, "error": "Playlist not found."}, status_code=404)
+        try:
+            local_dir = validate_local_dir(profile["local_dir"])
+            phone_dir = normalize_phone_dir(profile["phone_dir"])
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+        status_code, res = await _request_phone_fs_list(phone_dir)
+        if status_code != 200 or not res.get("ok"):
+            err_msg = str(res.get("error") or "Could not list phone folder.")
+            if "not found" in err_msg.lower():
+                err_msg = f"Phone folder does not exist yet: {phone_dir}. Create it on the phone first."
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "needs_permission": bool(res.get("needs_permission")),
+                    "error": err_msg,
+                },
+                status_code=status_code if status_code != 200 else 400,
+            )
+
+        m3u_name = ""
+        if profile.get("write_m3u8"):
+            summary = profile.get("last_summary") or {}
+            title = str(summary.get("title") or profile.get("name") or "playlist")
+            m3u_name = sanitize_playlist_m3u_name(title)
+        plan = await asyncio.to_thread(
+            compute_phone_sync_plan,
+            local_dir,
+            res.get("entries") or [],
+            body.skip_renamed_matches,
+            m3u_name,
+        )
+        plan["phone_dir"] = phone_dir
+        plan["profile_id"] = body.id
+        rt.playlist.set_last_phone_plan(plan)
+
+        queue_items: list[dict[str, Any]] = list(plan["to_push"])
+        if not queue_items:
+            return JSONResponse({"ok": True, "started": False, "message": "Phone folder is already up to date.", "plan": plan})
+
+        if not rt.playlist.begin_external_job("phone_push", body.id, len(queue_items), f"Pushing {len(queue_items)} files to phone..."):
+            return JSONResponse({"ok": False, "error": "Another music sync task is already running."}, status_code=409)
+
+        async def _push_worker() -> None:
+            sent_ok = 0
+            try:
+                rt.playlist.log_external(f"Pushing {len(queue_items)} file(s) to {phone_dir}")
+                for idx, item in enumerate(queue_items, start=1):
+                    if rt.playlist.cancel_requested():
+                        rt.playlist.update_external_job(state="cancelled", current_item="", message="Phone transfer cancelled.")
+                        return
+                    fpath = Path(str(item["path"]))
+                    fname = str(item["name"])
+                    fsize = int(item["size"])
+                    rt.playlist.update_external_job(
+                        current_item=fname,
+                        done_count=idx - 1,
+                        percent=((idx - 1) / len(queue_items)) * 100.0,
+                        message=f"Sending ({idx}/{len(queue_items)}): {fname}",
+                    )
+                    if not fpath.is_file():
+                        rt.playlist.add_external_error(f"Missing local file: {fname}")
+                        continue
+                    code, push_res = await _relay_push_path(fpath, phone_dir, fname, fsize, delete_after=False)
+                    if code == 200 and push_res.get("ok"):
+                        sent_ok += 1
+                    else:
+                        err = str(push_res.get("error") or f"HTTP {code}")
+                        rt.playlist.add_external_error(f"{fname}: {err}")
+                        if push_res.get("needs_permission") or code == 409:
+                            rt.playlist.update_external_job(state="error", current_item="", message=err)
+                            return
+                    rt.playlist.update_external_job(
+                        done_count=idx,
+                        percent=(idx / len(queue_items)) * 100.0,
+                    )
+                msg = f"Phone sync complete: sent {sent_ok}/{len(queue_items)} file(s) to {phone_dir}."
+                rt.playlist.log_external(msg)
+                rt.playlist.update_external_job(state="done", percent=100.0, current_item="", message=msg)
+            except Exception as exc:
+                rt.playlist.add_external_error(str(exc))
+                rt.playlist.update_external_job(state="error", current_item="", message=f"Phone sync failed: {exc}")
+
+        rt.playlist_phone_task = asyncio.create_task(_push_worker())
+        return JSONResponse({"ok": True, "started": True, "message": f"Sending {len(queue_items)} file(s) to phone.", "plan": plan})
 
     @app.post("/api/phone-files/open-downloads")
     async def api_phone_files_open_downloads(request: Request) -> JSONResponse:

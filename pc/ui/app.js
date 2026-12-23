@@ -29,6 +29,9 @@
     if (targetTab.id === "tab-camera") {
       loadPcMediaOutputs();
     }
+    if (targetTab.id === "tab-music") {
+      loadMusicStatus();
+    }
   }
 
   for (const tab of tabs) {
@@ -201,6 +204,53 @@
     phonePermBox: document.getElementById("phone-perm-box"),
     btnPhonePermRetry: document.getElementById("btn-phone-perm-retry"),
     phoneFileList: document.getElementById("phone-file-list"),
+    tabMusic: document.getElementById("tab-music"),
+    musicYtdlpBadge: document.getElementById("music-ytdlp-badge"),
+    musicFfmpegBadge: document.getElementById("music-ffmpeg-badge"),
+    btnMusicNew: document.getElementById("btn-music-new"),
+    btnMusicRefresh: document.getElementById("btn-music-refresh"),
+    musicProfileList: document.getElementById("music-profile-list"),
+    musicFormTitle: document.getElementById("music-form-title"),
+    btnMusicDelete: document.getElementById("btn-music-delete"),
+    inputMusicName: document.getElementById("input-music-name"),
+    inputMusicUrl: document.getElementById("input-music-url"),
+    inputMusicLocalDir: document.getElementById("input-music-local-dir"),
+    btnMusicOpenDir: document.getElementById("btn-music-open-dir"),
+    musicDirChips: document.getElementById("music-dir-chips"),
+    inputMusicPhoneDir: document.getElementById("input-music-phone-dir"),
+    selectMusicFormat: document.getElementById("select-music-format"),
+    toggleMusicOrder: document.getElementById("toggle-music-order"),
+    toggleMusicM3u8: document.getElementById("toggle-music-m3u8"),
+    btnMusicSave: document.getElementById("btn-music-save"),
+    musicFormFeedback: document.getElementById("music-form-feedback"),
+    inputMusicTrackUrl: document.getElementById("input-music-track-url"),
+    btnMusicAddTrack: document.getElementById("btn-music-add-track"),
+    musicTrackFeedback: document.getElementById("music-track-feedback"),
+    musicPhoneBadge: document.getElementById("music-phone-badge"),
+    toggleMusicSkipRenamed: document.getElementById("toggle-music-skip-renamed"),
+    btnMusicPhonePreview: document.getElementById("btn-music-phone-preview"),
+    btnMusicPhonePush: document.getElementById("btn-music-phone-push"),
+    musicPhoneSummary: document.getElementById("music-phone-summary"),
+    musicPhoneFeedback: document.getElementById("music-phone-feedback"),
+    musicJobBadge: document.getElementById("music-job-badge"),
+    btnMusicScan: document.getElementById("btn-music-scan"),
+    btnMusicSync: document.getElementById("btn-music-sync"),
+    btnMusicReorder: document.getElementById("btn-music-reorder"),
+    btnMusicCancel: document.getElementById("btn-music-cancel"),
+    musicProgressBox: document.getElementById("music-progress-box"),
+    musicProgressLabel: document.getElementById("music-progress-label"),
+    musicProgressPct: document.getElementById("music-progress-pct"),
+    musicProgressBar: document.getElementById("music-progress-bar"),
+    musicJobFeedback: document.getElementById("music-job-feedback"),
+    musicStatTotal: document.getElementById("music-stat-total"),
+    musicStatPresent: document.getElementById("music-stat-present"),
+    musicStatMissing: document.getElementById("music-stat-missing"),
+    musicStatOrder: document.getElementById("music-stat-order"),
+    musicStatDupes: document.getElementById("music-stat-dupes"),
+    musicStatExtra: document.getElementById("music-stat-extra"),
+    musicFilterBtns: Array.from(document.querySelectorAll("[data-music-filter]")),
+    musicTrackList: document.getElementById("music-track-list"),
+    musicLogPre: document.getElementById("music-log-pre"),
   };
 
   const MODE_LABELS = {
@@ -701,9 +751,17 @@
       phoneFsLoadedForConn = false;
       els.phoneFsBadge.textContent = "No Connection";
       els.phoneFsBadge.className = "badge";
+      if (els.musicPhoneBadge) {
+        els.musicPhoneBadge.textContent = "No Connection";
+        els.musicPhoneBadge.className = "badge";
+      }
     } else if (!wasPhoneConnected) {
       els.phoneFsBadge.textContent = data.device_name || "Connected";
       els.phoneFsBadge.className = "badge badge-ok";
+      if (els.musicPhoneBadge) {
+        els.musicPhoneBadge.textContent = data.device_name || "Connected";
+        els.musicPhoneBadge.className = "badge badge-ok";
+      }
       if (els.tabPhoneFiles && els.tabPhoneFiles.getAttribute("aria-selected") === "true") {
         loadPhoneFiles(phoneFsPath || "");
       }
@@ -2226,4 +2284,510 @@
   loadPcMediaOutputs();
   refreshAdbDevices();
   connectDashboardWs();
+
+  // ---- YouTube Playlist & Music Sync ----
+  let musicState = null;
+  let musicEditingId = "";
+  let musicFilter = "all";
+  let musicPollTimer = null;
+
+  function setMusicFeedback(el, text, isError = false) {
+    if (!el) return;
+    el.textContent = text || "";
+    el.classList.toggle("err", Boolean(isError && text));
+  }
+
+  function fillMusicForm(profile) {
+    if (!profile) {
+      musicEditingId = "";
+      els.musicFormTitle.textContent = "New Playlist";
+      els.btnMusicDelete.hidden = true;
+      els.inputMusicName.value = "";
+      els.inputMusicUrl.value = "";
+      const dirs = (musicState && musicState.music_dirs) || [];
+      els.inputMusicLocalDir.value = dirs.length ? dirs[0].path : "";
+      els.inputMusicPhoneDir.value = "/storage/emulated/0/Music";
+      els.selectMusicFormat.value = "mp3";
+      els.toggleMusicOrder.checked = true;
+      els.toggleMusicM3u8.checked = true;
+      return;
+    }
+    musicEditingId = profile.id || "";
+    els.musicFormTitle.textContent = `Playlist: ${profile.name || "Untitled"}`;
+    els.btnMusicDelete.hidden = !musicEditingId;
+    els.inputMusicName.value = profile.name || "";
+    els.inputMusicUrl.value = profile.url || "";
+    els.inputMusicLocalDir.value = profile.local_dir || "";
+    els.inputMusicPhoneDir.value = profile.phone_dir || "/storage/emulated/0/Music";
+    els.selectMusicFormat.value = profile.audio_format || "mp3";
+    els.toggleMusicOrder.checked = profile.sync_order !== false;
+    els.toggleMusicM3u8.checked = profile.write_m3u8 !== false;
+  }
+
+  function renderMusicDirChips(dirs) {
+    if (!els.musicDirChips) return;
+    els.musicDirChips.replaceChildren(
+      ...(dirs || []).map((d) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-secondary btn-sm";
+        btn.textContent = d.label;
+        btn.title = d.path;
+        btn.addEventListener("click", () => {
+          els.inputMusicLocalDir.value = d.path;
+        });
+        return btn;
+      })
+    );
+  }
+
+  function renderMusicProfiles(profiles, activeId) {
+    if (!els.musicProfileList) return;
+    if (!profiles || !profiles.length) {
+      const msg = document.createElement("span");
+      msg.className = "muted";
+      msg.textContent = "No saved playlists yet. Paste a YouTube playlist URL below and save it.";
+      els.musicProfileList.replaceChildren(msg);
+      return;
+    }
+    els.musicProfileList.replaceChildren(
+      ...profiles.map((p) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = p.id === activeId ? "music-profile-chip is-active" : "music-profile-chip";
+        const missing = p.last_summary && typeof p.last_summary.missing_count === "number"
+          ? ` (${p.last_summary.missing_count} missing)`
+          : "";
+        btn.textContent = `${p.name}${missing}`;
+        btn.addEventListener("click", async () => {
+          try {
+            const res = await postJson("/api/playlist/select", { id: p.id });
+            if (res.ok && res.status) {
+              applyMusicStatus(res.status, true);
+            }
+          } catch {
+            setMusicFeedback(els.musicFormFeedback, "Could not select playlist.", true);
+          }
+        });
+        return btn;
+      })
+    );
+  }
+
+  function renderMusicPhoneSummary(plan) {
+    if (!els.musicPhoneSummary) return;
+    if (!plan) {
+      els.musicPhoneSummary.hidden = true;
+      return;
+    }
+    els.musicPhoneSummary.hidden = false;
+    els.musicPhoneSummary.classList.toggle("has-warning", Boolean(plan.renamed_conflict_count || plan.phone_list_truncated));
+    const lines = [
+      `Target: ${plan.phone_dir} (${plan.phone_file_count} files on phone, ${plan.local_count} local)`,
+      `Ready to push: ${plan.to_push_count} file(s) (${formatBytes(plan.to_push_bytes || 0)}) · Already identical: ${plan.already_exact_count}`,
+    ];
+    if (plan.renamed_conflict_count > 0) {
+      lines.push(
+        `Heads up: ${plan.renamed_conflict_count} song(s) already exist on the phone under old numbering. ` +
+        (plan.skip_renamed_matches
+          ? "They are skipped to avoid duplicates. Clear old copies or use a new folder on the phone for clean ordering."
+          : "They WILL be pushed under the new numbers, creating duplicate copies on the phone.")
+      );
+    }
+    if (plan.phone_list_truncated) {
+      lines.push("Warning: Phone folder listing is capped at 500 entries.");
+    }
+    els.musicPhoneSummary.replaceChildren(
+      ...lines.map((txt) => {
+        const div = document.createElement("div");
+        div.textContent = txt;
+        return div;
+      })
+    );
+  }
+
+  function renderMusicTrackRow(indexText, title, subText, badgeText, badgeClass) {
+    const row = document.createElement("div");
+    row.className = "phone-file-row";
+    const main = document.createElement("div");
+    main.className = "phone-file-main";
+    const kind = document.createElement("span");
+    kind.className = "phone-file-kind tabular";
+    kind.textContent = indexText;
+    const meta = document.createElement("div");
+    meta.className = "phone-file-meta";
+    const nameEl = document.createElement("span");
+    nameEl.className = "phone-file-name";
+    nameEl.textContent = title;
+    const subEl = document.createElement("span");
+    subEl.className = "phone-file-sub";
+    subEl.textContent = subText;
+    meta.append(nameEl, subEl);
+    main.append(kind, meta);
+    const badge = document.createElement("span");
+    badge.className = `music-track-badge ${badgeClass}`;
+    badge.textContent = badgeText;
+    row.append(main, badge);
+    return row;
+  }
+
+  function renderMusicTracks(scan) {
+    if (!els.musicTrackList) return;
+    if (!scan) {
+      els.musicStatTotal.textContent = "—";
+      els.musicStatPresent.textContent = "—";
+      els.musicStatMissing.textContent = "—";
+      els.musicStatOrder.textContent = "—";
+      els.musicStatDupes.textContent = "—";
+      els.musicStatExtra.textContent = "—";
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.textContent = "Save or select a playlist, then click Scan to compare with your local folder.";
+      els.musicTrackList.replaceChildren(empty);
+      return;
+    }
+
+    els.musicStatTotal.textContent = String(scan.total || 0);
+    els.musicStatPresent.textContent = String(scan.matched_count || 0);
+    els.musicStatMissing.textContent = String(scan.missing_count || 0);
+    els.musicStatOrder.textContent = String(scan.order_mismatch_count || 0);
+    els.musicStatDupes.textContent = String(scan.duplicate_count || 0);
+    els.musicStatExtra.textContent = String(scan.extra_count || 0);
+
+    const rows = [];
+    if (musicFilter === "dupes") {
+      for (const d of scan.duplicates || []) {
+        rows.push(renderMusicTrackRow("DUP", d.id, (d.files || []).join("  |  "), `${(d.files || []).length}x`, "is-error"));
+      }
+    } else if (musicFilter === "extra") {
+      for (const ex of scan.extra_local || []) {
+        const sub = ex.reason === "no_embedded_id" ? "No embedded YouTube ID" : `YouTube ID ${ex.id} not in playlist`;
+        rows.push(renderMusicTrackRow("LOC", ex.name, sub, "Local Only", "is-missing"));
+      }
+    } else {
+      for (const it of scan.items || []) {
+        if (musicFilter === "missing" && it.status !== "missing") continue;
+        if (musicFilter === "order" && !it.needs_rename) continue;
+        if (musicFilter === "present" && it.status !== "present") continue;
+        if (musicFilter === "unavailable" && it.status !== "unavailable") continue;
+
+        let badge = "Present";
+        let cls = "is-present";
+        let sub = it.matched_file || "";
+        if (it.status === "missing") {
+          badge = "Missing";
+          cls = "is-missing";
+          sub = it.target_name ? `Will save as: ${it.target_name}` : `ID: ${it.id}`;
+        } else if (it.status === "unavailable") {
+          badge = "Unavailable";
+          cls = "is-error";
+          sub = "Private or deleted on YouTube";
+        } else if (it.needs_rename) {
+          badge = "Reorder";
+          cls = "is-missing";
+          sub = `${it.matched_file} -> ${it.target_name}`;
+        } else if (it.matched_by === "title") {
+          sub = `${it.matched_file} (matched by title)`;
+        }
+        rows.push(renderMusicTrackRow(`#${String(it.index).padStart(scan.pad || 2, "0")}`, it.title, sub, badge, cls));
+      }
+    }
+
+    if (!rows.length) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.textContent = "No tracks match this filter.";
+      els.musicTrackList.replaceChildren(empty);
+      return;
+    }
+    els.musicTrackList.replaceChildren(...rows);
+  }
+
+  function applyMusicStatus(data, forceFillForm = false) {
+    musicState = data;
+    const tools = data.tools || {};
+    if (els.musicYtdlpBadge) {
+      els.musicYtdlpBadge.textContent = tools.ytdlp_ready ? "yt-dlp ready" : "yt-dlp missing";
+      els.musicYtdlpBadge.className = tools.ytdlp_ready ? "badge badge-ok" : "badge badge-amber";
+    }
+    if (els.musicFfmpegBadge) {
+      els.musicFfmpegBadge.textContent = tools.ffmpeg_ready ? "ffmpeg ready" : "ffmpeg missing";
+      els.musicFfmpegBadge.className = tools.ffmpeg_ready ? "badge badge-ok" : "badge badge-amber";
+    }
+    if (els.musicPhoneBadge) {
+      els.musicPhoneBadge.textContent = phoneConnected ? "Connected" : "No Connection";
+      els.musicPhoneBadge.className = phoneConnected ? "badge badge-ok" : "badge";
+    }
+
+    renderMusicDirChips(data.music_dirs || []);
+    const profiles = data.profiles || [];
+    const activeId = data.active_id || "";
+    renderMusicProfiles(profiles, activeId);
+    const activeProfile = profiles.find((p) => p.id === activeId) || null;
+    if (forceFillForm || (!musicEditingId && activeProfile && !els.inputMusicUrl.value)) {
+      fillMusicForm(activeProfile);
+    }
+
+    const job = data.job || {};
+    const busy = Boolean(job.busy);
+    if (els.musicJobBadge) {
+      const labelMap = {
+        idle: "Idle",
+        running: job.action ? `Running: ${job.action}` : "Running",
+        done: "Done",
+        cancelled: "Cancelled",
+        error: "Error",
+      };
+      els.musicJobBadge.textContent = labelMap[job.state] || "Idle";
+      els.musicJobBadge.className =
+        job.state === "running"
+          ? "badge badge-amber"
+          : job.state === "done"
+            ? "badge badge-ok"
+            : job.state === "error"
+              ? "badge badge-amber"
+              : "badge";
+    }
+    for (const btn of [els.btnMusicScan, els.btnMusicSync, els.btnMusicReorder, els.btnMusicAddTrack, els.btnMusicPhonePush]) {
+      if (btn) btn.disabled = busy;
+    }
+    if (els.btnMusicCancel) els.btnMusicCancel.hidden = !busy;
+    if (els.musicProgressBox) {
+      els.musicProgressBox.hidden = !busy;
+      if (busy) {
+        els.musicProgressLabel.textContent = job.message || "Working...";
+        els.musicProgressPct.textContent = `${Math.round(job.percent || 0)}%`;
+        els.musicProgressBar.value = Math.max(0, Math.min(100, Number(job.percent || 0)));
+      }
+    }
+    if (job.message) {
+      setMusicFeedback(els.musicJobFeedback, job.message, job.state === "error");
+    }
+    if (els.musicLogPre) {
+      const logLines = [...(job.logs || [])];
+      if ((job.errors || []).length) {
+        logLines.push("--- Errors ---", ...(job.errors || []));
+      }
+      els.musicLogPre.textContent = logLines.join("\n");
+    }
+
+    const scan = data.last_scan && (!activeId || data.last_scan.profile_id === activeId) ? data.last_scan : null;
+    renderMusicTracks(scan);
+    if (data.last_phone_plan && (!activeId || data.last_phone_plan.profile_id === activeId)) {
+      renderMusicPhoneSummary(data.last_phone_plan);
+    }
+
+    if (busy && !musicPollTimer) {
+      musicPollTimer = setInterval(() => loadMusicStatus(), 750);
+    } else if (!busy && musicPollTimer) {
+      clearInterval(musicPollTimer);
+      musicPollTimer = null;
+    }
+  }
+
+  async function loadMusicStatus(forceFillForm = false) {
+    try {
+      const res = await fetch("/api/playlist/status");
+      const data = await res.json();
+      applyMusicStatus(data, forceFillForm);
+    } catch {
+      setMusicFeedback(els.musicJobFeedback, "Could not load playlist sync status.", true);
+    }
+  }
+
+  function currentMusicProfileId() {
+    return (musicState && musicState.active_id) || musicEditingId || "";
+  }
+
+  if (els.btnMusicNew) {
+    els.btnMusicNew.addEventListener("click", () => {
+      fillMusicForm(null);
+      setMusicFeedback(els.musicFormFeedback, "");
+      els.inputMusicName.focus();
+    });
+  }
+  if (els.btnMusicRefresh) {
+    els.btnMusicRefresh.addEventListener("click", () => loadMusicStatus(false));
+  }
+  if (els.btnMusicSave) {
+    els.btnMusicSave.addEventListener("click", async () => {
+      setMusicFeedback(els.musicFormFeedback, "");
+      try {
+        const res = await postJson("/api/playlist/profiles", {
+          id: musicEditingId || null,
+          name: els.inputMusicName.value.trim() || "Playlist",
+          url: els.inputMusicUrl.value.trim(),
+          local_dir: els.inputMusicLocalDir.value.trim(),
+          phone_dir: els.inputMusicPhoneDir.value.trim() || "/storage/emulated/0/Music",
+          audio_format: els.selectMusicFormat.value || "mp3",
+          sync_order: Boolean(els.toggleMusicOrder.checked),
+          write_m3u8: Boolean(els.toggleMusicM3u8.checked),
+        });
+        if (!res.ok) {
+          setMusicFeedback(els.musicFormFeedback, res.error || "Could not save playlist.", true);
+          return;
+        }
+        applyMusicStatus(res.status, true);
+        setMusicFeedback(els.musicFormFeedback, `Saved "${res.profile.name}".`);
+      } catch {
+        setMusicFeedback(els.musicFormFeedback, "Could not save playlist.", true);
+      }
+    });
+  }
+  if (els.btnMusicDelete) {
+    els.btnMusicDelete.addEventListener("click", async () => {
+      if (!musicEditingId) return;
+      try {
+        const resp = await fetch(`/api/playlist/profiles/${encodeURIComponent(musicEditingId)}`, { method: "DELETE" });
+        const data = await resp.json();
+        if (!data.ok) {
+          setMusicFeedback(els.musicFormFeedback, data.error || "Delete failed.", true);
+          return;
+        }
+        applyMusicStatus(data.status, true);
+        setMusicFeedback(els.musicFormFeedback, "Playlist removed.");
+      } catch {
+        setMusicFeedback(els.musicFormFeedback, "Delete failed.", true);
+      }
+    });
+  }
+  if (els.btnMusicOpenDir) {
+    els.btnMusicOpenDir.addEventListener("click", async () => {
+      const path = els.inputMusicLocalDir.value.trim();
+      if (!path) return;
+      const res = await postJson("/api/playlist/open-dir", { path });
+      if (!res.ok) {
+        setMusicFeedback(els.musicFormFeedback, res.error || "Could not open folder.", true);
+      }
+    });
+  }
+  if (els.btnMusicScan) {
+    els.btnMusicScan.addEventListener("click", async () => {
+      const id = currentMusicProfileId();
+      if (!id) {
+        setMusicFeedback(els.musicJobFeedback, "Save a playlist first.", true);
+        return;
+      }
+      const res = await postJson("/api/playlist/scan", { id });
+      setMusicFeedback(els.musicJobFeedback, res.message || res.error, !res.ok);
+      loadMusicStatus(false);
+    });
+  }
+  if (els.btnMusicSync) {
+    els.btnMusicSync.addEventListener("click", async () => {
+      const id = currentMusicProfileId();
+      if (!id) {
+        setMusicFeedback(els.musicJobFeedback, "Save a playlist first.", true);
+        return;
+      }
+      const res = await postJson("/api/playlist/sync", {
+        id,
+        apply_order: Boolean(els.toggleMusicOrder.checked),
+      });
+      setMusicFeedback(els.musicJobFeedback, res.message || res.error, !res.ok);
+      loadMusicStatus(false);
+    });
+  }
+  if (els.btnMusicReorder) {
+    els.btnMusicReorder.addEventListener("click", async () => {
+      const id = currentMusicProfileId();
+      if (!id) {
+        setMusicFeedback(els.musicJobFeedback, "Save a playlist first.", true);
+        return;
+      }
+      const res = await postJson("/api/playlist/reorder", { id });
+      setMusicFeedback(els.musicJobFeedback, res.message || res.error, !res.ok);
+      loadMusicStatus(false);
+    });
+  }
+  if (els.btnMusicCancel) {
+    els.btnMusicCancel.addEventListener("click", async () => {
+      await postJson("/api/playlist/cancel", {});
+      loadMusicStatus(false);
+    });
+  }
+  if (els.btnMusicAddTrack) {
+    els.btnMusicAddTrack.addEventListener("click", async () => {
+      setMusicFeedback(els.musicTrackFeedback, "");
+      const url = els.inputMusicTrackUrl.value.trim();
+      const localDir = els.inputMusicLocalDir.value.trim();
+      if (!url || !localDir) {
+        setMusicFeedback(els.musicTrackFeedback, "Enter a song URL and PC folder first.", true);
+        return;
+      }
+      const res = await postJson("/api/playlist/add-track", {
+        url,
+        local_dir: localDir,
+        audio_format: els.selectMusicFormat.value || "mp3",
+        profile_id: currentMusicProfileId(),
+      });
+      setMusicFeedback(els.musicTrackFeedback, res.message || res.error, !res.ok);
+      if (res.ok) {
+        els.inputMusicTrackUrl.value = "";
+        loadMusicStatus(false);
+      }
+    });
+  }
+  if (els.btnMusicPhonePreview) {
+    els.btnMusicPhonePreview.addEventListener("click", async () => {
+      const id = currentMusicProfileId();
+      if (!id) {
+        setMusicFeedback(els.musicPhoneFeedback, "Save a playlist first.", true);
+        return;
+      }
+      setMusicFeedback(els.musicPhoneFeedback, "Checking phone folder...");
+      try {
+        const res = await postJson("/api/playlist/phone-preview", {
+          id,
+          skip_renamed_matches: Boolean(els.toggleMusicSkipRenamed.checked),
+        });
+        if (!res.ok) {
+          setMusicFeedback(els.musicPhoneFeedback, res.error || "Could not check phone folder.", true);
+          return;
+        }
+        renderMusicPhoneSummary(res.plan);
+        setMusicFeedback(els.musicPhoneFeedback, `Preview ready: ${res.plan.to_push_count} file(s) to push.`);
+      } catch {
+        setMusicFeedback(els.musicPhoneFeedback, "Could not reach phone.", true);
+      }
+    });
+  }
+  if (els.btnMusicPhonePush) {
+    els.btnMusicPhonePush.addEventListener("click", async () => {
+      const id = currentMusicProfileId();
+      if (!id) {
+        setMusicFeedback(els.musicPhoneFeedback, "Save a playlist first.", true);
+        return;
+      }
+      setMusicFeedback(els.musicPhoneFeedback, "Preparing phone sync...");
+      try {
+        const res = await postJson("/api/playlist/phone-push", {
+          id,
+          skip_renamed_matches: Boolean(els.toggleMusicSkipRenamed.checked),
+        });
+        if (!res.ok) {
+          setMusicFeedback(els.musicPhoneFeedback, res.error || "Phone sync failed.", true);
+          return;
+        }
+        if (res.plan) renderMusicPhoneSummary(res.plan);
+        setMusicFeedback(els.musicPhoneFeedback, res.message || "Phone sync started.");
+        loadMusicStatus(false);
+      } catch {
+        setMusicFeedback(els.musicPhoneFeedback, "Phone sync failed.", true);
+      }
+    });
+  }
+  for (const btn of els.musicFilterBtns) {
+    btn.addEventListener("click", () => {
+      musicFilter = btn.dataset.musicFilter || "all";
+      for (const other of els.musicFilterBtns) {
+        other.classList.toggle("is-active", other === btn);
+      }
+      const activeId = currentMusicProfileId();
+      const scan = musicState && musicState.last_scan && (!activeId || musicState.last_scan.profile_id === activeId)
+        ? musicState.last_scan
+        : null;
+      renderMusicTracks(scan);
+    });
+  }
 })();
