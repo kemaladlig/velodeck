@@ -19,6 +19,8 @@ from server.paired_devices import PairedDeviceStore
 from server.playlist_sync import (
     PlaylistStore,
     PlaylistSyncManager,
+    _cleanup_new_artifacts,
+    _parse_progress_line,
     build_scan_report,
     compute_phone_sync_plan,
     extract_youtube_id,
@@ -193,6 +195,21 @@ def test_write_m3u8_and_phone_sync_plan(tmp_path: Path) -> None:
         "fav.m3u8",
     ]
 
+    # Duplicate YouTube ID on PC should never push both copies, and matching subfolder is flagged.
+    _write_fake_mp3(tmp_path / "NA - New Song.mp3", "11111111111")
+    plan_dedup = compute_phone_sync_plan(
+        tmp_path,
+        [{"name": tmp_path.name, "is_dir": True}],
+        skip_renamed_matches=True,
+    )
+    assert plan_dedup["skipped_local_dupe_count"] == 1
+    assert plan_dedup["matching_subfolder"] == tmp_path.name
+    assert [x["name"] for x in plan_dedup["to_push"]] == [
+        "001 - New Song.mp3",
+        "002 - Exact Song.mp3",
+        "003 - Moved Song.mp3",
+    ]
+
 
 def test_playlist_api_crud_and_guards(tmp_path: Path) -> None:
     music_dir = tmp_path / "Music" / "fav"
@@ -238,3 +255,53 @@ def test_playlist_api_crud_and_guards(tmp_path: Path) -> None:
     deleted = client.delete(f"/api/playlist/profiles/{prof['id']}")
     assert deleted.status_code == 200
     assert deleted.json()["status"]["profiles"] == []
+
+
+def test_parse_progress_line_and_artifact_cleanup(tmp_path: Path) -> None:
+    assert _parse_progress_line("VDPROG|500|1000|NA| 50.0%| 2.40MiB/s|00:05") == (50.0, "2.40MiB/s", "00:05")
+    assert _parse_progress_line("VDPROG|250|NA|1000|NA|Unknown B/s|Unknown") == (25.0, "", "")
+    assert _parse_progress_line("VDPROG|0|NA|NA|NA|NA|NA") == (None, "", "")
+    assert _parse_progress_line("[download] 100%") is None
+
+    keep_jpg = tmp_path / "existing.jpg"
+    keep_mp3 = tmp_path / "song.mp3"
+    keep_jpg.write_bytes(b"old")
+    keep_mp3.write_bytes(b"audio")
+    before = {p.name for p in tmp_path.iterdir()}
+
+    orphan_jpg = tmp_path / "002 - Failed.jpg"
+    orphan_part = tmp_path / "002 - Failed.webm.part"
+    new_mp3 = tmp_path / "003 - Good.mp3"
+    orphan_jpg.write_bytes(b"thumb")
+    orphan_part.write_bytes(b"partial")
+    new_mp3.write_bytes(b"ok")
+
+    _cleanup_new_artifacts(tmp_path, before)
+    assert keep_jpg.exists()
+    assert keep_mp3.exists()
+    assert new_mp3.exists()
+    assert not orphan_jpg.exists()
+    assert not orphan_part.exists()
+
+
+def test_playlist_status_phone_push_live_progress(tmp_path: Path) -> None:
+    rt = VeloDeckRuntime(
+        state=SessionState(udp_port=-1),
+        paired_devices=PairedDeviceStore(tmp_path / "devices.json"),
+        custom_presets=CustomRacePresetStore(tmp_path / "presets.json"),
+    )
+    rt.playlist = PlaylistSyncManager(store=PlaylistStore(tmp_path / "playlists.json"))
+    assert rt.playlist.begin_external_job("phone_push", "pl_1", 4, "Sending (2/4)...")
+    rt.playlist.update_external_job(done_count=1, total_count=4)
+    rt.phone_transfer_status = {
+        "active": True,
+        "direction": "push",
+        "name": "track2.mp3",
+        "bytes_done": 500,
+        "total_bytes": 1000,
+    }
+    client = TestClient(create_app(rt))
+    job = client.get("/api/playlist/status").json()["job"]
+    assert job["track_percent"] == 50.0
+    assert job["percent"] == 37.5
+    assert job["stage"] == "Sending to phone..."

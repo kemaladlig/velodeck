@@ -42,8 +42,9 @@ _NOISE_TAG_RE = re.compile(
 )
 _NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
 _MULTI_SPACE_RE = re.compile(r"\s+")
-_PROGRESS_RE = re.compile(r"^VDPROG\|([^|]*)\|([^|]*)\|(.*)$")
+_PROGRESS_RE = re.compile(r"^VDPROG\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$")
 _NUMERIC_PCT_RE = re.compile(r"(\d+(?:\.\d+)?)")
+_TEMP_ARTIFACT_EXTS = frozenset({".jpg", ".jpeg", ".webp", ".png", ".part", ".ytdl", ".temp"})
 _UNAVAILABLE_TITLES = frozenset({"[private video]", "[deleted video]", "[unavailable]"})
 _META_SCAN_BYTES = 262_144
 _MAX_LOGS = 80
@@ -635,7 +636,31 @@ def compute_phone_sync_plan(
     m3u8_name: str = "",
 ) -> dict[str, Any]:
     """Compare PC audio files (+ optional .m3u8) with a phone folder listing."""
-    pc_files = scan_local_audio_files(local_dir)
+    raw_pc_audio = scan_local_audio_files(local_dir)
+    # Deduplicate PC files sharing the same embedded YouTube ID so duplicates never sync to phone.
+    audio_by_id: dict[str, list[Path]] = {}
+    pc_no_id: list[Path] = []
+    for f in raw_pc_audio:
+        vid = extract_youtube_id(f)
+        if vid:
+            audio_by_id.setdefault(vid, []).append(f)
+        else:
+            pc_no_id.append(f)
+
+    pc_files: list[Path] = []
+    skipped_local_dupes: list[str] = []
+    for _vid, group in audio_by_id.items():
+        if len(group) == 1:
+            pc_files.append(group[0])
+        else:
+            canonical = _choose_canonical_file(group, 1, 3)
+            pc_files.append(canonical)
+            for other in group:
+                if other != canonical:
+                    skipped_local_dupes.append(other.name)
+    pc_files.extend(pc_no_id)
+    pc_files.sort(key=lambda p: p.name.casefold())
+
     if m3u8_name:
         m3u_path = local_dir / sanitize_filename(m3u8_name)
         if m3u_path.is_file():
@@ -646,6 +671,15 @@ def compute_phone_sync_plan(
         for e in phone_entries
         if isinstance(e, dict) and not e.get("is_dir") and e.get("name")
     ]
+    phone_dirs = [
+        str(e.get("name") or "")
+        for e in phone_entries
+        if isinstance(e, dict) and e.get("is_dir") and e.get("name")
+    ]
+    matching_subfolder = next(
+        (d for d in phone_dirs if d.casefold() == local_dir.name.casefold()),
+        "",
+    )
     phone_exact = {n.casefold(): n for n in phone_files}
     phone_by_base: dict[str, list[str]] = {}
     for n in phone_files:
@@ -653,6 +687,7 @@ def compute_phone_sync_plan(
             base_key = normalize_title(n, is_filename=True)
             if base_key:
                 phone_by_base.setdefault(base_key, []).append(n)
+    existing_phone_dupes = sum(1 for names in phone_by_base.values() if len(names) > 1)
 
     to_push: list[dict[str, Any]] = []
     already_exact: list[str] = []
@@ -661,8 +696,7 @@ def compute_phone_sync_plan(
     for f in pc_files:
         fkey = f.name.casefold()
         if fkey in phone_exact:
-            # Always overwrite/skip decision: .m3u8 is small and PhoneFileProvider renames collisions,
-            # so skip exact matches here to avoid creating *_1 duplicates on the phone.
+            # Skip exact matches because PhoneFileProvider renames collisions into *_1 copies.
             already_exact.append(f.name)
             continue
 
@@ -684,6 +718,10 @@ def compute_phone_sync_plan(
         "local_count": len(pc_files),
         "phone_file_count": len(phone_files),
         "phone_list_truncated": len(phone_entries) >= 500,
+        "matching_subfolder": matching_subfolder,
+        "skipped_local_dupes": skipped_local_dupes,
+        "skipped_local_dupe_count": len(skipped_local_dupes),
+        "existing_phone_dupe_groups": existing_phone_dupes,
         "to_push": to_push,
         "to_push_count": len(to_push),
         "to_push_bytes": sum(int(item["size"]) for item in to_push),
@@ -840,12 +878,52 @@ def _parse_pct(raw: str) -> float | None:
         return None
 
 
+def _parse_progress_line(line: str) -> tuple[float | None, str, str] | None:
+    """Parse VDPROG progress line into (percent_0_100, speed, eta)."""
+    m = _PROGRESS_RE.match(line)
+    if not m:
+        return None
+    dl_s, tot_s, est_s, pct_s, speed_s, eta_s = (g.strip() for g in m.groups())
+    pct = _parse_pct(pct_s)
+    if pct is None:
+        try:
+            dl_b = float(dl_s)
+            total_b = float(tot_s) if tot_s and tot_s != "NA" else float(est_s)
+            if total_b > 0:
+                pct = max(0.0, min(100.0, (dl_b / total_b) * 100.0))
+        except ValueError:
+            pct = None
+    speed = "" if speed_s in ("", "NA", "Unknown", "Unknown B/s") else speed_s
+    eta = "" if eta_s in ("", "NA", "Unknown") else eta_s
+    return pct, speed, eta
+
+
+def _cleanup_new_artifacts(local_dir: Path, before_names: set[str]) -> None:
+    """Remove orphaned thumbnail/part files created by a failed or cancelled yt-dlp run."""
+    try:
+        for entry in list(local_dir.iterdir()):
+            if entry.name in before_names or not entry.is_file():
+                continue
+            low = entry.name.lower()
+            if entry.suffix.lower() in _TEMP_ARTIFACT_EXTS or low.endswith(".part"):
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 @dataclass
 class _JobSnapshot:
     state: str = "idle"
     action: str = ""
     profile_id: str = ""
     percent: float = 0.0
+    track_percent: float = 0.0
+    track_speed: str = ""
+    track_eta: str = ""
+    stage: str = ""
     done_count: int = 0
     total_count: int = 0
     current_item: str = ""
@@ -945,6 +1023,10 @@ class PlaylistSyncManager:
                 "action": self._job.action,
                 "profile_id": self._job.profile_id,
                 "percent": round(self._job.percent, 1),
+                "track_percent": round(self._job.track_percent, 1),
+                "track_speed": self._job.track_speed,
+                "track_eta": self._job.track_eta,
+                "stage": self._job.stage,
                 "done_count": self._job.done_count,
                 "total_count": self._job.total_count,
                 "current_item": self._job.current_item,
@@ -1031,10 +1113,11 @@ class PlaylistSyncManager:
         local_dir: Path,
         output_template: str,
         audio_format: str,
-        on_percent: Callable[[float], None],
+        on_progress: Callable[[str, float, str, str], None],
     ) -> tuple[bool, str, str]:
         """Download one video as tagged audio; returns (ok, filepath, error)."""
         local_dir.mkdir(parents=True, exist_ok=True)
+        before_all = {p.name for p in local_dir.iterdir()} if local_dir.is_dir() else set()
         before_files = {p.name: p for p in scan_local_audio_files(local_dir)}
         out_path = str(local_dir / output_template)
         args = _build_ytdlp_base_args(ytdlp, ffmpeg, node) + [
@@ -1051,8 +1134,9 @@ class PlaylistSyncManager:
             "--windows-filenames",
             "--no-overwrites",
             "--newline",
+            "--progress",
             "--progress-template",
-            "download:VDPROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+            "download:VDPROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
             "--print",
             "after_move:VDFILE|%(filepath)s",
             "-o",
@@ -1060,13 +1144,18 @@ class PlaylistSyncManager:
             "--",
             video_url,
         ]
+        # Force unbuffered stdout so yt-dlp progress lines stream live over pipes on Windows.
+        sub_env = dict(os.environ)
+        sub_env["PYTHONUNBUFFERED"] = "1"
         proc = subprocess.Popen(
             args,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            bufsize=1,
             encoding="utf-8",
             errors="replace",
+            env=sub_env,
             creationflags=_CREATE_NO_WINDOW,
         )
         with self._lock:
@@ -1074,6 +1163,8 @@ class PlaylistSyncManager:
 
         downloaded_path = ""
         last_err_line = ""
+        fmt_upper = audio_format.upper()
+        on_progress("Fetching info...", 0.0, "", "")
         try:
             assert proc.stdout is not None
             for raw_line in proc.stdout:
@@ -1083,20 +1174,30 @@ class PlaylistSyncManager:
                 line = raw_line.strip()
                 if not line:
                     continue
-                prog_m = _PROGRESS_RE.match(line)
-                if prog_m:
-                    pct = _parse_pct(prog_m.group(1))
+                prog = _parse_progress_line(line)
+                if prog is not None:
+                    pct, speed, eta = prog
                     if pct is not None:
-                        on_percent(pct)
+                        on_progress("Downloading...", pct, speed, eta)
                     continue
                 if line.startswith("VDFILE|"):
                     downloaded_path = line[7:].strip()
+                    continue
+                if line.startswith("[info] Downloading video thumbnail") or line.startswith("[ThumbnailsConvertor]"):
+                    on_progress("Preparing cover art...", 3.0, "", "")
+                    continue
+                if line.startswith("[ExtractAudio]"):
+                    on_progress(f"Converting to {fmt_upper}...", 100.0, "", "")
+                    continue
+                if line.startswith("[Metadata]") or line.startswith("[EmbedThumbnail]"):
+                    on_progress("Embedding tags & cover art...", 100.0, "", "")
                     continue
                 if line.startswith("ERROR:"):
                     last_err_line = line[6:].strip()
             rc = proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
             proc.kill()
+            _cleanup_new_artifacts(local_dir, before_all)
             return False, "", "Download timed out."
         finally:
             with self._lock:
@@ -1104,8 +1205,10 @@ class PlaylistSyncManager:
                     self._active_proc = None
 
         if self._cancel_event.is_set():
+            _cleanup_new_artifacts(local_dir, before_all)
             return False, "", "Cancelled."
         if rc != 0:
+            _cleanup_new_artifacts(local_dir, before_all)
             return False, "", last_err_line or f"yt-dlp exited with code {rc}."
         if not downloaded_path:
             after_files = scan_local_audio_files(local_dir)
@@ -1219,9 +1322,23 @@ class PlaylistSyncManager:
                         else "%(title).155B.%(ext)s"
                     )
 
-                    def _on_pct(file_pct: float, pos: int = idx_pos) -> None:
-                        overall = ((pos - 1) + (file_pct / 100.0)) / max(1, total_steps) * 100.0
-                        self._update_job(percent=overall)
+                    def _on_prog(stage: str, file_pct: float, speed: str, eta: str, pos: int = idx_pos) -> None:
+                        if stage.startswith("Converting"):
+                            weight = 0.90
+                        elif stage.startswith("Embedding"):
+                            weight = 0.96
+                        elif stage.startswith("Downloading"):
+                            weight = 0.06 + (file_pct / 100.0) * 0.80
+                        else:
+                            weight = 0.04
+                        overall = ((pos - 1) + weight) / max(1, total_steps) * 100.0
+                        self._update_job(
+                            percent=overall,
+                            track_percent=file_pct,
+                            track_speed=speed,
+                            track_eta=eta,
+                            stage=stage,
+                        )
 
                     ok, fpath, err = self._download_single_video(
                         ytdlp=ytdlp,
@@ -1231,16 +1348,17 @@ class PlaylistSyncManager:
                         local_dir=local_dir,
                         output_template=tmpl,
                         audio_format=fmt,
-                        on_percent=_on_pct,
+                        on_progress=_on_prog,
                     )
                     if self._cancel_event.is_set():
                         raise InterruptedError("Cancelled.")
+                    done_overall = (idx_pos / max(1, total_steps)) * 100.0
                     if ok:
                         downloaded_ok += 1
-                        self._update_job(done_count=idx_pos, last_downloaded_path=fpath)
+                        self._update_job(done_count=idx_pos, percent=done_overall, last_downloaded_path=fpath)
                     else:
                         self._add_error(f"#{pl_idx} {title} ({vid}): {err}")
-                        self._update_job(done_count=idx_pos)
+                        self._update_job(done_count=idx_pos, percent=done_overall)
 
                 final_report = build_scan_report(meta, local_dir, sync_order=do_order)
                 final_report["profile_id"] = profile_id
@@ -1272,7 +1390,7 @@ class PlaylistSyncManager:
                     f"Now {final_report['matched_count']}/{final_report['total']} present."
                 )
                 self._log(msg)
-                self._update_job(state="done", percent=100.0, current_item="", message=msg)
+                self._update_job(state="done", percent=100.0, track_percent=100.0, track_speed="", track_eta="", stage="", current_item="", message=msg)
             except InterruptedError:
                 self._update_job(state="cancelled", current_item="", message="Sync cancelled.")
             except Exception as exc:
@@ -1347,7 +1465,24 @@ class PlaylistSyncManager:
                         )
                         return
 
-                self._update_job(message="Downloading track...", current_item=parsed["url"])
+                def _on_track_prog(stage: str, file_pct: float, speed: str, eta: str) -> None:
+                    if stage.startswith("Converting"):
+                        overall = 90.0
+                    elif stage.startswith("Embedding"):
+                        overall = 96.0
+                    elif stage.startswith("Downloading"):
+                        overall = 6.0 + (file_pct / 100.0) * 80.0
+                    else:
+                        overall = 4.0
+                    self._update_job(
+                        percent=overall,
+                        track_percent=file_pct,
+                        track_speed=speed,
+                        track_eta=eta,
+                        stage=stage,
+                    )
+
+                self._update_job(message="Downloading track...", current_item=parsed["url"], total_count=1, done_count=0)
                 self._log(f"Downloading single track {parsed['url']} -> {local_dir}")
                 ok, fpath, err = self._download_single_video(
                     ytdlp=ytdlp,
@@ -1357,7 +1492,7 @@ class PlaylistSyncManager:
                     local_dir=local_dir,
                     output_template="%(title).155B.%(ext)s",
                     audio_format=fmt,
-                    on_percent=lambda pct: self._update_job(percent=pct),
+                    on_progress=_on_track_prog,
                 )
                 if self._cancel_event.is_set():
                     raise InterruptedError("Cancelled.")

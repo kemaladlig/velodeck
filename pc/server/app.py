@@ -1165,7 +1165,20 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
     @app.get("/api/playlist/status")
     async def api_playlist_status(request: Request) -> JSONResponse:
         _require_local(request)
-        return JSONResponse(rt.playlist.get_status())
+        status = rt.playlist.get_status()
+        job = status.get("job")
+        if isinstance(job, dict) and job.get("busy") and job.get("action") == "phone_push":
+            pt = rt.phone_transfer_status
+            total_b = int(pt.get("total_bytes") or 0)
+            done_b = int(pt.get("bytes_done") or 0)
+            if pt.get("active") and total_b > 0:
+                file_pct = min(100.0, (done_b / total_b) * 100.0)
+                done_c = int(job.get("done_count") or 0)
+                total_c = max(1, int(job.get("total_count") or 1))
+                job["track_percent"] = round(file_pct, 1)
+                job["percent"] = round(min(100.0, ((done_c + file_pct / 100.0) / total_c) * 100.0), 1)
+                job["stage"] = "Sending to phone..."
+        return JSONResponse(status)
 
     @app.post("/api/playlist/profiles")
     async def api_playlist_save_profile(request: Request, body: PlaylistProfileRequest) -> JSONResponse:
@@ -1277,6 +1290,14 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         )
         plan["phone_dir"] = phone_dir
         plan["profile_id"] = body.id
+        match_sub = str(plan.get("matching_subfolder") or "")
+        if match_sub:
+            sub_path = f"{phone_dir.rstrip('/')}/{match_sub}"
+            sub_code, sub_res = await _request_phone_fs_list(sub_path)
+            if sub_code == 200 and sub_res.get("ok"):
+                sub_count = sum(1 for e in (sub_res.get("entries") or []) if isinstance(e, dict) and not e.get("is_dir"))
+                if sub_count > 0:
+                    plan["subfolder_hint"] = f"{sub_path} ({sub_count} files)"
         rt.playlist.set_last_phone_plan(plan)
         return JSONResponse({"ok": True, "plan": plan})
 
@@ -1322,6 +1343,23 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         )
         plan["phone_dir"] = phone_dir
         plan["profile_id"] = body.id
+        match_sub = str(plan.get("matching_subfolder") or "")
+        if match_sub:
+            sub_path = f"{phone_dir.rstrip('/')}/{match_sub}"
+            sub_code, sub_res = await _request_phone_fs_list(sub_path)
+            if sub_code == 200 and sub_res.get("ok"):
+                sub_count = sum(1 for e in (sub_res.get("entries") or []) if isinstance(e, dict) and not e.get("is_dir"))
+                if sub_count > 0:
+                    plan["subfolder_hint"] = f"{sub_path} ({sub_count} files)"
+                    rt.playlist.set_last_phone_plan(plan)
+                    return JSONResponse(
+                        {
+                            "ok": False,
+                            "error": f"Stopped to prevent duplicates: found {sub_count} files inside {sub_path}. Change Phone Folder to {sub_path} in Settings.",
+                            "plan": plan,
+                        },
+                        status_code=409,
+                    )
         rt.playlist.set_last_phone_plan(plan)
 
         queue_items: list[dict[str, Any]] = list(plan["to_push"])

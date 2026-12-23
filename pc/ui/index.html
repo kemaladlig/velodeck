@@ -649,168 +649,200 @@
       <!-- PANEL 6: MUSIC SYNC -->
       <section role="tabpanel" id="panel-music" aria-labelledby="tab-music" hidden>
         <div class="stack">
-          <article class="card">
+          <article class="card music-header-card">
             <div class="card-head">
               <div class="phone-head-title">
-                <h2>YouTube Playlist Sync</h2>
+                <h2>Music Sync</h2>
                 <span class="badge" id="music-ytdlp-badge">yt-dlp</span>
                 <span class="badge" id="music-ffmpeg-badge">ffmpeg</span>
               </div>
               <div class="btn-row">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-new">New Playlist</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-refresh">Refresh</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-new">+ New Playlist</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-toggle-track">+ Single Song</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-toggle-settings">Settings</button>
               </div>
             </div>
-            <div class="music-profile-bar" id="music-profile-list" role="group" aria-label="Saved Playlists">
-              <span class="muted">No saved playlists yet. Add one below.</span>
-            </div>
-          </article>
 
-          <div class="grid-2">
-            <article class="card">
-              <div class="card-head">
-                <h2 id="music-form-title">Playlist Settings</h2>
+            <div class="music-profile-bar" id="music-profile-list" role="group" aria-label="Saved Playlists">
+              <span class="muted">No saved playlists yet. Click "+ New Playlist" to add one.</span>
+            </div>
+
+            <div class="music-active-meta" id="music-active-meta" hidden>
+              <span class="muted tabular" id="music-active-summary"></span>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-music-open-dir">Open PC Folder</button>
+            </div>
+
+            <!-- Collapsible single-song quick download -->
+            <div class="music-drawer" id="music-track-drawer" hidden>
+              <p class="muted music-drawer-note">Download one YouTube song into the active PC folder (skips if already downloaded).</p>
+              <div class="music-inline-row">
+                <input type="url" class="music-input" id="input-music-track-url" placeholder="https://www.youtube.com/watch?v=... or youtu.be/...">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-music-add-track">Download Song</button>
+              </div>
+              <p class="feedback" id="music-track-feedback" role="status" aria-live="polite"></p>
+            </div>
+
+            <!-- Collapsible playlist settings -->
+            <div class="music-drawer" id="music-settings-drawer" hidden>
+              <div class="music-drawer-head">
+                <strong id="music-form-title">Playlist Settings</strong>
                 <button type="button" class="btn btn-danger btn-sm" id="btn-music-delete" hidden>Delete</button>
               </div>
-
               <div class="music-form">
-                <label class="music-field">
-                  <span class="label">Name</span>
-                  <input type="text" class="music-input" id="input-music-name" placeholder="Favorites" maxlength="80">
-                </label>
+                <div class="grid-2 music-form-grid">
+                  <label class="music-field">
+                    <span class="label">Name</span>
+                    <input type="text" class="music-input" id="input-music-name" placeholder="Favorites" maxlength="80">
+                  </label>
+                  <label class="music-field">
+                    <span class="label">Audio Format</span>
+                    <select class="media-select" id="select-music-format">
+                      <option value="mp3">MP3 (best compatibility)</option>
+                      <option value="m4a">M4A (AAC)</option>
+                      <option value="opus">OPUS (smallest size)</option>
+                    </select>
+                  </label>
+                </div>
 
                 <label class="music-field">
                   <span class="label">YouTube Playlist URL</span>
                   <input type="url" class="music-input" id="input-music-url" placeholder="https://www.youtube.com/playlist?list=...">
                 </label>
 
-                <div class="music-field">
-                  <div class="form-label-row">
-                    <label class="label" for="input-music-local-dir">PC Folder</label>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btn-music-open-dir">Open Folder</button>
+                <div class="grid-2 music-form-grid">
+                  <div class="music-field">
+                    <span class="label">PC Folder</span>
+                    <input type="text" class="music-input tabular" id="input-music-local-dir" placeholder="C:\Users\...\Music\fav">
+                    <div class="music-dir-chips" id="music-dir-chips" role="group" aria-label="Music folders"></div>
                   </div>
-                  <input type="text" class="music-input tabular" id="input-music-local-dir" placeholder="C:\Users\...\Music\fav">
-                  <div class="music-dir-chips" id="music-dir-chips" role="group" aria-label="Music folders"></div>
+                  <label class="music-field">
+                    <span class="label">Phone Folder (must exist on phone)</span>
+                    <input type="text" class="music-input tabular" id="input-music-phone-dir" placeholder="/storage/emulated/0/Music">
+                  </label>
                 </div>
 
-                <label class="music-field">
-                  <span class="label">Phone Folder (existing folder on phone)</span>
-                  <input type="text" class="music-input tabular" id="input-music-phone-dir" placeholder="/storage/emulated/0/Music/fav">
-                </label>
-
-                <label class="music-field">
-                  <span class="label">Audio Format</span>
-                  <select class="media-select" id="select-music-format">
-                    <option value="mp3">MP3 (best compatibility)</option>
-                    <option value="m4a">M4A (AAC)</option>
-                    <option value="opus">OPUS (smallest size)</option>
-                  </select>
-                </label>
-
-                <div class="music-toggles">
+                <div class="music-toggles-row">
                   <label class="toggle-row" for="toggle-music-order">
                     <input type="checkbox" id="toggle-music-order" checked>
-                    <span>Number filenames in playlist order (001 - Title)</span>
+                    <span>Number files in playlist order (001 - Title)</span>
                   </label>
                   <label class="toggle-row" for="toggle-music-m3u8">
                     <input type="checkbox" id="toggle-music-m3u8" checked>
-                    <span>Write relative .m3u8 playlist file</span>
+                    <span>Write .m3u8 playlist file</span>
                   </label>
                 </div>
 
                 <div class="btn-row">
-                  <button type="button" class="btn btn-primary" id="btn-music-save">Save Playlist</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-music-save">Save Playlist</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-music-close-settings">Done</button>
                 </div>
                 <p class="feedback" id="music-form-feedback" role="status" aria-live="polite"></p>
               </div>
-            </article>
-
-            <div class="stack">
-              <article class="card">
-                <div class="card-head">
-                  <h2>Quick Add Track</h2>
-                  <span class="badge">Single URL</span>
-                </div>
-                <p class="muted">Paste any YouTube song link to download it into the folder above (duplicates skipped by video ID).</p>
-                <div class="music-inline-row">
-                  <input type="url" class="music-input" id="input-music-track-url" placeholder="https://www.youtube.com/watch?v=... or youtu.be/...">
-                  <button type="button" class="btn btn-primary" id="btn-music-add-track">Add Song</button>
-                </div>
-                <p class="feedback" id="music-track-feedback" role="status" aria-live="polite"></p>
-              </article>
-
-              <article class="card">
-                <div class="card-head">
-                  <h2>Sync to Phone</h2>
-                  <span class="badge" id="music-phone-badge">No Connection</span>
-                </div>
-                <p class="muted">Checks the target folder on your phone and transfers only missing tracks over Wi-Fi or USB.</p>
-                <label class="toggle-row" for="toggle-music-skip-renamed">
-                  <input type="checkbox" id="toggle-music-skip-renamed" checked>
-                  <span>Skip songs already on phone under old track numbers</span>
-                </label>
-                <div class="btn-row music-phone-actions">
-                  <button type="button" class="btn btn-secondary" id="btn-music-phone-preview">Preview Phone Diff</button>
-                  <button type="button" class="btn btn-primary" id="btn-music-phone-push">Sync to Phone</button>
-                </div>
-                <div class="music-phone-summary" id="music-phone-summary" hidden></div>
-                <p class="feedback" id="music-phone-feedback" role="status" aria-live="polite"></p>
-              </article>
             </div>
-          </div>
+          </article>
 
           <article class="card">
             <div class="card-head">
               <div class="phone-head-title">
-                <h2>Sync &amp; Track Diff</h2>
+                <h2>Sync Steps</h2>
                 <span class="badge" id="music-job-badge">Idle</span>
               </div>
-              <div class="btn-row">
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-scan">Scan</button>
-                <button type="button" class="btn btn-primary btn-sm" id="btn-music-sync">Sync Missing</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-reorder">Fix Order Only</button>
-                <button type="button" class="btn btn-danger btn-sm" id="btn-music-cancel" hidden>Cancel</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-music-cancel" hidden>Cancel</button>
+            </div>
+
+            <div class="music-steps">
+              <div class="music-step">
+                <span class="music-step-num tabular">1</span>
+                <div class="music-step-body">
+                  <strong>Compare with PC folder</strong>
+                  <span class="muted" id="music-step1-desc">Check which playlist songs are missing or out of order.</span>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-music-scan">Check Missing</button>
+              </div>
+
+              <div class="music-step">
+                <span class="music-step-num tabular">2</span>
+                <div class="music-step-body">
+                  <strong>Download missing songs to PC</strong>
+                  <span class="muted" id="music-step2-desc">Saves tagged audio into your PC folder first.</span>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-music-reorder" hidden>Fix Order</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-music-sync">Download Missing</button>
+                </div>
+              </div>
+
+              <div class="music-step">
+                <span class="music-step-num tabular">3</span>
+                <div class="music-step-body">
+                  <div class="music-step-title-row">
+                    <strong>Send to Phone</strong>
+                    <span class="badge" id="music-phone-badge">No Connection</span>
+                  </div>
+                  <label class="toggle-row music-step-toggle" for="toggle-music-skip-renamed">
+                    <input type="checkbox" id="toggle-music-skip-renamed" checked>
+                    <span>Skip songs already on phone under old numbers</span>
+                  </label>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-music-phone-preview">Preview</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btn-music-phone-push">Sync to Phone</button>
+                </div>
               </div>
             </div>
 
-            <div class="phone-transfer-box" id="music-progress-box" hidden>
+            <!-- Unified dual progress bar (overall + current track) -->
+            <div class="phone-transfer-box music-progress-box" id="music-progress-box" hidden>
               <div class="form-label-row">
                 <span id="music-progress-label">Working...</span>
                 <span class="tabular" id="music-progress-pct">0%</span>
               </div>
               <progress id="music-progress-bar" class="velo-progress" max="100" value="0" aria-labelledby="music-progress-label"></progress>
+
+              <div class="music-sub-progress" id="music-sub-progress" hidden>
+                <div class="form-label-row">
+                  <span class="muted" id="music-track-stage">Fetching info...</span>
+                  <span class="muted tabular" id="music-track-pct">0%</span>
+                </div>
+                <progress id="music-track-bar" class="velo-progress music-track-bar" max="100" value="0" aria-labelledby="music-track-stage"></progress>
+              </div>
             </div>
 
+            <div class="music-phone-summary" id="music-phone-summary" hidden></div>
             <p class="feedback" id="music-job-feedback" role="status" aria-live="polite"></p>
+            <p class="feedback" id="music-phone-feedback" role="status" aria-live="polite"></p>
+          </article>
 
-            <dl class="kv-grid music-stats" id="music-stats-grid">
-              <div><dt>Playlist Tracks</dt><dd class="tabular" id="music-stat-total">—</dd></div>
-              <div><dt>Present on PC</dt><dd class="tabular" id="music-stat-present">—</dd></div>
-              <div><dt>Missing</dt><dd class="tabular" id="music-stat-missing">—</dd></div>
-              <div><dt>Out of Order</dt><dd class="tabular" id="music-stat-order">—</dd></div>
-              <div><dt>Duplicates</dt><dd class="tabular" id="music-stat-dupes">—</dd></div>
-              <div><dt>Extra Local</dt><dd class="tabular" id="music-stat-extra">—</dd></div>
-            </dl>
+          <details class="card music-details-card" id="music-tracks-details">
+            <summary class="card-head music-summary-head">
+              <div class="phone-head-title">
+                <h2>Track List</h2>
+                <span class="badge" id="music-tracks-badge">Not scanned</span>
+              </div>
+              <span class="disclosure-chevron" aria-hidden="true"></span>
+            </summary>
 
             <div class="music-filter-bar" id="music-filter-bar" role="group" aria-label="Filter tracks">
-              <button type="button" class="btn btn-secondary btn-sm is-active" data-music-filter="all">All</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-music-filter="missing">Missing</button>
+              <button type="button" class="btn btn-secondary btn-sm is-active" data-music-filter="missing">Missing</button>
               <button type="button" class="btn btn-secondary btn-sm" data-music-filter="order">Out of Order</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-music-filter="present">Present</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-music-filter="unavailable">Unavailable</button>
               <button type="button" class="btn btn-secondary btn-sm" data-music-filter="dupes">Duplicates</button>
               <button type="button" class="btn btn-secondary btn-sm" data-music-filter="extra">Extra Local</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-music-filter="present">Present</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-music-filter="all">All</button>
             </div>
 
             <div class="phone-file-list" id="music-track-list">
-              <span class="muted">Save or select a playlist, then click Scan to compare with your local folder.</span>
+              <span class="muted">Click "Check Missing" to inspect tracks.</span>
             </div>
+          </details>
 
-            <details class="music-logs" id="music-logs-details">
-              <summary class="label">Activity Log</summary>
-              <pre class="music-log-pre" id="music-log-pre"></pre>
-            </details>
-          </article>
+          <details class="card music-details-card" id="music-logs-details">
+            <summary class="card-head music-summary-head">
+              <h2>Activity Log</h2>
+              <span class="disclosure-chevron" aria-hidden="true"></span>
+            </summary>
+            <pre class="music-log-pre" id="music-log-pre"></pre>
+          </details>
         </div>
       </section>
     </main>

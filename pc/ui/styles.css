@@ -1674,8 +1674,8 @@ progress.velo-progress::-moz-progress-bar {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
-  border-radius: 10px;
+  padding: 7px 14px;
+  border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--elevated);
   color: var(--text);
@@ -1697,9 +1697,48 @@ progress.velo-progress::-moz-progress-bar {
   color: var(--accent);
 }
 
+.music-active-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.music-active-meta[hidden],
+.music-drawer[hidden],
+.music-sub-progress[hidden] {
+  display: none;
+}
+
+.music-drawer {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.music-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.music-drawer-note {
+  margin: 0 0 8px;
+}
+
 .music-form {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+
+.music-form-grid {
   gap: 12px;
 }
 
@@ -1725,17 +1764,16 @@ progress.velo-progress::-moz-progress-bar {
   outline-offset: 1px;
 }
 
-.music-toggles {
+.music-toggles-row {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 18px;
 }
 
 .music-inline-row {
   display: flex;
   gap: 8px;
   align-items: center;
-  margin-top: 8px;
 }
 
 .music-inline-row .music-input {
@@ -1743,12 +1781,76 @@ progress.velo-progress::-moz-progress-bar {
   min-width: 0;
 }
 
-.music-phone-actions {
+/* Linear 1 -> 2 -> 3 sync flow */
+.music-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.music-step {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--elevated);
+  border: 1px solid var(--border);
+}
+
+.music-step-num {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 13px;
+  background: rgba(var(--accent-rgb), 0.16);
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  color: var(--accent);
+}
+
+.music-step-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.music-step-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.music-step-toggle {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.music-progress-box {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+.music-sub-progress {
   margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.music-track-bar {
+  block-size: 6px;
+  --progress-bar-fill: var(--emerald);
 }
 
 .music-phone-summary {
-  margin-top: 10px;
+  margin-top: 12px;
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--elevated);
@@ -1762,7 +1864,21 @@ progress.velo-progress::-moz-progress-bar {
   background: rgba(245, 158, 11, 0.1);
 }
 
-.music-stats {
+.music-details-card {
+  padding: 16px 20px;
+}
+
+.music-summary-head {
+  margin: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.music-summary-head::-webkit-details-marker {
+  display: none;
+}
+
+.music-details-card[open] .music-summary-head {
   margin-bottom: 12px;
 }
 
@@ -1795,18 +1911,8 @@ progress.velo-progress::-moz-progress-bar {
   color: var(--crimson);
 }
 
-.music-logs {
-  margin-top: 14px;
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
-
-.music-logs summary {
-  cursor: pointer;
-}
-
 .music-log-pre {
-  margin: 8px 0 0;
+  margin: 0;
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--bg);
@@ -1815,16 +1921,20 @@ progress.velo-progress::-moz-progress-bar {
   font-family: Consolas, "Cascadia Mono", monospace;
   font-size: 12px;
   line-height: 1.45;
-  max-height: 180px;
+  max-height: 200px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 @media (max-width: 720px) {
-  .music-inline-row {
+  .music-inline-row,
+  .music-step {
     flex-direction: column;
     align-items: stretch;
+  }
+  .music-step-num {
+    align-self: flex-start;
   }
 }
 
