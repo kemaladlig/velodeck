@@ -8,6 +8,23 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Single source of truth: read APP_VERSION from pc/server/version.py
+val pcVersionFile = rootProject.file("../pc/server/version.py")
+if (!pcVersionFile.isFile) {
+    throw GradleException("Missing version source file: ${pcVersionFile.absolutePath}")
+}
+val pcVersionMatch = Regex("""APP_VERSION\s*=\s*"(\d+)\.(\d+)\.(\d+)"""")
+    .find(pcVersionFile.readText(Charsets.UTF_8))
+    ?: throw GradleException("Could not parse APP_VERSION from ${pcVersionFile.absolutePath}")
+val (vMajor, vMinor, vPatch) = pcVersionMatch.destructured
+val vMinorInt = vMinor.toInt()
+val vPatchInt = vPatch.toInt()
+if (vMinorInt >= 100 || vPatchInt >= 100) {
+    throw GradleException("APP_VERSION minor/patch must be < 100 for versionCode encoding: $vMajor.$vMinor.$vPatch")
+}
+val veloVersionName = "$vMajor.$vMinor.$vPatch"
+val veloVersionCode = vMajor.toInt() * 10000 + vMinorInt * 100 + vPatchInt
+
 android {
     namespace = "com.velodeck.app"
     compileSdk = 35
@@ -16,8 +33,8 @@ android {
         applicationId = "com.velodeck.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.2.0"
+        versionCode = veloVersionCode
+        versionName = veloVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

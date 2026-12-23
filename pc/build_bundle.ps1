@@ -14,13 +14,14 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
 }
 
 $versionFile = Join-Path $pcDir "server\version.py"
-$appVersion = "1.2.0"
-if (Test-Path -LiteralPath $versionFile) {
-    $verText = Get-Content -LiteralPath $versionFile -Raw
-    if ($verText -match 'APP_VERSION\s*=\s*"([^"]+)"') {
-        $appVersion = $Matches[1]
-    }
+if (-not (Test-Path -LiteralPath $versionFile)) {
+    throw "Version file not found at $versionFile"
 }
+$verText = Get-Content -LiteralPath $versionFile -Raw
+if ($verText -notmatch 'APP_VERSION\s*=\s*"([^"]+)"') {
+    throw "Could not read APP_VERSION from $versionFile"
+}
+$appVersion = $Matches[1]
 
 $releaseApk = Join-Path $repoRoot "android\app\build\outputs\apk\release\app-release.apk"
 $debugApk = Join-Path $repoRoot "android\app\build\outputs\apk\debug\app-debug.apk"

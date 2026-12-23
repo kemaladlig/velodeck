@@ -2927,3 +2927,24 @@ def test_encode_jpeg_frame_does_not_mutate_dxgi_buffer() -> None:
         cursor_renderer=_PaintCursor(), mon_rect=(0, 0, 640, 360),
     )
     assert np.array_equal(src, snap)
+
+
+def test_version_single_source_of_truth() -> None:
+    from server.version import APP_VERSION
+
+    rt = VeloDeckRuntime(SessionState(pin="123456", token="tok-ver"))
+    rt.gamepad = _StubGamepadEngine()
+    app = create_app(rt)
+    client = TestClient(app)
+    try:
+        assert app.version == APP_VERSION
+        status = client.get("/api/status")
+        assert status.status_code == 200
+        assert status.json()["version"] == APP_VERSION
+        page = client.get("/")
+        assert page.status_code == 200
+        assert f'id="app-version-pill">v{APP_VERSION}</span>' in page.text
+        assert "v1.5.5" not in page.text
+        assert "v—</span>" not in page.text
+    finally:
+        rt.shutdown()

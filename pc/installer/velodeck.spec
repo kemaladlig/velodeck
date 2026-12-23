@@ -4,10 +4,59 @@
 from __future__ import annotations
 
 import os
+import re
 from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo,
+    StringFileInfo,
+    StringStruct,
+    StringTable,
+    VarFileInfo,
+    VarStruct,
+    VSVersionInfo,
+)
 
 spec_dir = SPECPATH
 pc_dir = os.path.abspath(os.path.join(spec_dir, ".."))
+
+with open(os.path.join(pc_dir, "server", "version.py"), "r", encoding="utf-8") as _vf:
+    _ver_match = re.search(r'APP_VERSION\s*=\s*"(\d+)\.(\d+)\.(\d+)"', _vf.read())
+if not _ver_match:
+    raise RuntimeError("Could not parse APP_VERSION from pc/server/version.py")
+_ver_tuple = (int(_ver_match.group(1)), int(_ver_match.group(2)), int(_ver_match.group(3)), 0)
+_ver_str = f"{_ver_tuple[0]}.{_ver_tuple[1]}.{_ver_tuple[2]}"
+
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(
+        filevers=_ver_tuple,
+        prodvers=_ver_tuple,
+        mask=0x3F,
+        flags=0x0,
+        OS=0x40004,
+        fileType=0x1,
+        subtype=0x0,
+        date=(0, 0),
+    ),
+    kids=[
+        StringFileInfo(
+            [
+                StringTable(
+                    "040904B0",
+                    [
+                        StringStruct("CompanyName", "kemaladlig"),
+                        StringStruct("FileDescription", "VeloDeck PC Control Center"),
+                        StringStruct("FileVersion", f"{_ver_str}.0"),
+                        StringStruct("InternalName", "VeloDeck"),
+                        StringStruct("OriginalFilename", "VeloDeck.exe"),
+                        StringStruct("ProductName", "VeloDeck"),
+                        StringStruct("ProductVersion", _ver_str),
+                    ],
+                )
+            ]
+        ),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
 
 datas = [
     (os.path.join(pc_dir, "ui"), "ui"),
@@ -85,6 +134,7 @@ exe = EXE(
     upx=False,
     console=False,
     icon=os.path.join(pc_dir, "ui", "icon.ico"),
+    version=version_info,
 )
 
 coll = COLLECT(

@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 
 import qrcode
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -531,7 +531,7 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
             if transport is not None:
                 transport.close()
 
-    app = FastAPI(title="VeloDeck", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="VeloDeck", version=APP_VERSION, lifespan=lifespan)
     app.state.runtime = rt
 
     @app.middleware("http")
@@ -547,9 +547,11 @@ def create_app(runtime: VeloDeckRuntime | None = None) -> FastAPI:
         app.mount("/static", StaticFiles(directory=str(UI_DIR)), name="static")
 
     @app.get("/")
-    async def index(request: Request) -> FileResponse:
+    async def index(request: Request) -> HTMLResponse:
         _require_local(request)
-        return FileResponse(str(UI_DIR / "index.html"))
+        html = (UI_DIR / "index.html").read_text(encoding="utf-8")
+        html = html.replace('id="app-version-pill">v—</span>', f'id="app-version-pill">v{APP_VERSION}</span>', 1)
+        return HTMLResponse(html)
 
     @app.get("/api/status")
     async def api_status(request: Request) -> JSONResponse:
